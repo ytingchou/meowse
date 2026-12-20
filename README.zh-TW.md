@@ -38,6 +38,10 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 
 ## v0.2.0 UI/UX 對齊改版
 
+![v0.2 桌面](docs/screenshots/v0.2-desktop.png)
+
+<img src="docs/screenshots/v0.2-mobile.png" width="360" alt="v0.2 手機">
+
 打開 Meowse 就像打開一個 chat-first 個人助理：左側邊欄（助理頭像＋名字、主對話、side chats 搜尋／新增／改名／封存／釘選、Goals／Feed／Ideas／Library／排程／記憶／Inbox／子代理／Skills／設定導覽）＋主對話區；手機收合抽屜＋底部導覽；淺／深主題切換並記住（localStorage＋後端身分設定）。
 
 - **對話**：使用者右泡泡、助理左側含頭像、串流逐字＋打字指示、長訊息摺疊、輕量 markdown（標題／列表／粗斜體／程式碼區塊＋複製鈕／行內碼／連結／表格／task list，先轉義防 XSS）、時間戳、emoji 反應（後端持久化 toggle）、複製／重新產生／引用回覆／追蹤、朗讀。
@@ -52,6 +56,8 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 
 ## v0.3.0 公司內 MCP
 
+![v0.3 MCP 管理頁](docs/screenshots/v0.3-mcp.png)
+
 MCP 只連**公司內網／本機** server（內網 GitLab、Jira Data Center、檔案系統、資料庫唯讀等），不做外部雲端 connectors／OAuth 目錄。支援 stdio 本機程序與 streamable HTTP 內網 endpoint，`protocolVersion 2025-03-26` 握手，只做 tools（resources／prompts 未支援）。
 
 - **UI**：「Skills/MCP」頁管理 server 卡片（狀態、啟用、背景排程可用、測試連線、刪除）、編輯表單、範本（只填形狀、預設停用，placeholder 須改成公司實際位址）、工具清單（唯讀／可寫徽章、權限 select、inputSchema、試呼叫）。
@@ -61,6 +67,8 @@ MCP 只連**公司內網／本機** server（內網 GitLab、Jira Data Center、
 - ⚠️ **HTTPS 限制**：v0.3 手寫 HTTP client 不支援 TLS，只能連 `http://` 內網；`https://` endpoint 請用 stdio 包裝或等後續版本。詳見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)。
 
 ## v0.4.0 本機瀏覽器自動化
+
+![v0.4 瀏覽器分頁](docs/screenshots/v0.4-browser.png)
 
 CDP 直連你自己的 Chrome/Edge（不用 Playwright/Puppeteer，公司離線可用），
 WebSocket client 手寫、無新依賴。登入狀態存獨立 profile
