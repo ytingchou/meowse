@@ -6,6 +6,24 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
 
+## 截圖（v0.5.0）
+
+桌面：rail＋對話＋右側狀態面板（Activity/Approvals/Identity）
+
+![桌面對話與狀態面板](docs/screenshots/v0.5-desktop-chat.png)
+
+桌面：Settings 對話框（七 panes 照 Muse 結構）
+
+![Settings 對話框](docs/screenshots/v0.5-desktop-settings.png)
+
+手機：底部五分頁對話
+
+<img src="docs/screenshots/v0.5-mobile-chat.png" width="360" alt="手機對話">
+
+手機：Feed
+
+<img src="docs/screenshots/v0.5-mobile-feed.png" width="360" alt="手機 Feed">
+
 ## v0.5.0 Muse 1:1 複製（UI + 功能）
 
 定調：先 1:1 複製 Muse bot 的 UI 美感、UX flow 與功能，之後再思考客製化（本版不加客製化）。
