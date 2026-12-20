@@ -1,0 +1,201 @@
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use meowse::app::App;
+use meowse::http::{self, Request, Response};
+use meowse::util;
+use serde_json::{json, Value};
+
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn temp_home(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("meowse-it-{}-{}", tag, util::new_id("t")));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn start_server(app: Arc<App>) -> u16 {
+    // 找空埠
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let handler: http::Handler =
+        Arc::new(move |req: Request| -> Response { app.handle(req) });
+    std::thread::spawn(move || {
+        let _ = http::serve(port, handler);
+    });
+    for _ in 0..50 {
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() { break; }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    port
+}
+
+fn http_req(port: u16, method: &str, path: &str, token: &str, body: Option<Value>) -> (u16, Value) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    let body_str = body.map(|b| b.to_string()).unwrap_or_default();
+    let req = format!(
+        "{} {} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Meowse-Token: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        method,
+        path,
+        token,
+        body_str.len(),
+        body_str
+    );
+    stream.write_all(req.as_bytes()).unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    let status: u16 = raw
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let json_part = raw.split("\r\n\r\n").nth(1).unwrap_or("{}");
+    (status, serde_json::from_str(json_part).unwrap_or(json!({})))
+}
+
+#[test]
+fn http_api_demo_flow() {
+    let _guard = SERIAL.lock().unwrap();
+    let home = temp_home("demo");
+    let app = App::new(home.clone(), "test-token".into(), true);
+    let port = start_server(app);
+
+    // 無 token -> 401
+    let (status, _) = http_req(port, "GET", "/api/status", "wrong", None);
+    assert_eq!(status, 401);
+
+    let (status, v) = http_req(port, "GET", "/api/status", "test-token", None);
+    assert_eq!(status, 200);
+    assert_eq!(v["demo"], true);
+
+    // 建對話 + 送訊息（DEMO echo）
+    let (_, chat) = http_req(port, "POST", "/api/chats", "test-token", Some(json!({"title":"測試"})));
+    let chat_id = chat["id"].as_str().unwrap().to_string();
+    let (status, v) = http_req(
+        port,
+        "POST",
+        &format!("/api/chats/{}/messages", chat_id),
+        "test-token",
+        Some(json!({"text":"你好 Meowse","mode":"auto"})),
+    );
+    assert_eq!(status, 200, "post message: {}", v);
+    assert!(v["routed"].as_str().unwrap().contains("DEMO") || v["ok"] == true);
+
+    // 等串流完成，訊息持久化
+    let mut found = false;
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(200));
+        let (_, c) = http_req(port, "GET", &format!("/api/chats/{}", chat_id), "test-token", None);
+        let msgs = c["messages"].as_array().cloned().unwrap_or_default();
+        if msgs.iter().any(|m| m["role"] == "assistant" && m["text"].as_str().unwrap_or("").contains("DEMO")) {
+            found = true;
+            // 步驟有記錄
+            let steps = msgs
+                .iter()
+                .find(|m| m["role"] == "assistant")
+                .map(|m| m["steps"].as_array().map(|a| a.len()).unwrap_or(0))
+                .unwrap_or(0);
+            assert!(steps >= 1, "應有工具步驟");
+            break;
+        }
+    }
+    assert!(found, "DEMO 回覆應持久化到對話");
+
+    // 目標 CRUD + 追蹤
+    let (_, goal) = http_req(port, "POST", "/api/goals", "test-token", Some(json!({"title":"學 Rust"})));
+    let gid = goal["id"].as_str().unwrap().to_string();
+    let (status, _) = http_req(
+        port,
+        "POST",
+        &format!("/api/goals/{}/log", gid),
+        "test-token",
+        Some(json!({"text":"完成第一章"})),
+    );
+    assert_eq!(status, 200);
+
+    // 排程範本 + cron 驗證
+    let (status, _) = http_req(
+        port,
+        "POST",
+        "/api/schedules/template",
+        "test-token",
+        Some(json!({"name":"morning-brief"})),
+    );
+    assert_eq!(status, 200);
+    let (status, _) = http_req(
+        port,
+        "POST",
+        "/api/schedules",
+        "test-token",
+        Some(json!({"name":"壞排程","prompt":"x","kind":"cron","expr":"99 * * * *"})),
+    );
+    assert_eq!(status, 400);
+
+    // 記憶搜尋
+    let (_, hits) = http_req(port, "GET", "/api/memory/search?q=Meowse", "test-token", None);
+    assert!(hits.as_array().map(|a| !a.is_empty()).unwrap_or(false));
+
+    // 匯出
+    let (status, v) = http_req(port, "POST", "/api/export", "test-token", Some(json!({})));
+    assert_eq!(status, 200);
+    assert!(v["content"].as_str().unwrap().contains("meowse"));
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn fake_pi_integration() {
+    let _guard = SERIAL.lock().unwrap();
+    // 用 tools/fake-pi.py 當 Pi：驗證 RPC 串流、tool 事件、confirm 核准往返、模型匹配
+    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/fake-pi.py");
+    assert!(fake.exists(), "fake-pi.py 應存在");
+    std::env::set_var("MEOWSE_PI", format!("python3:{}", fake.display()));
+    // MEOWSE_PI 需是可執行檔路徑；建立 wrapper script
+    let home = temp_home("fakepi");
+    let wrapper = home.join("fake-pi");
+    std::fs::write(
+        &wrapper,
+        format!("#!/bin/sh\nexec python3 \"{}\" \"$@\"\n", fake.display()),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    std::env::set_var("MEOWSE_PI", wrapper.display().to_string());
+
+    let app = App::new(home.clone(), "test-token".into(), false);
+    assert!(!app.demo, "有 fake-pi 時不應進 DEMO");
+    // 等模型探測
+    std::thread::sleep(Duration::from_secs(2));
+    let port = start_server(app.clone());
+    let (_, status) = http_req(port, "GET", "/api/status", "test-token", None);
+    assert_eq!(status["pi"]["found"], true, "status: {}", status);
+    let models = status["models"].as_array().cloned().unwrap_or_default();
+    assert!(models.len() >= 2, "應探測到 fake 模型: {}", status);
+    // deep 路由應命中 opus
+    let deep_id = status["routing"]["deep"]["id"].as_str().unwrap_or("");
+    assert!(deep_id.contains("opus"), "deep 應路由到 opus，實際 {}", deep_id);
+
+    // 一般 prompt 串流
+    let (text, steps) = app.run_oneshot("你好，介紹一下你自己", "fast").unwrap();
+    assert!(!text.is_empty());
+    assert!(!steps.is_empty(), "應有 tool 步驟");
+
+    // 危險指令：背景任務核准卡自動取消，不卡住
+    let (text, _steps) = app.run_oneshot("執行危險指令 danger", "fast").unwrap();
+    assert!(
+        text.contains("核准") || text.contains("阻擋") || text.contains("取消"),
+        "危險指令應走核准流程，實際：{}",
+        text
+    );
+
+    std::env::remove_var("MEOWSE_PI");
+    let _ = std::fs::remove_dir_all(&home);
+}

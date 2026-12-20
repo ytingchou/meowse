@@ -1,0 +1,1004 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Meowse 喵斯</title>
+<style>
+:root{--bg:#12151d;--bg2:#171b26;--panel:#1b202e;--panel2:#212737;--line:#2b3247;--text:#e6e9f2;--muted:#9aa3b8;--accent:#7cc7ff;--accent2:#ffb86b;--green:#5fd68b;--red:#ff7a7a;--yellow:#ffd166;--radius:14px}
+*{box-sizing:border-box}html,body{margin:0;height:100%}body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC","Microsoft JhengHei",sans-serif;font-size:15px;line-height:1.55}
+button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer} a{color:var(--accent)}
+#app{display:flex;height:100dvh;overflow:hidden}
+/* sidebar */
+#sidebar{width:292px;flex:0 0 292px;background:var(--bg2);border-right:1px solid var(--line);display:flex;flex-direction:column;z-index:30}
+.logo{display:flex;align-items:center;gap:10px;padding:16px 16px 10px}.logo .cat{font-size:30px}.logo b{font-size:21px;letter-spacing:.5px}.logo small{display:block;color:var(--muted);font-size:12px}
+nav.tabs{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px}
+nav.tabs button{background:transparent;border:1px solid transparent;color:var(--muted);border-radius:999px;padding:5px 11px;font-size:13.5px;position:relative}
+nav.tabs button:hover{color:var(--text);background:var(--panel)}nav.tabs button.on{background:var(--panel2);color:var(--text);border-color:var(--line)}
+.badge{display:inline-block;min-width:18px;text-align:center;background:var(--red);color:#1a0d0d;font-weight:700;font-size:11px;border-radius:999px;padding:0 5px;margin-left:4px;vertical-align:2px}
+.chat-tools{padding:6px 12px;display:flex;gap:6px}.chat-tools input{flex:1;min-width:0}
+input[type=text],input[type=search],input[type=number],select,textarea{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--accent)}
+.btn{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:7px 13px}.btn:hover{border-color:var(--accent)}
+.btn.primary{background:#24507a;border-color:#2f6aa3;color:#eaf5ff}.btn.danger{color:var(--red)}.btn.small{padding:3px 9px;font-size:13px;border-radius:8px}.btn:disabled{opacity:.5;cursor:default}
+#chatList{flex:1;overflow-y:auto;padding:6px 8px 14px}
+.chat-item{display:flex;align-items:center;gap:6px;padding:9px 10px;border-radius:10px;cursor:pointer;border:1px solid transparent}
+.chat-item:hover{background:var(--panel)}.chat-item.on{background:var(--panel2);border-color:var(--line)}
+.chat-item .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-item .meta{font-size:11px;color:var(--muted)}.chat-item .ops{display:none;gap:2px}.chat-item:hover .ops{display:flex}
+.icon-btn{background:none;border:none;color:var(--muted);padding:2px 5px;border-radius:6px;font-size:13px}.icon-btn:hover{color:var(--text);background:var(--panel2)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--green);flex:0 0 8px;animation:pulse 1.2s infinite}@keyframes pulse{50%{opacity:.3}}
+.archived{opacity:.55}.side-foot{padding:10px 14px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+/* main */
+#main{flex:1;display:flex;flex-direction:column;min-width:0}
+#topbar{display:flex;align-items:center;gap:12px;padding:9px 16px;border-bottom:1px solid var(--line);background:var(--bg2);flex-wrap:wrap}
+#menuBtn{display:none}
+.pill{font-size:12.5px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:2px 10px;white-space:nowrap}.pill b{color:var(--text);font-weight:600}
+.pill.ok{color:var(--green)}.pill.bad{color:var(--red)}
+#ctxWrap{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+#ctxBar{width:90px;height:7px;background:var(--panel2);border-radius:99px;overflow:hidden}#ctxFill{height:100%;width:0;background:var(--accent);transition:width .4s}
+.banner{padding:10px 16px;font-size:14px;display:none}.banner.show{display:block}
+.banner.red{background:#3d1a1f;color:#ffc9c9;border-bottom:1px solid #6b2a32}.banner.yellow{background:#3a2f14;color:#ffe3a3;border-bottom:1px solid #6b5518}
+.view{flex:1;overflow-y:auto;display:none}.view.on{display:block}
+.view .inner{max-width:900px;margin:0 auto;padding:18px 16px 40px}
+.view h2{margin:4px 0 14px;font-size:20px}.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin-bottom:12px}
+.card h3{margin:0 0 6px;font-size:16px}.muted{color:var(--muted)}.small{font-size:13px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.grow{flex:1;min-width:0}
+form.grid{display:grid;gap:8px}.form-row{display:flex;gap:8px;flex-wrap:wrap}.form-row>*{flex:1;min-width:140px}
+.tag{font-size:11.5px;border:1px solid var(--line);border-radius:99px;padding:1px 8px;color:var(--muted)}.tag.warn{color:var(--yellow);border-color:#6b5518}.tag.ok{color:var(--green)}.tag.bad{color:var(--red)}
+pre{white-space:pre-wrap;word-break:break-word}
+/* chat */
+#view-chat{display:none;flex-direction:column;overflow:hidden}#view-chat.on{display:flex}
+#messages{flex:1;overflow-y:auto;padding:18px 16px 10px}
+#messages .inner{max-width:860px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.msg{max-width:92%;padding:11px 15px;border-radius:16px;border:1px solid var(--line);background:var(--panel)}
+.msg.user{align-self:flex-end;background:#1e3350;border-color:#2a4a73;border-bottom-right-radius:5px}
+.msg.assistant{align-self:flex-start;border-bottom-left-radius:5px;width:100%}
+.msg.system{align-self:center;background:transparent;border-style:dashed;color:var(--muted);font-size:13.5px}
+.msg .who{font-size:12px;color:var(--muted);margin-bottom:4px;display:flex;gap:8px;flex-wrap:wrap}
+.msg .body{word-break:break-word}.msg .body p{margin:.45em 0}.msg .body h1,.msg .body h2,.msg .body h3{margin:.7em 0 .3em;line-height:1.3}
+.msg .body pre{background:#0d1017;border:1px solid var(--line);border-radius:10px;padding:11px 13px;overflow-x:auto}
+.msg .body code{background:#0d1017;border-radius:5px;padding:1px 5px;font-family:ui-monospace,Consolas,monospace;font-size:.92em}
+.msg .body pre code{background:none;padding:0}.msg .body ul,.msg .body ol{margin:.4em 0;padding-left:1.4em}
+.msg .body blockquote{border-left:3px solid var(--line);margin:.5em 0;padding-left:12px;color:var(--muted)}
+.msg .ops{display:flex;gap:4px;margin-top:8px;flex-wrap:wrap}
+.thinking{color:var(--muted);font-size:13px;font-style:italic;white-space:pre-wrap;max-height:120px;overflow-y:auto;border-left:3px solid var(--line);padding-left:10px;margin:6px 0;display:none}
+.thinking.show{display:block}
+details.steps{margin:6px 0;font-size:13.5px}details.steps summary{cursor:pointer;color:var(--muted)}
+.step{padding:3px 0 3px 16px;color:var(--muted)}.step b{color:var(--text);font-weight:600}
+.chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+.chip{background:var(--panel2);border:1px solid var(--accent);color:var(--accent);border-radius:999px;padding:5px 14px}.chip:hover{background:#24507a;color:#fff}
+.help-card{border:1.5px solid var(--yellow);background:#2a2413;border-radius:var(--radius);padding:14px 16px;width:100%}
+.help-card h3{margin:0 0 6px}.help-card textarea,.help-card input{width:100%;margin:8px 0;background:var(--bg2)}
+#queueBar{display:none;padding:6px 16px;color:var(--muted);font-size:13px;border-top:1px dashed var(--line)}#queueBar.show{display:block}
+#composer{border-top:1px solid var(--line);background:var(--bg2);padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
+#composer .inner{max-width:860px;margin:0 auto}
+#attachPreview{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}#attachPreview:empty{margin:0}
+.att{position:relative;border:1px solid var(--line);border-radius:10px;padding:4px;background:var(--panel);font-size:12px;max-width:180px}
+.att img{max-width:110px;max-height:80px;border-radius:7px;display:block}.att button{position:absolute;top:-8px;right:-8px;background:var(--red);color:#200;border:none;border-radius:50%;width:20px;height:20px;line-height:1}
+#inputRow{display:flex;gap:8px;align-items:flex-end}
+#input{flex:1;resize:none;min-height:46px;max-height:180px;border-radius:14px;padding:11px 13px}
+#composerBar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
+#composerBar select{padding:5px 8px;font-size:13px}.spacer{flex:1}
+.rec{color:var(--red)!important;border-color:var(--red)!important}
+/* modal / toast */
+#modalBack{position:fixed;inset:0;background:rgba(0,0,0,.62);display:none;align-items:center;justify-content:center;z-index:60;padding:16px}
+#modalBack.show{display:flex}.modal{background:var(--panel);border:1px solid var(--line);border-radius:18px;max-width:560px;width:100%;max-height:90dvh;overflow-y:auto;padding:22px}
+#toasts{position:fixed;right:16px;bottom:16px;z-index:80;display:flex;flex-direction:column;gap:8px;max-width:min(360px,90vw)}
+.toast{background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:12px;padding:11px 14px;box-shadow:0 8px 28px rgba(0,0,0,.45)}
+.toast.error{border-left-color:var(--red)}.toast.warn{border-left-color:var(--yellow)}
+iframe.preview{width:100%;height:60dvh;border:1px solid var(--line);border-radius:12px;background:#fff}
+table{width:100%;border-collapse:collapse;font-size:13.5px}td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+.empty{color:var(--muted);text-align:center;padding:34px 10px}
+@media(max-width:820px){
+ #sidebar{position:fixed;left:0;top:0;bottom:0;transform:translateX(-102%);transition:transform .25s;box-shadow:8px 0 30px rgba(0,0,0,.5)}
+ #sidebar.open{transform:none}#menuBtn{display:inline-block}
+ .msg{max-width:100%}#topbar{gap:7px;padding:8px 10px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+ <aside id="sidebar">
+  <div class="logo"><span class="cat">🐱</span><div><b>Meowse</b><small>喵斯 · 本地個人助理</small></div></div>
+  <nav class="tabs" id="navTabs"></nav>
+  <div class="chat-tools">
+   <input type="search" id="chatSearch" placeholder="搜尋對話…">
+   <button class="btn primary" id="newChatBtn" title="新增對話">＋ 新對話</button>
+  </div>
+  <div id="chatList"></div>
+  <div class="side-foot" id="sideFoot"></div>
+ </aside>
+ <div id="main">
+  <div id="topbar">
+   <button class="btn small" id="menuBtn">☰</button>
+   <span class="pill" id="piPill">Pi：偵測中…</span>
+   <span class="pill" id="routePill">路由：—</span>
+   <span class="pill" id="usagePill">今日：—</span>
+   <span id="ctxWrap">Context <span id="ctxBar"><span id="ctxFill" style="display:block"></span></span><span id="ctxPct">—</span></span>
+   <span class="spacer"></span>
+   <span class="pill" id="ssePill">連線中…</span>
+  </div>
+  <div class="banner red" id="piBanner"></div>
+  <div class="banner yellow" id="demoBanner">⚠️ DEMO 模式：echo agent，非真 Pi。回覆只是回音示範，請依上方提示安裝 / 設定 Pi 後重啟。</div>
+
+  <section class="view on" id="view-chat">
+   <div id="messages"><div class="inner" id="msgInner"></div></div>
+   <div id="queueBar"></div>
+   <div id="composer"><div class="inner">
+    <div id="attachPreview"></div>
+    <div id="inputRow">
+     <textarea id="input" rows="2" placeholder="跟喵斯說話…（Enter 送出，Shift+Enter 換行，可貼上 / 拖放圖片）"></textarea>
+     <button class="btn primary" id="sendBtn">送出</button>
+    </div>
+    <div id="composerBar">
+     <select id="modeSel" title="模型模式"><option value="auto">🤖 自動路由</option><option value="deep">🧠 Deep 深思</option><option value="fast">⚡ Fast 快速</option></select>
+     <span class="pill" id="thinkingPill" title="thinking 等級（設定頁可改）">thinking：—</span>
+     <button class="btn small" id="imgBtn">🖼 圖片</button>
+     <button class="btn small" id="fileBtn">📎 檔案</button>
+     <button class="btn small" id="voiceBtn" style="display:none">🎙 語音</button>
+     <span class="pill" id="voiceHint" style="display:none">此瀏覽器不支援語音輸入</span>
+     <button class="btn small" id="spawnBtn" title="把輸入內容當任務，背景跑子代理">🐾 背景子代理</button>
+     <span class="spacer"></span>
+     <span id="runBtns" style="display:none;gap:6px">
+      <button class="btn small" id="steerBtn" title="插話：立刻調整進行中的回覆方向">↪ 插話 steer</button>
+      <button class="btn small" id="followBtn" title="排隊：等目前回覆完成後接著處理">⏭ 排隊 follow-up</button>
+      <button class="btn small danger" id="abortBtn">■ 停止</button>
+     </span>
+     <button class="btn small" id="compactBtn" title="壓縮目前對話 context">🗜 壓縮</button>
+    </div>
+    <input type="file" id="imgInput" accept="image/*" multiple hidden>
+    <input type="file" id="fileInput" multiple hidden>
+   </div></div>
+  </section>
+
+  <section class="view" id="view-goals"><div class="inner"><h2>🎯 目標</h2>
+   <form class="grid card" id="goalForm"><h3>新增目標</h3>
+    <input type="text" name="title" required placeholder="目標標題，例如：三個月內把晨報流程自動化">
+    <textarea name="detail" rows="2" placeholder="細節（選填）"></textarea>
+    <div><button class="btn primary">新增目標</button></div></form>
+   <div id="goalList"></div></div></section>
+
+  <section class="view" id="view-schedules"><div class="inner"><h2>⏰ 排程</h2>
+   <div class="card"><h3>一鍵範本</h3><div class="row" id="tplRow"></div>
+   <p class="muted small">範本會建立對應排程，之後可在下方調整時間 / 啟停。</p></div>
+   <form class="grid card" id="schedForm"><h3>新增排程</h3>
+    <div class="form-row"><input type="text" name="name" required placeholder="名稱">
+    <select name="kind"><option value="cron">cron 表達式</option><option value="interval">間隔（分鐘）</option><option value="once">一次性（ISO 時間）</option></select>
+    <input type="text" name="expr" required placeholder="expr，如 30 8 * * 1-5 / 60 / 2026-12-25T09:00"></div>
+    <textarea name="prompt" rows="2" required placeholder="到時要喵斯做什麼？"></textarea>
+    <div class="form-row"><input type="text" name="target" placeholder="target（選填，如 chat / inbox）">
+    <label class="row"><input type="checkbox" name="enabled" checked> 啟用</label></div>
+    <div><button class="btn primary">新增排程</button></div></form>
+   <div id="schedList"></div></div></section>
+
+  <section class="view" id="view-feed"><div class="inner"><h2>📰 Feed</h2>
+   <form class="grid card" id="feedForm"><h3>手動新增一則</h3>
+    <input type="text" name="title" required placeholder="標題">
+    <textarea name="body" rows="3" placeholder="內容"></textarea>
+    <div><button class="btn primary">新增</button></div></form>
+   <div id="feedList"></div></div></section>
+
+  <section class="view" id="view-ideas"><div class="inner"><h2>💡 Ideas</h2>
+   <form class="grid card" id="ideaForm"><h3>記下一個想法</h3>
+    <input type="text" name="title" required placeholder="想法標題">
+    <textarea name="body" rows="2" placeholder="補充說明（選填）"></textarea>
+    <div><button class="btn primary">新增 Idea</button></div></form>
+   <div id="ideaList"></div></div></section>
+
+  <section class="view" id="view-inbox"><div class="inner"><h2>📥 Inbox</h2><div id="inboxList"></div></div></section>
+
+  <section class="view" id="view-subagents"><div class="inner"><h2>🐾 子代理</h2>
+   <form class="grid card" id="subForm"><h3>派一個背景任務</h3>
+    <textarea name="task" rows="2" required placeholder="任務內容，子代理會在背景執行，完成後回報"></textarea>
+    <div><button class="btn primary">派出子代理</button></div></form>
+   <div id="subList"></div></div></section>
+
+  <section class="view" id="view-spaces"><div class="inner"><h2>🗂 成果庫</h2>
+   <div class="row" style="margin-bottom:12px"><button class="btn" id="spacesReload">重新整理</button>
+   <span class="muted small">喵斯產出的檔案都在這裡，可預覽 / 下載。</span></div>
+   <div id="spaceList"></div><div id="spacePreview"></div></div></section>
+
+  <section class="view" id="view-memory"><div class="inner"><h2>🧠 記憶</h2>
+   <div class="card"><h3>搜尋記憶</h3><div class="row">
+    <input type="search" id="memSearchQ" class="grow" placeholder="關鍵字…">
+    <button class="btn" id="memSearchBtn">搜尋</button></div>
+    <div id="memSearchOut" style="margin-top:10px"></div></div>
+   <div class="card"><h3>記憶檔案</h3><div id="memFiles"></div></div>
+   <div class="card" id="memEditCard" style="display:none"><h3 id="memEditTitle"></h3>
+    <textarea id="memEditArea" rows="16" style="width:100%;font-family:ui-monospace,Consolas,monospace"></textarea>
+    <div class="row" style="margin-top:8px"><button class="btn primary" id="memSaveBtn">儲存</button>
+    <span class="muted small">直接編輯 markdown，儲存即生效。</span></div></div>
+  </div></section>
+
+  <section class="view" id="view-skills"><div class="inner"><h2>🧩 Skills 與 Connectors</h2>
+   <h3>Skills</h3><div id="skillList"></div>
+   <h3 style="margin-top:22px">Connectors</h3>
+   <p class="muted small">狀態由後端誠實回報；未連接就是未連接，不會假裝可用。修改後按「儲存 Connectors」。</p>
+   <div id="connList"></div>
+   <div class="row"><button class="btn" id="connAddBtn">＋ 新增 Connector</button>
+   <button class="btn primary" id="connSaveBtn">儲存 Connectors</button></div>
+  </div></section>
+
+  <section class="view" id="view-settings"><div class="inner"><h2>⚙️ 設定</h2>
+   <form class="grid card" id="cfgForm"><h3>模型路由與 Pi</h3>
+    <label class="small muted">Deep pattern（深思模型比對字串）<input type="text" name="deepPattern" style="width:100%"></label>
+    <label class="small muted">Fast pattern（快速模型比對字串）<input type="text" name="fastPattern" style="width:100%"></label>
+    <div class="form-row">
+     <label class="small muted">Thinking 等級<select name="thinking" style="width:100%">
+      <option value="off">off</option><option value="minimal">minimal</option><option value="low">low</option>
+      <option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option></select></label>
+     <label class="small muted">時區偏移（分鐘，台北 = 480）<input type="number" name="timezoneOffsetMinutes" style="width:100%"></label>
+    </div>
+    <label class="small muted">Pi 執行檔路徑（留空自動偵測）<input type="text" name="piPath" style="width:100%" placeholder="例如 C:\tools\pi.exe 或 /usr/local/bin/pi"></label>
+    <div><button class="btn primary">儲存設定</button></div></form>
+   <div class="card"><h3>可用模型</h3><div id="modelList" class="small"></div></div>
+   <div class="card"><h3>用量</h3><div id="usageOut" class="small">載入中…</div>
+    <button class="btn small" id="usageReload" style="margin-top:8px">重新整理用量</button></div>
+   <div class="card"><h3>備份</h3>
+    <div class="row"><button class="btn" id="exportBtn">⬇ 匯出備份</button>
+     <button class="btn" id="importBtn">⬆ 匯入備份</button>
+     <input type="file" id="importFile" accept=".json,application/json,text/plain" hidden></div>
+    <p class="muted small">匯入會覆寫現有資料，請先匯出一份留底。</p></div>
+   <div class="card"><h3>系統資訊</h3><div id="sysInfo" class="small muted"></div></div>
+  </div></section>
+ </div>
+</div>
+
+<div id="modalBack"><div class="modal" id="modalBox"></div></div>
+<div id="toasts"></div>
+<script>
+"use strict";
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const TOKEN=new URLSearchParams(location.search).get("token")||"";
+const state={status:null,chats:[],chatId:null,chat:null,running:false,view:"chat",
+ images:[],files:[],streamEl:null,streamText:"",thinkingText:"",streamSteps:[],inboxUnread:0,connectors:[],memPath:null};
+const TABS=[["chat","💬 對話"],["goals","🎯 目標"],["schedules","⏰ 排程"],["feed","📰 Feed"],["ideas","💡 Ideas"],
+ ["inbox","📥 Inbox"],["subagents","🐾 子代理"],["spaces","🗂 成果庫"],["memory","🧠 記憶"],["skills","🧩 Skills"],["settings","⚙️ 設定"]];
+
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function fmtTime(ts){if(!ts)return"—";const d=new Date(ts);return isNaN(d)?String(ts):d.toLocaleString("zh-TW",{hour12:false})}
+function fmtNum(n){return n==null?"—":Number(n).toLocaleString("zh-TW")}
+function toast(msg,level){const t=document.createElement("div");t.className="toast"+(level?" "+level:"");
+ t.textContent=msg;$("#toasts").appendChild(t);setTimeout(()=>t.remove(),5200)}
+async function api(method,path,body){
+ const opt={method,headers:{"X-Meowse-Token":TOKEN}};
+ if(body!==undefined){opt.headers["Content-Type"]="application/json";opt.body=JSON.stringify(body)}
+ const r=await fetch(path,opt);
+ if(!r.ok){let m=r.status+" "+r.statusText;try{const j=await r.json();m=j.error||j.message||m}catch(e){}throw new Error(m)}
+ const ct=r.headers.get("content-type")||"";
+ return ct.includes("json")?r.json():r.text();
+}
+const get=p=>api("GET",p), post=(p,b)=>api("POST",p,b||{}), patch=(p,b)=>api("PATCH",p,b), put=(p,b)=>api("PUT",p,b), del=p=>api("DELETE",p);
+function guard(p){return Promise.resolve(p).catch(e=>{toast("錯誤："+e.message,"error");throw e})}
+
+/* ---------- markdown (escape-first, basic) ---------- */
+function md(src){
+ let s=esc(src||"");const blocks=[];
+ s=s.replace(/```(\w*)\n?([\s\S]*?)(?:```|$)/g,(m,lang,code)=>{blocks.push('<pre><code>'+code.replace(/\n$/,"")+"</code></pre>");return "\u0001"+(blocks.length-1)+"\u0001"});
+ s=s.replace(/`([^`\n]+)`/g,"<code>$1</code>");
+ s=s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+ s=s.replace(/\*\*([^*\n]+)\*\*/g,"<strong>$1</strong>").replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<em>$2</em>");
+ const lines=s.split("\n");let html="",list=null;
+ const closeList=()=>{if(list){html+="</"+list+">";list=null}};
+ for(const raw of lines){const line=raw.trimEnd();let m;
+  if(/^\u0001\d+\u0001$/.test(line.trim())){closeList();html+=line.trim();continue}
+  if(m=line.match(/^(#{1,4})\s+(.*)/)){closeList();const n=Math.min(m[1].length+1,4);html+="<h"+n+">"+m[2]+"</h"+n+">";continue}
+  if(/^\s*(-{3,}|\*{3,})\s*$/.test(line)){closeList();html+="<hr>";continue}
+  if(m=line.match(/^\s*[-*]\s+(.*)/)){if(list!=="ul"){closeList();html+="<ul>";list="ul"}html+="<li>"+m[1]+"</li>";continue}
+  if(m=line.match(/^\s*\d+[.)]\s+(.*)/)){if(list!=="ol"){closeList();html+="<ol>";list="ol"}html+="<li>"+m[1]+"</li>";continue}
+  if(m=line.match(/^&gt;\s?(.*)/)){closeList();html+="<blockquote>"+m[1]+"</blockquote>";continue}
+  closeList(); if(line.trim())html+="<p>"+line+"</p>";
+ }
+ closeList();
+ return html.replace(/\u0001(\d+)\u0001/g,(m,i)=>blocks[+i]||"");
+}
+function parseOptions(text){
+ if(!text)return null;
+ const tail=text.trim().split("\n").slice(-3).join("\n");
+ const m=tail.match(/選項[:：]\s*(.+)$/m); if(!m)return null;
+ const opts=m[1].split(/\s*[/／|]\s*/).map(x=>x.trim()).filter(Boolean);
+ return opts.length>=2&&opts.length<=6?opts:null;
+}
+
+/* ---------- navigation ---------- */
+function buildNav(){
+ $("#navTabs").innerHTML=TABS.map(([k,label])=>
+  '<button data-view="'+k+'" class="'+(state.view===k?"on":"")+'">'+label+
+  (k==="inbox"&&state.inboxUnread?'<span class="badge">'+state.inboxUnread+"</span>":"")+"</button>").join("");
+ $$("#navTabs button").forEach(b=>b.onclick=()=>switchView(b.dataset.view));
+}
+function switchView(v){
+ state.view=v;buildNav();
+ $$(".view").forEach(el=>el.classList.toggle("on",el.id==="view-"+v));
+ $("#sidebar").classList.remove("open");
+ const loaders={goals:loadGoals,schedules:loadSchedules,feed:loadFeed,ideas:loadIdeas,inbox:loadInbox,
+  subagents:loadSubagents,spaces:loadSpaces,memory:loadMemory,skills:loadSkills,settings:loadSettings};
+ if(loaders[v])guard(loaders[v]());
+ if(v==="chat")scrollBottom();
+}
+$("#menuBtn").onclick=()=>$("#sidebar").classList.toggle("open");
+
+/* ---------- status ---------- */
+async function loadStatus(){
+ const s=await get("/api/status");state.status=s;
+ const pi=s.pi||{},r=s.routing||{},u=s.usage||{};
+ const pill=$("#piPill");
+ if(s.demo){pill.textContent="Pi：DEMO echo";pill.className="pill bad"}
+ else if(pi.found){pill.textContent="Pi：已連接 "+(pi.version||"");pill.className="pill ok"}
+ else{pill.textContent="Pi：找不到";pill.className="pill bad"}
+ $("#routePill").innerHTML="🧠 <b>"+esc(r.deep||r.deepPattern||"—")+"</b> · ⚡ <b>"+esc(r.fast||r.fastPattern||"—")+"</b>";
+ $("#thinkingPill").textContent="thinking："+(r.thinking||"—");
+ $("#usagePill").textContent="今日 "+fmtNum(u.todayTokens)+" tokens"+(u.costKnown?" · $"+Number(u.todayCost||0).toFixed(4):" · 成本未知");
+ const banner=$("#piBanner");
+ if(!pi.found&&!s.demo){banner.className="banner red show";
+  banner.innerHTML="🔴 找不到 Pi Coding Agent，喵斯目前無法真正回覆。<br>"+esc(pi.error||"")+
+   (pi.hint?"<br><b>修法：</b>"+esc(pi.hint):"")+(pi.path?"<br>偵測路徑："+esc(pi.path):"");}
+ else banner.className="banner red";
+ $("#demoBanner").className="banner yellow"+(s.demo?" show":"");
+ $("#sideFoot").textContent="Meowse v"+(s.version||"?")+(s.home?" · "+s.home:"");
+ $("#sysInfo").innerHTML="版本："+esc(s.version||"—")+"<br>Home："+esc(s.home||"—")+
+  "<br>Pi："+(pi.found?esc(pi.path||"")+" "+esc(pi.version||""):"找不到 "+esc(pi.error||""))+
+  "<br>模式："+(s.demo?"DEMO（echo agent）":"正式");
+ $("#modelList").innerHTML=(s.models&&s.models.length)?
+  s.models.map(m=>"<div>"+esc(m.provider)+"/<b>"+esc(m.id)+"</b>"+(m.name&&m.name!==m.id?" · "+esc(m.name):"")+"</div>").join("")
+  :'<span class="muted">尚無模型清單（Pi 未連接或未設定）。</span>';
+ if(!s.onboarded)showOnboarding(s);
+ return s;
+}
+function setContext(pct){
+ const p=(pct==null||isNaN(pct))?null:Math.max(0,Math.min(100,Number(pct)));
+ $("#ctxFill").style.width=(p==null?0:p)+"%";
+ $("#ctxFill").style.background=p!=null&&p>85?"var(--red)":p!=null&&p>65?"var(--yellow)":"var(--accent)";
+ $("#ctxPct").textContent=p==null?"—":Math.round(p)+"%";
+}
+
+/* ---------- onboarding wizard ---------- */
+function showOnboarding(s){
+ const pi=s.pi||{};
+ $("#modalBox").innerHTML="<h2 style='margin-top:0'>🐱 歡迎使用 Meowse 喵斯</h2>"+
+  "<p>先確認 Pi Coding Agent 偵測結果，再選模型路由，就可以開始。</p>"+
+  '<div class="card">'+(s.demo?"⚠️ 目前是 <b>DEMO 模式</b>（echo agent，非真 Pi）。":
+    pi.found?"✅ 已找到 Pi："+esc(pi.path||"")+" "+esc(pi.version||""):
+    "🔴 找不到 Pi。"+esc(pi.error||"")+(pi.hint?"<br><b>修法：</b>"+esc(pi.hint):""))+"</div>"+
+  '<form class="grid" id="obForm">'+
+  '<label class="small muted">Deep pattern（複雜任務用）<input type="text" name="deepPattern" style="width:100%" value="'+esc((s.routing||{}).deepPattern||"")+'" placeholder="例如 opus / gpt-5 / sonnet"></label>'+
+  '<label class="small muted">Fast pattern（日常快答用）<input type="text" name="fastPattern" style="width:100%" value="'+esc((s.routing||{}).fastPattern||"")+'" placeholder="例如 haiku / mini / flash"></label>'+
+  '<label class="small muted">Thinking 等級<select name="thinking" style="width:100%">'+
+   ["off","minimal","low","medium","high","xhigh"].map(t=>'<option value="'+t+'"'+(((s.routing||{}).thinking)===t?" selected":"")+">"+t+"</option>").join("")+"</select></label>"+
+  '<div class="row"><button class="btn primary">完成設定，開始使用</button>'+
+  '<button type="button" class="btn" id="obSkip">先跳過</button></div></form>';
+ $("#modalBack").classList.add("show");
+ $("#obSkip").onclick=()=>$("#modalBack").classList.remove("show");
+ $("#obForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
+  await guard(post("/api/onboarding",{deepPattern:f.get("deepPattern"),fastPattern:f.get("fastPattern"),thinking:f.get("thinking")}));
+  $("#modalBack").classList.remove("show");toast("設定完成，喵！");guard(loadStatus())};
+}
+
+/* ---------- chats list ---------- */
+async function loadChats(){
+ state.chats=await get("/api/chats");renderChatList();
+}
+function renderChatList(){
+ const q=($("#chatSearch").value||"").trim().toLowerCase();
+ const list=state.chats.filter(c=>!q||(c.title||"").toLowerCase().includes(q));
+ $("#chatList").innerHTML=list.length?list.map(c=>
+  '<div class="chat-item'+(c.id===state.chatId?" on":"")+(c.archived?" archived":"")+'" data-id="'+esc(c.id)+'">'+
+  (c.running?'<span class="dot" title="執行中"></span>':"")+
+  '<span class="t">'+esc(c.title||"未命名對話")+'<div class="meta">'+fmtNum(c.messageCount)+' 則 · '+fmtTime(c.updatedAt)+(c.archived?" · 已封存":"")+"</div></span>"+
+  '<span class="ops"><button class="icon-btn" data-op="rename" title="改名">✏️</button>'+
+  '<button class="icon-btn" data-op="archive" title="'+(c.archived?"取消封存":"封存")+'">'+(c.archived?"📤":"📦")+"</button>"+
+  '<button class="icon-btn" data-op="delete" title="刪除">🗑</button></span></div>').join("")
+  :'<div class="empty">還沒有對話，按「＋ 新對話」開始。</div>';
+ $$("#chatList .chat-item").forEach(el=>{
+  el.onclick=e=>{if(e.target.closest("[data-op]"))return;guard(openChat(el.dataset.id))};
+  el.querySelectorAll("[data-op]").forEach(b=>b.onclick=async()=>{
+   const c=state.chats.find(x=>x.id===el.dataset.id);if(!c)return;
+   if(b.dataset.op==="rename"){const t=prompt("對話名稱",c.title||"");if(t!=null&&t.trim()){await guard(patch("/api/chats/"+c.id,{title:t.trim()}));guard(loadChats())}}
+   if(b.dataset.op==="archive"){await guard(patch("/api/chats/"+c.id,{archived:!c.archived}));guard(loadChats())}
+   if(b.dataset.op==="delete"){if(confirm("刪除對話「"+(c.title||"")+"」？此操作無法復原。")){
+     await guard(del("/api/chats/"+c.id));
+     if(state.chatId===c.id){state.chatId=null;state.chat=null;$("#msgInner").innerHTML="";setContext(null)}
+     guard(loadChats())}}
+  });
+ });
+}
+$("#chatSearch").oninput=renderChatList;
+$("#newChatBtn").onclick=async()=>{
+ const c=await guard(post("/api/chats",{title:"新對話"}));
+ await loadChats();await openChat(c.id);switchView("chat");$("#input").focus();
+};
+
+/* ---------- messages ---------- */
+function scrollBottom(){const m=$("#messages");m.scrollTop=m.scrollHeight}
+function stepsHtml(steps){
+ if(!steps||!steps.length)return"";
+ const done=steps.filter(s=>s.status==="done"||s.status==="completed"||s.status==="ok").length;
+ return '<details class="steps"><summary>🔧 已完成 '+done+" / "+steps.length+" 個步驟（點開看細節）</summary>"+
+  steps.map(s=>'<div class="step">'+(s.status==="running"?"⏳":s.status==="error"?"❌":"✅")+" <b>"+esc(s.name)+"</b>"+
+   (s.detail?" — "+esc(s.detail):"")+"</div>").join("")+"</details>";
+}
+function msgEl(m){
+ const el=document.createElement("div");el.className="msg "+(m.role||"assistant");el.dataset.mid=m.id||"";
+ const who=m.role==="user"?"🧑 你":m.role==="system"?"系統":"🐱 喵斯";
+ let body;
+ if(m.role==="user"&&(m.text||"").length>600){
+  body='<div class="body">'+md(m.text.slice(0,600))+'…</div>'+
+   '<details><summary class="muted small" style="cursor:pointer">展開全文（'+m.text.length+' 字）</summary><div class="body">'+md(m.text)+"</div></details>";
+ }else body='<div class="body">'+md(m.text||"")+"</div>";
+ el.innerHTML='<div class="who"><span>'+who+"</span>"+
+  (m.model?"<span>"+esc(m.model)+"</span>":"")+(m.ts?"<span>"+fmtTime(m.ts)+"</span>":"")+
+  (m.usage?"<span>"+fmtNum(m.usage.tokens!=null?m.usage.tokens:m.usage)+" tokens</span>":"")+"</div>"+
+  '<div class="thinking"></div><div class="steps-slot">'+stepsHtml(m.steps)+"</div>"+body+
+  '<div class="chips-slot"></div><div class="ops"></div>';
+ const ops=el.querySelector(".ops");
+ const addBtn=(label,title,fn)=>{const b=document.createElement("button");b.className="btn small";b.textContent=label;b.title=title;b.onclick=fn;ops.appendChild(b);return b};
+ addBtn("📋 複製","複製內容",()=>{navigator.clipboard&&navigator.clipboard.writeText(m.text||"").then(()=>toast("已複製"))});
+ if("speechSynthesis" in window)addBtn("🔊 朗讀","語音朗讀",()=>{
+   speechSynthesis.cancel();const u=new SpeechSynthesisUtterance((m.text||"").replace(/[#*`>]/g,""));
+   u.lang="zh-TW";speechSynthesis.speak(u)});
+ if(m.role==="assistant"){
+  addBtn("🔁 重新產生","重新產生這則回覆",async()=>{if(state.chatId){setRunning(true);await guard(post("/api/chats/"+state.chatId+"/regenerate"))}});
+  addBtn("📌 追蹤","把這則建成追蹤事項",async()=>{
+   const t=prompt("追蹤內容", (m.text||"").slice(0,120));if(t&&state.chatId){
+    await guard(post("/api/chats/"+state.chatId+"/track",{text:t}));toast("已建立追蹤")}});
+  const opts=parseOptions(m.text);
+  if(opts){const slot=el.querySelector(".chips-slot");slot.className="chips";
+   opts.forEach(o=>{const b=document.createElement("button");b.className="chip";b.textContent=o;
+    b.onclick=()=>sendText(o,"prompt");slot.appendChild(b)})}
+ }
+ return el;
+}
+function renderMessages(){
+ const inner=$("#msgInner");inner.innerHTML="";
+ const msgs=(state.chat&&state.chat.messages)||[];
+ if(!msgs.length)inner.innerHTML='<div class="empty">🐱 喵！我是喵斯，本地跑的個人助理。<br>問我問題、交辦任務，或按「🐾 背景子代理」派背景工作。</div>';
+ msgs.forEach(m=>inner.appendChild(msgEl(m)));
+ scrollBottom();
+}
+async function openChat(id){
+ state.chatId=id;renderChatList();
+ const c=await get("/api/chats/"+id);state.chat=c;
+ setRunning(!!c.running);setContext(c.contextPercent);
+ renderMessages();connectSSE();
+}
+function setRunning(r){
+ state.running=r;
+ $("#runBtns").style.display=r?"inline-flex":"none";
+ $("#sendBtn").textContent=r?"送出":"送出";
+}
+
+/* ---------- composer ---------- */
+function renderAttachments(){
+ const box=$("#attachPreview");box.innerHTML="";
+ state.images.forEach((im,i)=>{const d=document.createElement("div");d.className="att";
+  d.innerHTML='<img alt=""><div>'+esc(im.name||"圖片")+"</div>";
+  d.querySelector("img").src="data:"+im.mimeType+";base64,"+im.data;
+  const x=document.createElement("button");x.textContent="×";x.onclick=()=>{state.images.splice(i,1);renderAttachments()};
+  d.appendChild(x);box.appendChild(d)});
+ state.files.forEach((f,i)=>{const d=document.createElement("div");d.className="att";
+  d.innerHTML="📄 "+esc(f.name)+'<div class="muted">'+f.text.length+" 字</div>";
+  const x=document.createElement("button");x.textContent="×";x.onclick=()=>{state.files.splice(i,1);renderAttachments()};
+  d.appendChild(x);box.appendChild(d)});
+}
+function addImageFile(file){
+ if(!file||!file.type.startsWith("image/"))return;
+ const r=new FileReader();
+ r.onload=()=>{const s=String(r.result);const comma=s.indexOf(",");
+  state.images.push({data:s.slice(comma+1),mimeType:file.type,name:file.name||"貼上的圖片"});renderAttachments()};
+ r.readAsDataURL(file);
+}
+function addTextFile(file){
+ const r=new FileReader();
+ r.onload=()=>{state.files.push({name:file.name,text:String(r.result)});renderAttachments()};
+ r.readAsText(file);
+}
+$("#imgBtn").onclick=()=>$("#imgInput").click();
+$("#fileBtn").onclick=()=>$("#fileInput").click();
+$("#imgInput").onchange=e=>{[...e.target.files].forEach(addImageFile);e.target.value=""};
+$("#fileInput").onchange=e=>{[...e.target.files].forEach(f=>f.type.startsWith("image/")?addImageFile(f):addTextFile(f));e.target.value=""};
+$("#input").addEventListener("paste",e=>{
+ const items=[...(e.clipboardData||{}).items||[]].filter(i=>i.type.startsWith("image/"));
+ if(items.length){e.preventDefault();items.forEach(i=>addImageFile(i.getAsFile()))}
+});
+["dragover","dragleave","drop"].forEach(ev=>$("#composer").addEventListener(ev,e=>{
+ e.preventDefault();
+ if(ev==="drop")[...(e.dataTransfer.files||[])].forEach(f=>f.type.startsWith("image/")?addImageFile(f):addTextFile(f));
+}));
+$("#input").addEventListener("keydown",e=>{
+ if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendFromInput("prompt")}
+});
+$("#input").addEventListener("input",e=>{e.target.style.height="auto";e.target.style.height=Math.min(e.target.scrollHeight,180)+"px"});
+async function ensureChat(){
+ if(state.chatId)return state.chatId;
+ const c=await post("/api/chats",{title:"新對話"});
+ state.chatId=c.id;state.chat=c;await loadChats();connectSSE();return c.id;
+}
+async function sendText(text,behavior){
+ if(!text&&!state.images.length&&!state.files.length)return;
+ const id=await guard(ensureChat());
+ const payload={text:text||"",mode:$("#modeSel").value,behavior:behavior||"prompt",
+  images:state.images,files:state.files};
+ // optimistic user bubble (skip for steer/followUp queue echo duplication is acceptable to show)
+ const inner=$("#msgInner");const empty=inner.querySelector(".empty");if(empty)empty.remove();
+ inner.appendChild(msgEl({role:"user",text:(text||"")+
+  (payload.images.length?"\n🖼 ×"+payload.images.length:"")+
+  (payload.files.length?"\n📎 "+payload.files.map(f=>f.name).join(", "):""),ts:Date.now()}));
+ scrollBottom();
+ state.images=[];state.files=[];renderAttachments();
+ setRunning(true);startStreamBubble();
+ try{const r=await post("/api/chats/"+id+"/messages",payload);
+  if(r&&r.routed)toast("已路由至 "+(typeof r.routed==="string"?r.routed:JSON.stringify(r.routed)));
+ }catch(e){toast("送出失敗："+e.message,"error");setRunning(false);clearStreamBubble()}
+}
+function sendFromInput(behavior){
+ const v=$("#input").value.trim();
+ if(!v&&!state.images.length&&!state.files.length){toast("先輸入內容吧","warn");return}
+ $("#input").value="";$("#input").style.height="auto";
+ guard(sendText(v,behavior));
+}
+$("#sendBtn").onclick=()=>sendFromInput(state.running?"followUp":"prompt");
+$("#steerBtn").onclick=()=>sendFromInput("steer");
+$("#followBtn").onclick=()=>sendFromInput("followUp");
+$("#abortBtn").onclick=async()=>{if(state.chatId){await guard(post("/api/chats/"+state.chatId+"/abort"));setRunning(false);toast("已停止")}};
+$("#compactBtn").onclick=async()=>{if(state.chatId){await guard(post("/api/chats/"+state.chatId+"/compact"));toast("已請求壓縮 context")}};
+$("#spawnBtn").onclick=async()=>{
+ const v=$("#input").value.trim();if(!v){toast("先輸入要派給子代理的任務","warn");return}
+ const id=await guard(ensureChat());
+ await guard(post("/api/subagents",{task:v,chatId:id}));
+ $("#input").value="";toast("🐾 子代理已在背景開工，完成會通知你");
+};
+/* voice input */
+(function(){
+ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!SR){$("#voiceHint").style.display="inline-block";return}
+ const btn=$("#voiceBtn");btn.style.display="inline-block";
+ const rec=new SR();rec.lang="zh-TW";rec.interimResults=true;let listening=false;
+ rec.onresult=e=>{let t="";for(const r of e.results)t+=r[0].transcript;
+  $("#input").value=t;$("#input").dispatchEvent(new Event("input"))};
+ rec.onend=()=>{listening=false;btn.classList.remove("rec");btn.textContent="🎙 語音"};
+ rec.onerror=()=>{listening=false;btn.classList.remove("rec");btn.textContent="🎙 語音";toast("語音辨識失敗","error")};
+ btn.onclick=()=>{if(listening){rec.stop()}else{try{rec.start();listening=true;btn.classList.add("rec");btn.textContent="🔴 聆聽中…再按停止"}catch(e){toast("無法啟動語音："+e.message,"error")}}};
+})();
+
+/* ---------- streaming bubble ---------- */
+function startStreamBubble(){
+ clearStreamBubble();
+ state.streamText="";state.thinkingText="";state.streamSteps=[];
+ const el=msgEl({role:"assistant",text:"",ts:Date.now()});
+ el.id="streamBubble";
+ el.querySelector(".body").innerHTML='<span class="muted">🐱 思考中…</span>';
+ $("#msgInner").appendChild(el);state.streamEl=el;scrollBottom();
+}
+function clearStreamBubble(){const old=$("#streamBubble");if(old)old.remove();state.streamEl=null}
+function ensureStream(){if(!state.streamEl)startStreamBubble();return state.streamEl}
+function paintStream(){
+ const el=ensureStream();
+ el.querySelector(".body").innerHTML=md(state.streamText)||'<span class="muted">🐱 思考中…</span>';
+ const th=el.querySelector(".thinking");
+ if(state.thinkingText){th.textContent="💭 "+state.thinkingText;th.classList.add("show")}
+ el.querySelector(".steps-slot").innerHTML=stepsHtml(state.streamSteps);
+ scrollBottom();
+}
+
+/* ---------- help card ---------- */
+function showHelp(chatId,help){
+ const inner=$("#msgInner");
+ const card=document.createElement("div");card.className="help-card";
+ const method=help.method||"confirm";
+ card.innerHTML="<h3>🙋 需要你幫忙</h3>"+
+  (help.title?"<div><b>"+esc(help.title)+"</b></div>":"")+
+  (help.message?'<div class="small" style="white-space:pre-wrap">'+esc(help.message)+"</div>":"")+
+  '<div class="help-body"></div><div class="row" style="margin-top:8px"></div>';
+ const body=card.querySelector(".help-body"),row=card.querySelector(".row");
+ const done=async payload=>{
+  try{await post("/api/help",Object.assign({chatId,helpId:help.id},payload));
+   card.innerHTML="<h3>🙋 需要你幫忙</h3><div class='muted small'>已回覆，喵斯繼續工作中…</div>";
+  }catch(e){toast("回覆失敗："+e.message,"error")}
+ };
+ const mkBtn=(label,cls,fn)=>{const b=document.createElement("button");b.className="btn "+(cls||"");b.textContent=label;b.onclick=fn;row.appendChild(b);return b};
+ if(method==="select"&&Array.isArray(help.options)&&help.options.length){
+  const chips=document.createElement("div");chips.className="chips";
+  help.options.forEach(o=>{const label=typeof o==="string"?o:(o.label||o.value||String(o));
+   const val=typeof o==="string"?o:(o.value!=null?o.value:label);
+   const b=document.createElement("button");b.className="chip";b.textContent=label;
+   b.onclick=()=>done({value:val,confirmed:true});chips.appendChild(b)});
+  body.appendChild(chips);
+  mkBtn("取消","danger",()=>done({cancelled:true,confirmed:false}));
+ }else if(method==="input"||method==="editor"){
+  const inp=document.createElement(method==="editor"?"textarea":"input");
+  if(method!=="editor")inp.type="text";else inp.rows=6;
+  inp.placeholder=help.placeholder||"輸入回覆…";inp.value=help.prefill||"";
+  body.appendChild(inp);setTimeout(()=>inp.focus(),50);
+  mkBtn("送出","primary",()=>done({value:inp.value,confirmed:true}));
+  mkBtn("取消","danger",()=>done({cancelled:true,confirmed:false}));
+ }else{ // confirm / notify
+  mkBtn("✅ 允許","primary",()=>done({confirmed:true,value:true}));
+  mkBtn("🚫 拒絕","danger",()=>done({confirmed:false,cancelled:true,value:false}));
+ }
+ inner.appendChild(card);scrollBottom();
+ if(state.view!=="chat")toast("🙋 喵斯需要你幫忙，請回對話頁","warn");
+}
+
+/* ---------- SSE ---------- */
+let sse=null,sseRetry=1000,sseTimer=null;
+function connectSSE(){
+ if(sse){try{sse.close()}catch(e){}sse=null}
+ clearTimeout(sseTimer);
+ const url="/api/events?token="+encodeURIComponent(TOKEN)+(state.chatId?"&chat="+encodeURIComponent(state.chatId):"");
+ sse=new EventSource(url);
+ sse.onopen=()=>{sseRetry=1000;$("#ssePill").textContent="🟢 已連線";$("#ssePill").className="pill ok"};
+ sse.onerror=()=>{$("#ssePill").textContent="🔴 斷線重連中…";$("#ssePill").className="pill bad";
+  try{sse.close()}catch(e){}
+  sseTimer=setTimeout(connectSSE,sseRetry);sseRetry=Math.min(sseRetry*2,15000)};
+ sse.onmessage=ev=>{let d;try{d=JSON.parse(ev.data)}catch(e){return}handleEvent(d)};
+}
+function handleEvent(d){
+ const mine=!d.chatId||d.chatId===state.chatId;
+ switch(d.type){
+  case "delta": if(mine){setRunning(true);state.streamText+=d.text||"";paintStream()} break;
+  case "thinking": if(mine){state.thinkingText+=d.text||"";paintStream()} break;
+  case "tool": if(mine&&d.step){
+    const i=state.streamSteps.findIndex(s=>s.name===d.step.name&&s.status==="running");
+    if(i>=0)state.streamSteps[i]=d.step;else state.streamSteps.push(d.step);
+    paintStream()} break;
+  case "help": if(d.help)showHelp(d.chatId||state.chatId,d.help); break;
+  case "done": {
+    if(mine){clearStreamBubble();state.streamText="";state.thinkingText="";state.streamSteps=[];
+     if(d.message)$("#msgInner").appendChild(msgEl(d.message));
+     setRunning(false);scrollBottom();
+     if(state.chatId)guard(get("/api/chats/"+state.chatId).then(c=>{state.chat=c;setContext(c.contextPercent)}));
+    } else toast("💬 另一段對話有新回覆");
+    guard(loadChats());guard(loadStatus());break}
+  case "error": if(mine){clearStreamBubble();setRunning(false);
+    $("#msgInner").appendChild(msgEl({role:"system",text:"⚠️ "+(d.message||"發生錯誤"),ts:Date.now()}));scrollBottom()}
+    toast(d.message||"發生錯誤","error");break;
+  case "queue": if(mine){const q=$("#queueBar");
+    const s=(d.steering||[]).length,f=(d.followUp||[]).length;
+    q.textContent=(s||f)?"佇列：插話 "+s+" 則 · 排隊 "+f+" 則":"";
+    q.classList.toggle("show",!!(s||f))} break;
+  case "notify": toast(d.message||"",d.level==="error"?"error":d.level==="warn"?"warn":"");break;
+  case "inbox": guard(refreshInboxBadge());if(state.view==="inbox")guard(loadInbox());break;
+  case "subagent": if(state.view==="subagents")guard(loadSubagents());
+    if(d.subagent&&(d.subagent.status==="done"||d.subagent.status==="error"))
+     toast("🐾 子代理"+(d.subagent.status==="done"?"完成":"失敗")+"："+String(d.subagent.task||"").slice(0,60),
+      d.subagent.status==="done"?"":"error");
+    break;
+ }
+}
+async function refreshInboxBadge(){
+ try{const items=await get("/api/inbox");
+  state.inboxUnread=items.filter(i=>!i.read).length;buildNav()}catch(e){}
+}
+
+/* ---------- goals ---------- */
+async function loadGoals(){
+ const goals=await get("/api/goals");
+ $("#goalList").innerHTML=goals.length?goals.map(g=>
+  '<div class="card" data-id="'+esc(g.id)+'"><div class="row"><h3 class="grow">'+esc(g.title)+"</h3>"+
+  '<span class="tag '+(g.status==="done"?"ok":"warn")+'">'+(g.status==="done"?"✅ 已完成":esc(g.status||"進行中"))+"</span></div>"+
+  (g.detail?'<p class="small" style="white-space:pre-wrap">'+esc(g.detail)+"</p>":"")+
+  '<div class="muted small">建立於 '+fmtTime(g.createdAt)+"</div>"+
+  ((g.logs&&g.logs.length)?'<details class="steps" open><summary>進度日誌（'+g.logs.length+"）</summary>"+
+    g.logs.map(l=>'<div class="step">'+fmtTime(l.ts)+" — "+esc(l.text)+"</div>").join("")+"</details>":"")+
+  '<div class="row" style="margin-top:8px"><input type="text" class="grow log-in" placeholder="記錄進度…">'+
+  '<button class="btn small" data-op="log">＋ 日誌</button>'+
+  (g.status==="done"?'<button class="btn small" data-op="reopen">↩ 重開</button>'
+                    :'<button class="btn small primary" data-op="done">✅ 完成</button>')+
+  '<button class="btn small" data-op="edit">✏️ 編輯</button>'+
+  '<button class="btn small danger" data-op="delete">🗑 刪除</button></div></div>').join("")
+  :'<div class="empty">還沒有目標，先新增一個吧。</div>';
+ $$("#goalList .card").forEach(card=>{
+  const id=card.dataset.id,g=goals.find(x=>x.id===id);
+  card.querySelectorAll("[data-op]").forEach(b=>b.onclick=async()=>{
+   if(b.dataset.op==="log"){const v=card.querySelector(".log-in").value.trim();if(!v)return;
+    await guard(post("/api/goals/"+id+"/log",{text:v}));guard(loadGoals())}
+   if(b.dataset.op==="done"){await guard(patch("/api/goals/"+id,{status:"done"}));guard(loadGoals())}
+   if(b.dataset.op==="reopen"){await guard(patch("/api/goals/"+id,{status:"active"}));guard(loadGoals())}
+   if(b.dataset.op==="edit"){const t=prompt("目標標題",g.title);if(t==null)return;
+    const d=prompt("細節",g.detail||"");if(d==null)return;
+    await guard(patch("/api/goals/"+id,{title:t,detail:d}));guard(loadGoals())}
+   if(b.dataset.op==="delete"&&confirm("刪除目標「"+g.title+"」？")){
+    await guard(del("/api/goals/"+id));guard(loadGoals())}
+  });
+ });
+}
+$("#goalForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
+ await guard(post("/api/goals",{title:f.get("title"),detail:f.get("detail")}));
+ e.target.reset();guard(loadGoals());toast("目標已新增")};
+
+/* ---------- schedules ---------- */
+const TEMPLATES=[["morning-brief","🌅 晨報"],["patrol-morning","🐾 上午巡邏"],["patrol-noon","🐾 中午巡邏"],
+ ["patrol-evening","🐾 晚間巡邏"],["weekly-review","🗓 週回顧"],["memory-tidy","🧠 記憶整理"]];
+$("#tplRow").innerHTML=TEMPLATES.map(([n,label])=>'<button class="btn" data-tpl="'+n+'">'+label+"</button>").join("");
+$$("#tplRow [data-tpl]").forEach(b=>b.onclick=async()=>{
+ await guard(post("/api/schedules/template",{name:b.dataset.tpl}));
+ toast("範本已啟用："+b.textContent);guard(loadSchedules())});
+async function loadSchedules(){
+ const list=await get("/api/schedules");
+ $("#schedList").innerHTML=list.length?list.map(s=>
+  '<div class="card" data-id="'+esc(s.id)+'"><div class="row"><h3 class="grow">'+esc(s.name)+"</h3>"+
+  (s.missed?'<span class="tag bad">⚠️ 錯過執行</span>':"")+
+  '<span class="tag '+(s.enabled?"ok":"")+'">'+(s.enabled?"啟用中":"已停用")+"</span></div>"+
+  '<div class="small" style="white-space:pre-wrap">'+esc(s.prompt||"")+"</div>"+
+  '<div class="muted small">'+esc(s.kind)+" · "+esc(s.expr)+(s.target?" · target: "+esc(s.target):"")+
+  "<br>下次："+fmtTime(s.nextRun)+" · 上次："+fmtTime(s.lastRun)+"</div>"+
+  '<div class="row" style="margin-top:8px"><button class="btn small primary" data-op="run">▶ 立即執行</button>'+
+  '<button class="btn small" data-op="toggle">'+(s.enabled?"⏸ 停用":"▶ 啟用")+"</button>"+
+  '<button class="btn small" data-op="edit">✏️ 編輯</button>'+
+  '<button class="btn small danger" data-op="delete">🗑 刪除</button></div></div>').join("")
+  :'<div class="empty">還沒有排程，可用上方範本一鍵啟用。</div>';
+ $$("#schedList .card").forEach(card=>{
+  const id=card.dataset.id,s=list.find(x=>x.id===id);
+  card.querySelectorAll("[data-op]").forEach(b=>b.onclick=async()=>{
+   if(b.dataset.op==="run"){await guard(post("/api/schedules/"+id+"/run"));toast("已觸發執行："+s.name);guard(loadSchedules())}
+   if(b.dataset.op==="toggle"){await guard(patch("/api/schedules/"+id,{enabled:!s.enabled}));guard(loadSchedules())}
+   if(b.dataset.op==="edit"){const expr=prompt("expr（"+s.kind+"）",s.expr);if(expr==null)return;
+    const promptText=prompt("任務內容",s.prompt||"");if(promptText==null)return;
+    await guard(patch("/api/schedules/"+id,{expr,prompt:promptText}));guard(loadSchedules())}
+   if(b.dataset.op==="delete"&&confirm("刪除排程「"+s.name+"」？")){
+    await guard(del("/api/schedules/"+id));guard(loadSchedules())}
+  });
+ });
+}
+$("#schedForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
+ await guard(post("/api/schedules",{name:f.get("name"),kind:f.get("kind"),expr:f.get("expr"),
+  prompt:f.get("prompt"),target:f.get("target")||undefined,enabled:!!f.get("enabled")}));
+ e.target.reset();e.target.querySelector('[name=enabled]').checked=true;
+ guard(loadSchedules());toast("排程已新增")};
+
+/* ---------- feed / ideas / inbox ---------- */
+async function loadFeed(){
+ const list=await get("/api/feed");
+ $("#feedList").innerHTML=list.length?list.map(f=>
+  '<div class="card" data-id="'+esc(f.id)+'"><div class="row"><h3 class="grow">'+esc(f.title)+"</h3>"+
+  '<button class="btn small danger" data-op="delete">🗑</button></div>'+
+  '<div class="small body">'+md(f.body||"")+"</div>"+
+  '<div class="muted small">'+fmtTime(f.ts)+(f.source?" · "+esc(f.source):"")+"</div></div>").join("")
+  :'<div class="empty">Feed 還空空的，排程產出會出現在這裡。</div>';
+ $$("#feedList [data-op=delete]").forEach(b=>b.onclick=async()=>{
+  await guard(del("/api/feed/"+b.closest(".card").dataset.id));guard(loadFeed())});
+}
+$("#feedForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
+ await guard(post("/api/feed",{title:f.get("title"),body:f.get("body")}));
+ e.target.reset();guard(loadFeed())};
+
+async function loadIdeas(){
+ const list=await get("/api/ideas");
+ $("#ideaList").innerHTML=list.length?list.map(i=>
+  '<div class="card" data-id="'+esc(i.id)+'"><div class="row"><h3 class="grow">'+esc(i.title)+"</h3>"+
+  '<span class="tag">'+esc(i.status||"new")+"</span></div>"+
+  (i.body?'<div class="small" style="white-space:pre-wrap">'+esc(i.body)+"</div>":"")+
+  '<div class="muted small">'+fmtTime(i.ts)+"</div>"+
+  '<div class="row" style="margin-top:8px"><button class="btn small primary" data-op="run">🚀 執行</button>'+
+  '<button class="btn small" data-op="skip">略過</button>'+
+  '<button class="btn small danger" data-op="delete">🗑 刪除</button></div></div>').join("")
+  :'<div class="empty">還沒有 Ideas。</div>';
+ $$("#ideaList .card").forEach(card=>{
+  const id=card.dataset.id;
+  card.querySelectorAll("[data-op]").forEach(b=>b.onclick=async()=>{
+   if(b.dataset.op==="run"){await guard(post("/api/ideas/"+id+"/run"));toast("Idea 已送出執行");guard(loadIdeas())}
+   if(b.dataset.op==="skip"){await guard(del("/api/ideas/"+id));guard(loadIdeas())}
+   if(b.dataset.op==="delete"&&confirm("刪除這個 Idea？")){await guard(del("/api/ideas/"+id));guard(loadIdeas())}
+  });
+ });
+}
+$("#ideaForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
+ await guard(post("/api/ideas",{title:f.get("title"),body:f.get("body")}));
+ e.target.reset();guard(loadIdeas())};
+
+async function loadInbox(){
+ const list=await get("/api/inbox");
+ state.inboxUnread=list.filter(i=>!i.read).length;buildNav();
+ $("#inboxList").innerHTML=list.length?list.map(i=>
+  '<div class="card" data-id="'+esc(i.id)+'" style="'+(i.read?"opacity:.65":"border-color:var(--accent)")+'">'+
+  '<div class="row"><h3 class="grow">'+(i.read?"":"🔵 ")+esc(i.title)+"</h3></div>"+
+  '<div class="small body">'+md(i.body||"")+"</div>"+
+  '<div class="muted small">'+fmtTime(i.ts)+(i.source?" · "+esc(i.source):"")+"</div>"+
+  '<div class="row" style="margin-top:8px">'+
+  (i.read?"":'<button class="btn small" data-op="read">✓ 標記已讀</button>')+
+  '<button class="btn small danger" data-op="delete">🗑 刪除</button></div></div>').join("")
+  :'<div class="empty">Inbox 是空的 🎉</div>';
+ $$("#inboxList .card").forEach(card=>{
+  const id=card.dataset.id;
+  card.querySelectorAll("[data-op]").forEach(b=>b.onclick=async()=>{
+   if(b.dataset.op==="read"){await guard(patch("/api/inbox/"+id,{read:true}));guard(loadInbox())}
+   if(b.dataset.op==="delete"){await guard(del("/api/inbox/"+id));guard(loadInbox())}
+  });
+ });
+}
+
+/* ---------- subagents ---------- */
+async function loadSubagents(){
+ const list=await get("/api/subagents");
+ const icon=s=>s==="done"?"✅":s==="error"?"❌":s==="running"?"⏳":"🕐";
+ $("#subList").innerHTML=list.length?list.map(a=>
+  '<div class="card"><div class="row"><h3 class="grow">'+icon(a.status)+" "+esc(String(a.task||"").slice(0,90))+"</h3>"+
+  '<span class="tag '+(a.status==="done"?"ok":a.status==="error"?"bad":"warn")+'">'+esc(a.status||"")+"</span></div>"+
+  '<div class="muted small">建立 '+fmtTime(a.createdAt)+(a.finishedAt?" · 完成 "+fmtTime(a.finishedAt):"")+"</div>"+
+  stepsHtml(a.steps)+
+  (a.result?'<details class="steps" '+(a.status==="done"?"open":"")+'><summary>結果</summary><div class="body small">'+md(String(a.result))+"</div></details>":"")+
+  "</div>").join("")
+  :'<div class="empty">還沒有子代理任務。</div>';
+}
+$("#subForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
+ await guard(post("/api/subagents",{task:f.get("task"),chatId:state.chatId||undefined}));
+ e.target.reset();toast("🐾 子代理已派出");guard(loadSubagents())};
+
+/* ---------- spaces ---------- */
+function spaceUrl(path,download){
+ return "/api/spaces/file?path="+encodeURIComponent(path)+"&token="+encodeURIComponent(TOKEN)+(download?"&download=1":"");
+}
+async function loadSpaces(){
+ const list=await get("/api/spaces");
+ $("#spacePreview").innerHTML="";
+ $("#spaceList").innerHTML=list.length?'<div class="card"><table><tr><th>檔案</th><th>大小</th><th>修改時間</th><th></th></tr>'+
+  list.map(f=>'<tr data-path="'+esc(f.path)+'"><td>'+esc(f.name||f.path)+
+   '<div class="muted small">'+esc(f.path)+(f.kind?" · "+esc(f.kind):"")+"</div></td>"+
+   "<td>"+fmtNum(f.size)+" B</td><td>"+fmtTime(f.mtime)+"</td>"+
+   '<td><div class="row"><button class="btn small" data-op="preview">預覽</button>'+
+   '<a class="btn small" style="text-decoration:none" href="'+spaceUrl(f.path,true)+'">⬇ 下載</a></div></td></tr>').join("")+
+  "</table></div>"
+  :'<div class="empty">成果庫還空空的，喵斯產出的檔案會放在這裡。</div>';
+ $$("#spaceList [data-op=preview]").forEach(b=>b.onclick=()=>previewSpace(b.closest("tr").dataset.path));
+}
+async function previewSpace(path){
+ const box=$("#spacePreview");const ext=(path.split(".").pop()||"").toLowerCase();
+ box.innerHTML='<div class="card"><h3>'+esc(path)+'</h3><div class="pv muted">載入中…</div></div>';
+ const pv=box.querySelector(".pv");box.scrollIntoView({behavior:"smooth"});
+ try{
+  if(ext==="html"||ext==="htm"){
+   pv.innerHTML="";const ifr=document.createElement("iframe");
+   ifr.className="preview";ifr.setAttribute("sandbox","allow-scripts");ifr.src=spaceUrl(path);
+   pv.appendChild(ifr);
+  }else if(["md","txt","json","csv","log"].includes(ext)){
+   const r=await fetch(spaceUrl(path),{headers:{"X-Meowse-Token":TOKEN}});
+   if(!r.ok)throw new Error(r.status+" "+r.statusText);
+   const text=await r.text();
+   pv.className="pv body small";pv.innerHTML=ext==="md"?md(text):"<pre>"+esc(text)+"</pre>";
+  }else if(["png","jpg","jpeg","gif","webp","svg"].includes(ext)){
+   pv.innerHTML="";const img=document.createElement("img");
+   img.style.maxWidth="100%";img.src=spaceUrl(path);pv.appendChild(img);
+  }else{
+   pv.innerHTML='此格式不支援線上預覽，請 <a href="'+spaceUrl(path,true)+'">下載檔案</a>。';
+  }
+ }catch(e){pv.textContent="預覽失敗："+e.message}
+}
+$("#spacesReload").onclick=()=>guard(loadSpaces());
+
+/* ---------- memory ---------- */
+async function loadMemory(){
+ const files=await get("/api/memory/files");
+ $("#memFiles").innerHTML=files.length?files.map(f=>
+  '<div class="row" style="padding:5px 0;border-bottom:1px solid var(--line)">'+
+  '<span class="grow">📄 '+esc(f.path)+'</span><span class="muted small">'+fmtNum(f.size)+' B</span>'+
+  '<button class="btn small" data-path="'+esc(f.path)+'">編輯</button></div>').join("")
+  :'<div class="empty">還沒有記憶檔案。</div>';
+ $$("#memFiles [data-path]").forEach(b=>b.onclick=()=>guard(openMemory(b.dataset.path)));
+}
+async function openMemory(path){
+ const f=await get("/api/memory/file?path="+encodeURIComponent(path));
+ state.memPath=f.path||path;
+ $("#memEditCard").style.display="block";
+ $("#memEditTitle").textContent="✏️ "+state.memPath;
+ $("#memEditArea").value=f.content||"";
+ $("#memEditCard").scrollIntoView({behavior:"smooth"});
+}
+$("#memSaveBtn").onclick=async()=>{
+ if(!state.memPath)return;
+ await guard(put("/api/memory/file",{path:state.memPath,content:$("#memEditArea").value}));
+ toast("記憶已儲存");guard(loadMemory());
+};
+async function memSearch(){
+ const q=$("#memSearchQ").value.trim();if(!q)return;
+ const hits=await get("/api/memory/search?q="+encodeURIComponent(q));
+ $("#memSearchOut").innerHTML=hits.length?hits.map(h=>
+  '<div class="small" style="padding:5px 0;border-bottom:1px solid var(--line)">'+
+  '<a href="#" data-path="'+esc(h.path)+'">'+esc(h.path)+":"+esc(h.line)+"</a> — "+esc(h.snippet)+"</div>").join("")
+  :'<span class="muted small">沒有找到「'+esc(q)+'」。</span>';
+ $$("#memSearchOut [data-path]").forEach(a=>a.onclick=e=>{e.preventDefault();guard(openMemory(a.dataset.path))});
+}
+$("#memSearchBtn").onclick=()=>guard(memSearch());
+$("#memSearchQ").addEventListener("keydown",e=>{if(e.key==="Enter")guard(memSearch())});
+
+/* ---------- skills & connectors ---------- */
+async function loadSkills(){
+ const [skills,connectors]=await Promise.all([get("/api/skills"),get("/api/connectors")]);
+ $("#skillList").innerHTML=skills.length?skills.map(s=>
+  '<div class="card"><h3>🧩 '+esc(s.name)+'</h3>'+
+  (s.description?'<div class="small">'+esc(s.description)+"</div>":"")+
+  '<div class="muted small">'+esc(s.path||"")+(s.source?" · "+esc(s.source):"")+"</div></div>").join("")
+  :'<div class="empty">還沒有 Skills。</div>';
+ state.connectors=connectors||[];renderConnectors();
+}
+function renderConnectors(){
+ $("#connList").innerHTML=state.connectors.length?state.connectors.map((c,i)=>
+  '<div class="card" data-i="'+i+'"><div class="row"><h3 class="grow">'+esc(c.name||"未命名")+"</h3>"+
+  '<span class="tag '+(String(c.status||"").toLowerCase().includes("connect")||c.status==="ok"?"ok":"warn")+'">'+esc(c.status||"未知狀態")+"</span>"+
+  '<label class="row small"><input type="checkbox" class="c-enabled" '+(c.enabled?"checked":"")+"> 啟用</label></div>"+
+  '<div class="form-row"><label class="small muted">名稱<input type="text" class="c-name" style="width:100%" value="'+esc(c.name||"")+'"></label>'+
+  '<label class="small muted">指令 command<input type="text" class="c-command" style="width:100%" value="'+esc(c.command||"")+'"></label></div>'+
+  '<label class="small muted">備註 note<input type="text" class="c-note" style="width:100%" value="'+esc(c.note||"")+'"></label>'+
+  '<div class="row" style="margin-top:8px"><button class="btn small danger" data-op="remove">移除</button></div></div>').join("")
+  :'<div class="empty">尚未設定任何 Connector。</div>';
+ $$("#connList [data-op=remove]").forEach(b=>b.onclick=()=>{
+  collectConnectors();state.connectors.splice(+b.closest(".card").dataset.i,1);renderConnectors()});
+}
+function collectConnectors(){
+ $$("#connList .card").forEach(card=>{
+  const c=state.connectors[+card.dataset.i];if(!c)return;
+  c.name=card.querySelector(".c-name").value;
+  c.command=card.querySelector(".c-command").value;
+  c.note=card.querySelector(".c-note").value;
+  c.enabled=card.querySelector(".c-enabled").checked;
+ });
+}
+$("#connAddBtn").onclick=()=>{collectConnectors();
+ state.connectors.push({name:"",enabled:false,command:"",note:"",status:"未連接"});renderConnectors()};
+$("#connSaveBtn").onclick=async()=>{collectConnectors();
+ await guard(put("/api/connectors",{connectors:state.connectors}));
+ toast("Connectors 已儲存");guard(loadSkills())};
+
+/* ---------- settings ---------- */
+async function loadSettings(){
+ const cfg=await get("/api/config");const form=$("#cfgForm");
+ form.deepPattern.value=cfg.deepPattern||"";form.fastPattern.value=cfg.fastPattern||"";
+ form.thinking.value=cfg.thinking||"medium";
+ form.timezoneOffsetMinutes.value=cfg.timezoneOffsetMinutes!=null?cfg.timezoneOffsetMinutes:480;
+ form.piPath.value=cfg.piPath||"";
+ guard(loadUsage());guard(loadStatus());
+}
+async function loadUsage(){
+ const u=await get("/api/usage");
+ $("#usageOut").innerHTML=
+  "<div>總計：<b>"+fmtNum(u.totalTokens)+"</b> tokens"+
+  (u.costKnown?" · $"+Number(u.totalCost||0).toFixed(4):" · 成本未知（後端未提供價格）")+"</div>"+
+  ((u.days&&u.days.length)?"<h4>每日用量</h4><table><tr><th>日期</th><th>Tokens</th><th>成本</th></tr>"+
+   u.days.slice(-14).map(d=>"<tr><td>"+esc(d.date)+"</td><td>"+fmtNum(d.tokens)+"</td><td>"+
+    (u.costKnown?"$"+Number(d.cost||0).toFixed(4):"—")+"</td></tr>").join("")+"</table>":"")+
+  ((u.routes&&u.routes.length)?"<h4>最近路由</h4>"+u.routes.slice(-10).reverse().map(r=>
+   '<div class="muted">'+fmtTime(r.ts)+" · "+esc(r.mode||"")+" → <b>"+esc(r.model||"")+"</b>"+
+   (r.reason?"（"+esc(r.reason)+"）":"")+"</div>").join(""):"");
+}
+$("#usageReload").onclick=()=>guard(loadUsage());
+$("#cfgForm").onsubmit=async e=>{e.preventDefault();const f=e.target;
+ await guard(put("/api/config",{deepPattern:f.deepPattern.value,fastPattern:f.fastPattern.value,
+  thinking:f.thinking.value,timezoneOffsetMinutes:Number(f.timezoneOffsetMinutes.value),
+  piPath:f.piPath.value}));
+ toast("設定已儲存");guard(loadStatus())};
+$("#exportBtn").onclick=async()=>{
+ const r=await guard(post("/api/export"));
+ const blob=new Blob([typeof r.content==="string"?r.content:JSON.stringify(r.content,null,2)],
+  {type:"application/json"});
+ const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+ a.download=r.filename||"meowse-backup.json";a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast("備份已匯出");
+};
+$("#importBtn").onclick=()=>$("#importFile").click();
+$("#importFile").onchange=e=>{
+ const file=e.target.files[0];e.target.value="";if(!file)return;
+ if(!confirm("匯入備份會覆寫現有資料，確定要繼續嗎？"))return;
+ const r=new FileReader();
+ r.onload=async()=>{await guard(post("/api/import",{content:String(r.result)}));
+  toast("匯入完成，重新載入中…");setTimeout(()=>location.reload(),600)};
+ r.readAsText(file);
+};
+
+/* ---------- init ---------- */
+(async function init(){
+ buildNav();
+ try{
+  await loadStatus();
+  await loadChats();
+  await refreshInboxBadge();
+  if(state.chats.length){
+   const first=state.chats.find(c=>!c.archived)||state.chats[0];
+   await openChat(first.id);
+  }else{renderMessages();connectSSE()}
+ }catch(e){
+  toast("初始化失敗："+e.message+"（請確認後端已啟動、URL 帶有正確 token）","error");
+  connectSSE();
+ }
+})();
+</script>
+</body>
+</html>
