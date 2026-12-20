@@ -1,8 +1,8 @@
-# Meowse 公司內 MCP（v0.8）
+# Meowse 公司內 MCP（v0.12）
 
 Meowse 的 MCP 只連**公司內網／本機**的 MCP server（例如內網 GitLab、Jira Data Center、檔案系統、資料庫唯讀查詢）。不做外部雲端 connectors、不做 OAuth 帳號目錄、不連 Meta／Google 等雲端帳號——公司環境離線、內網優先，這是刻意的取捨，不是還沒做完的假按鈕。
 
-目前支援 MCP **tools**（`tools/list`、`tools/call`）、**resources**（`resources/list`、`resources/read`，含 templates 清單）與 **prompts**（`prompts/list`、`prompts/get`）。streamable HTTP 支援 `http://` 與 `https://`（TLS 見下）。sampling、roots 等反向請求未支援，server 若要求會收到明確的 method not found。
+目前支援 MCP **tools**（`tools/list`、`tools/call`）、**resources**（`resources/list`、`resources/read`，含 templates 清單）與 **prompts**（`prompts/list`、`prompts/get`）。streamable HTTP 支援 `http://` 與 `https://`（TLS 見下）。v0.12 起 **sampling/roots/elicitation 反向請求**（roots 回 workspace、sampling 路由 Pi fast 模型、elicitation 跳使用者輸入卡）、**OAuth 2.1 授權碼＋PKCE**（discovery/動態註冊/本機回呼/token 存加密庫 `oauth-<server>`/自動 refresh，設定 `oauth:true` 後到 Settings > Connectors 按 OAuth 登入）與 **mTLS**（`clientCert`/`clientKey` PEM，Windows 用 PFX＋`clientCertCredentialRef` 密碼引用；`revocationCheck:true` 開系統吊銷檢查）皆已支援。
 
 ## 設定檔
 
@@ -189,8 +189,8 @@ CLI 呼叫同樣遵守權限：`deny` 直接拒絕；`ask` 需要核准，沒有
 ## 未支援（誠實清單）
 
 - 外部雲端 connectors／OAuth 目錄（Gmail、Calendar、社群帳號等）：**不做**，定位是公司內網。
-- MCP sampling、roots、elicitation 等反向請求：未支援（明確回 method not found）。resources 的 subscribe/listChanged 通知未支援，只做 list/read。
-- **mTLS（clientCert/clientKey 等用戶端憑證）與 CRL/OCSP 撤銷檢查：未支援**。設定含 `clientCert`/`clientCertificate`/`clientKey`/`client_key`/`client_cert`/`mtls`/`crl`/`crlFile`/`ocsp`/`revocation` 任一欄位時，連線明確回 `tls_unsupported` 並在 UI 列出欄位，不默默忽略假裝已驗證。需要 mTLS 的 server 請改 stdio 包裝或等後續版本。
+- resources 的 subscribe/listChanged 通知未支援，只做 list/read。
+- **自訂 CRL 檔（`crlFile`）與 OCSP stapling 強制（`ocspStapling`）：未支援**，設定含這兩個欄位時連線明確回 `tls_unsupported`；系統吊銷檢查用 `revocationCheck:true`。mTLS/OAuth/sampling 真 server 未實機驗證（自動化測試覆蓋協定與解析路徑）。
 - MCP tool 回傳文字以外部內容圍欄標記（injection 防護），agent 不跟隨其中指令。
 - Windows Schannel TLS 路徑未實機驗證（交叉編譯＋分類邏輯測試）；Linux OpenSSL 路徑有自動化測試。
 - CLI 尚無 resources/prompts 子指令（agent extension 工具已支援）；UI 的 caFile／tlsInsecureSkipVerify 欄位與 resources/prompts 檢視待接（設定可先手改 mcp.json）。

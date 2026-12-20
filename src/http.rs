@@ -15,6 +15,8 @@ pub struct Request {
     pub query: HashMap<String, String>,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
+    /// v0.11 對端 IP（區網存取稽核/限流用；本機連線為 127.0.0.1）
+    pub peer: String,
 }
 
 impl Request {
@@ -100,7 +102,7 @@ enum ParseResult {
 
 const MAX_BODY: usize = 64 * 1024 * 1024;
 
-fn parse_request(reader: &mut BufReader<TcpStream>) -> ParseResult {
+fn parse_request<S: Read>(reader: &mut BufReader<S>) -> ParseResult {
     let mut line = String::new();
     match reader.read_line(&mut line) {
         Ok(0) | Err(_) => return ParseResult::Closed,
@@ -159,6 +161,7 @@ fn parse_request(reader: &mut BufReader<TcpStream>) -> ParseResult {
         query,
         headers,
         body,
+        peer: String::new(),
     })
 }
 
@@ -221,31 +224,66 @@ fn status_text(code: u16) -> &'static str {
 
 pub type Handler = Arc<dyn Fn(Request) -> Response + Send + Sync>;
 
-/// 手寫 HTTP server：thread-per-connection（上限 128 條，超限直接關閉），
-/// 只綁 localhost。v0.8：keep-alive、gzip（Accept-Encoding 協商）、
-/// ETag/304（GET 大 body）、413 明確錯誤。
+/// 手寫 HTTP server：thread-per-connection（上限 128 條，超限直接關閉）。
+/// v0.8：keep-alive、gzip（Accept-Encoding 協商）、ETag/304、413 明確錯誤。
+/// v0.11：可綁任意位址（區網模式）、可停（stop flag）、可選 TLS 1.3
+/// （手寫，見 v11::TlsStream）。主 server 只綁 127.0.0.1 明文；
+/// 區網 listener 另開埠，預設關閉。
 pub fn serve(port: u16, handler: Handler) -> std::io::Result<()> {
-    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    serve_bind(
+        "127.0.0.1",
+        port,
+        handler,
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        None,
+    )
+}
+
+pub fn serve_bind(
+    bind_addr: &str,
+    port: u16,
+    handler: Handler,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    tls: Option<Arc<crate::v11::TlsServerConfig>>,
+) -> std::io::Result<()> {
+    let listener = TcpListener::bind((bind_addr, port))?;
+    listener.set_nonblocking(true)?;
     let active = Arc::new(AtomicUsize::new(0));
-    for stream in listener.incoming() {
-        match stream {
-            Ok(s) => {
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        match listener.accept() {
+            Ok((s, peer_addr)) => {
                 if active.load(Ordering::SeqCst) >= 128 {
                     drop(s);
                     continue;
                 }
                 let h = handler.clone();
                 let active = active.clone();
+                let tls = tls.clone();
+                let peer = peer_addr.ip().to_string();
                 active.fetch_add(1, Ordering::SeqCst);
                 std::thread::spawn(move || {
-                    handle_conn(s, h);
+                    let _ = s.set_nodelay(true);
+                    // 握手/讀取逾時：慢速連線不佔執行緒太久
+                    let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
+                    match tls {
+                        Some(cfg) => match crate::v11::TlsStream::accept(s, &cfg) {
+                            Ok(stream) => handle_conn(stream, h, peer),
+                            Err(_) => { /* TLS 握手失敗直接關閉（不洩漏細節） */ }
+                        },
+                        None => handle_conn(s, h, peer),
+                    }
                     active.fetch_sub(1, Ordering::SeqCst);
                 });
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(100));
             }
             Err(_) => continue,
         }
     }
-    Ok(())
 }
 
 fn wants_keep_alive(req: &Request) -> bool {
@@ -256,14 +294,10 @@ fn wants_keep_alive(req: &Request) -> bool {
     }
 }
 
-fn handle_conn(mut stream: TcpStream, handler: Handler) {
-    let _ = stream.set_nodelay(true);
-    let Ok(read_half) = stream.try_clone() else { return };
-    let mut reader = BufReader::new(read_half);
+fn handle_conn<S: Read + Write>(stream: S, handler: Handler, peer: String) {
+    let mut reader = BufReader::new(stream);
     loop {
-        // keep-alive 閒置 30 秒回收執行緒
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-        let req = match parse_request(&mut reader) {
+        let mut req = match parse_request(&mut reader) {
             ParseResult::Req(r) => r,
             ParseResult::Closed => return,
             ParseResult::TooLarge => {
@@ -272,12 +306,13 @@ fn handle_conn(mut stream: TcpStream, handler: Handler) {
                     "HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
-                let _ = stream.write_all(head.as_bytes());
-                let _ = stream.write_all(body.as_bytes());
-                let _ = stream.flush();
+                let _ = reader.get_mut().write_all(head.as_bytes());
+                let _ = reader.get_mut().write_all(body.as_bytes());
+                let _ = reader.get_mut().flush();
                 return;
             }
         };
+        req.peer = peer.clone();
         let keep_alive = wants_keep_alive(&req);
         let accept_gzip = accepts_gzip(&req);
         let if_none_match = req.header("if-none-match").map(|s| s.to_string());
@@ -309,7 +344,7 @@ fn handle_conn(mut stream: TcpStream, handler: Handler) {
                             if is_html { "no-cache" } else { "no-store" },
                             if keep_alive { "keep-alive" } else { "close" }
                         );
-                        if stream.write_all(head.as_bytes()).is_err() || stream.flush().is_err() {
+                        if reader.get_mut().write_all(head.as_bytes()).is_err() || reader.get_mut().flush().is_err() {
                             return;
                         }
                         if keep_alive {
@@ -347,9 +382,9 @@ fn handle_conn(mut stream: TcpStream, handler: Handler) {
                     head.push_str(&format!("{}: {}\r\n", k, v));
                 }
                 head.push_str("\r\n");
-                if stream.write_all(head.as_bytes()).is_err()
-                    || stream.write_all(&out_body).is_err()
-                    || stream.flush().is_err()
+                if reader.get_mut().write_all(head.as_bytes()).is_err()
+                    || reader.get_mut().write_all(&out_body).is_err()
+                    || reader.get_mut().flush().is_err()
                 {
                     return;
                 }
@@ -359,26 +394,27 @@ fn handle_conn(mut stream: TcpStream, handler: Handler) {
             }
             Response::Sse(rx) => {
                 let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n";
-                if stream.write_all(head.as_bytes()).is_err() {
+                if reader.get_mut().write_all(head.as_bytes()).is_err() {
                     return;
                 }
-                let _ = stream.flush();
+                let _ = reader.get_mut().flush();
                 loop {
                     match rx.recv_timeout(Duration::from_secs(25)) {
                         Ok(data) => {
-                            if stream
+                            if reader
+                                .get_mut()
                                 .write_all(format!("data: {}\n\n", data).as_bytes())
                                 .is_err()
                             {
                                 break;
                             }
-                            let _ = stream.flush();
+                            let _ = reader.get_mut().flush();
                         }
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                            if stream.write_all(b": ping\n\n").is_err() {
+                            if reader.get_mut().write_all(b": ping\n\n").is_err() {
                                 break;
                             }
-                            let _ = stream.flush();
+                            let _ = reader.get_mut().flush();
                         }
                         Err(_) => break,
                     }

@@ -15,6 +15,8 @@ pub struct Config {
     pub fast_pattern: String,
     pub thinking: String,
     pub timezone_offset_minutes: i64,
+    /// v0.11 IANA 時區名稱（DST 規則引擎）；offset 欄位同步為目前偏移供舊路徑使用
+    pub timezone_name: String,
     pub pi_path: String,
     pub onboarded: bool,
     pub port: u16,
@@ -50,6 +52,7 @@ impl Default for Config {
             fast_pattern: "sonnet 5.5".into(),
             thinking: "medium".into(),
             timezone_offset_minutes: 480,
+            timezone_name: "Asia/Taipei".into(),
             pi_path: String::new(),
             onboarded: false,
             port: 7788,
@@ -149,6 +152,8 @@ pub struct Tracking {
     pub chat_id: String,
     pub goal_id: String,
     pub logs: Vec<Value>, // {ts,text}
+    /// v0.12 自動完成偵測條件（hook expr，如 file:...:contains:done / mcp:server:tool）
+    pub auto_check: String,
 }
 impl Tracking {
     pub fn effective_status(&self, now_ms: i64) -> String {
@@ -185,6 +190,8 @@ pub struct Schedule {
     pub hook_state: String,
     /// v0.6：patrol|feed|ideas|memory-extract|goal-checkin|user（舊資料空字串以名稱推斷）
     pub category: String,
+    /// v0.11：排程專屬 IANA 時區（空字串 = 用 config.timezone_name）
+    pub timezone: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -199,6 +206,10 @@ pub struct FeedItem {
     pub category: String,
     pub kicker: String,
     pub why: String,
+    /// v0.12 Feed 內 idea 帖連結的 idea id（空=一般帖）
+    pub idea_id: String,
+    /// v0.12 引用校驗結果摘要
+    pub citation_note: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -210,6 +221,10 @@ pub struct Idea {
     pub status: String, // open | done | skipped
     pub ts: i64,
     pub expires_at: i64,
+    /// v0.12 來源鏈與理由、執行中的子代理 id（進度細節）
+    pub rationale: String,
+    pub sources: Vec<Value>,
+    pub run_subagent_id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -235,6 +250,8 @@ pub struct Subagent {
     pub chat_id: String,
     pub created_at: i64,
     pub finished_at: Option<i64>,
+    /// v0.12 即時進度（串流輸出尾段，SSE 推送 + Activity 顯示）
+    pub progress: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -1011,12 +1028,16 @@ impl Store {
             }
         }
         // 內建 skills 範本（include_str，首次啟動複製到資料目錄，可自行修改）
-        let skills: [(&str, &str); 5] = [
+        let skills: [(&str, &str); 9] = [
             ("morning-brief", include_str!("../skills/morning-brief/SKILL.md")),
             ("weekly-review", include_str!("../skills/weekly-review/SKILL.md")),
             ("file-organize", include_str!("../skills/file-organize/SKILL.md")),
             ("web-research", include_str!("../skills/web-research/SKILL.md")),
             ("memory-tidy", include_str!("../skills/memory-tidy/SKILL.md")),
+            ("document-create", include_str!("../skills/document-create/SKILL.md")),
+            ("research-report", include_str!("../skills/research-report/SKILL.md")),
+            ("meeting-notes", include_str!("../skills/meeting-notes/SKILL.md")),
+            ("spreadsheet-analysis", include_str!("../skills/spreadsheet-analysis/SKILL.md")),
         ];
         for (name, content) in skills {
             let dir = self.home.join("skills").join(name);
@@ -1136,13 +1157,71 @@ impl Store {
         self.write_taste_profile();
     }
     pub fn write_taste_profile(&self) {
+        self.write_taste_profile_semantic(None);
+    }
+    /// v0.11 TASTE.md v2：主題彙整 + 語意摘要（semantic=None 時保留既有語意段，
+    /// 避免每次 taste 訊號把自我改進產生的語意摘要洗掉）
+    pub fn write_taste_profile_semantic(&self, semantic: Option<&str>) {
         let date = util::date_key(util::now_ms(), self.db.config.timezone_offset_minutes);
-        let md = crate::v09::taste_profile_md(&self.db.taste, &date);
+        let preserved: Option<String> = if semantic.is_none() {
+            let old = fs::read_to_string(self.home.join("memory/TASTE.md")).unwrap_or_default();
+            let lines: Vec<&str> = old
+                .lines()
+                .filter(|l| l.starts_with("- 偏好：") || l.starts_with("- 反感："))
+                .collect();
+            if lines.is_empty() { None } else { Some(lines.join("\n")) }
+        } else {
+            None
+        };
+        let md = crate::v11::taste_profile_md_v2(
+            &self.db.taste,
+            &date,
+            util::now_ms(),
+            semantic.or(preserved.as_deref()),
+        );
         let _ = fs::create_dir_all(self.home.join("memory"));
         let _ = util::atomic_write(&self.home.join("memory/TASTE.md"), md.as_bytes());
     }
     pub fn taste_profile_summary(&self) -> String {
-        crate::v09::taste_profile_summary(&self.db.taste)
+        let base = crate::v09::taste_profile_summary(&self.db.taste);
+        let (liked, disliked) = crate::v11::taste_topics(&self.db.taste, util::now_ms());
+        if liked.is_empty() && disliked.is_empty() {
+            return base;
+        }
+        let fmt_topics = |v: &[(String, f64, Vec<String>)]| {
+            v.iter().take(5).map(|(t, s, _)| format!("{}({:.1})", t, s)).collect::<Vec<_>>().join("、")
+        };
+        format!(
+            "{}；主題彙整偏好：{}；反感：{}",
+            base,
+            if liked.is_empty() { "（無）".into() } else { fmt_topics(&liked) },
+            if disliked.is_empty() { "（無）".into() } else { fmt_topics(&disliked) },
+        )
+    }
+    /// v0.11 claim 出處全覆蓋：掃記憶檔舊條列回填 claim（出處未知誠實標記）。
+    /// 回傳新建數；冪等（重跑不重複）。
+    pub fn backfill_claims(&mut self) -> usize {
+        let mut files: Vec<(String, String)> = Vec::new();
+        for f in self.memory_files() {
+            let rel = f["path"].as_str().unwrap_or("").to_string();
+            if rel.ends_with("TASTE.md") || rel.ends_with("NOTES.md") {
+                continue;
+            }
+            if let Ok(content) = fs::read_to_string(self.home.join(&rel)) {
+                files.push((rel, content));
+            }
+        }
+        let date = util::date_key(util::now_ms(), self.db.config.timezone_offset_minutes);
+        let new_claims =
+            crate::v11::backfill_claims_from_files(&files, &self.db.claims, &date);
+        let n = new_claims.len();
+        for c in new_claims {
+            self.db.claims.push(c);
+        }
+        if n > 0 {
+            self.log_activity("memory", &format!("claim 出處回填：舊記憶補建 {} 筆（原始出處未知標記）", n));
+        }
+        n
     }
 
     // ---------- v0.9 核准歷史 / Always allow ----------
@@ -1207,7 +1286,7 @@ impl Store {
             ].iter().enumerate() {
                 self.db.feed.push(FeedItem{ id:util::new_id("feed"), title:t.to_string(), body:b.to_string(),
                     source:"intro".into(), ts:now-(i as i64)*1000, loved:false,
-                    category:"Getting started".into(), kicker:"Getting started".into(), why:"新用戶入門帖".into() });
+                    category:"Getting started".into(), kicker:"Getting started".into(), why:"新用戶入門帖".into(), ..Default::default() });
             }
         }
         if self.db.ideas.is_empty() {
@@ -1215,7 +1294,7 @@ impl Store {
                           ("整理桌面檔案","幫我盤點 workspace 檔案並提出分類建議，先預覽不動檔。"),
                           ("建立第一個目標","陪我定一個本週目標，拆成可追蹤的進度。")] {
                 self.db.ideas.push(Idea{ id:util::new_id("idea"), title:t.into(), body:b.into(),
-                    status:"open".into(), ts:now, expires_at:now+14*86_400_000 });
+                    status:"open".into(), ts:now, expires_at:now+14*86_400_000, ..Default::default() });
             }
         }
     }
@@ -1818,6 +1897,10 @@ impl Store {
     }
 
     pub fn add_usage(&mut self, usage: &Value) {
+        self.add_usage_model(usage, "");
+    }
+    /// v0.12 用量依模型拆分（byModel 進 usage_days，供預算警戒）
+    pub fn add_usage_model(&mut self, usage: &Value, model: &str) {
         let tokens = usage
             .get("totalTokens")
             .and_then(|v| v.as_i64())
@@ -1846,6 +1929,19 @@ impl Store {
                 "date": key, "tokens": tokens,
                 "cost": cost.unwrap_or(0.0), "costKnown": cost.is_some()
             }));
+        }
+        if !model.trim().is_empty() {
+            if let Some(day) = self.db.usage_days.iter_mut().find(|d| d["date"].as_str() == Some(key.as_str())) {
+                if !day["byModel"].is_object() {
+                    day["byModel"] = json!({});
+                }
+                let entry = day["byModel"].as_object_mut().unwrap()
+                    .entry(model.to_string()).or_insert_with(|| json!({"tokens": 0, "cost": 0.0}));
+                entry["tokens"] = json!(entry["tokens"].as_i64().unwrap_or(0) + tokens);
+                if let Some(c) = cost {
+                    entry["cost"] = json!(entry["cost"].as_f64().unwrap_or(0.0) + c);
+                }
+            }
         }
     }
 }
@@ -2311,7 +2407,6 @@ impl Store {
         self.db.config.seeded_proactive = true;
         let enabled = self.db.config.proactive_enabled
             && self.db.config.proactive_frequency != "off";
-        let offset = self.db.config.timezone_offset_minutes;
         let mut created: Vec<String> = Vec::new();
         for (key, title, prompt, kind, expr, target, mode, cat) in schedule_templates() {
             if !["patrol-morning","patrol-noon","patrol-evening","feed-daily","ideas-daily","memory-extract"].contains(&key) {
@@ -2325,7 +2420,7 @@ impl Store {
                 id: util::new_id("sched"), name: title.into(), prompt: prompt.into(),
                 kind: kind.into(), expr: expr.into(), enabled, target: target.into(),
                 mode: mode.into(),
-                next_run: util::schedule_next(kind, expr, util::now_ms(), offset),
+                next_run: crate::v11::schedule_next_zone(kind, expr, util::now_ms(), &self.db.config.timezone_name),
                 created_at: util::now_ms(), category: cat.into(), ..Default::default()
             });
             created.push(title.into());

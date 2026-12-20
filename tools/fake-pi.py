@@ -214,6 +214,32 @@ class FakePi:
                       "- 待跟進：確認下週回顧時間")
         elif "[MEOWSE_PATROL]" in user_message:
             canned = "巡邏發現變化：請看 Inbox 說明（fake 巡邏回覆）。"
+        elif "[MEOWSE_SEMANTIC_TIDY]" in user_message:
+            # v0.10 語意整理 canned：引用 prompt 裡 MEMORY.md 的 bullet 原文
+            # 做合併示範（找含「烏龍茶」的兩條不同 bullet，keep 第一條）
+            bullets = []
+            in_mem = False
+            for line in user_message.splitlines():
+                if line.startswith("--- MEMORY.md"):
+                    in_mem = True
+                    continue
+                if line.startswith("--- ") and in_mem:
+                    break
+                if in_mem and line.strip().startswith("- "):
+                    t = line.strip()[2:].split("<!--")[0].strip()
+                    bullets.append(t)
+            tea = [b for b in bullets if "烏龍茶" in b]
+            merges = []
+            if len(tea) >= 2:
+                merges = [{"keep": tea[0], "remove": tea[1:]}]
+            canned = json.dumps({
+                "merges": merges,
+                "contradictions": [],
+                "preferences": ["使用者偏好繁體中文回覆（fake 語意萃取）"],
+                "relationships": [{"name": "小明", "relation": "同事",
+                                   "note": "常一起討論半導體（fake 語意萃取）"}],
+                "alignment": "直接實用、先給結論（fake 語意合成）",
+            }, ensure_ascii=False)
         elif "[MEOWSE_FEED]" in user_message:
             canned = "今日 Feed（fake）：依 brief 與口味整理的重點，無捏造來源。"
         if canned is not None:

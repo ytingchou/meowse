@@ -7,6 +7,7 @@
  *        feed_prompt_get/set, feed_unit_create, ideas_list/act,
  *        web_search, web_fetch (citations stored on the message),
  *        card_list/card_agenda/card_options (structured cards),
+ *        document_create (PDF/DOCX/XLSX/CSV/PPTX/HTML into Library),
  *        memory_explain/memory_correct (claim provenance chain).
  * All execution goes through Meowse (POST /api/agent/tools) so Meowse's
  * permission gate applies: token + chatId ownership verified server-side;
@@ -38,6 +39,7 @@ function params(schema: Record<string, any>): any {
       else if (v === "boolean?") props[k] = Type.Optional(Type.Boolean());
       else if (v === "number?") props[k] = Type.Optional(Type.Number());
       else if (v === "array") props[k] = Type.Array(Type.Any());
+      else if (v === "array?") props[k] = Type.Optional(Type.Array(Type.Any()));
       else props[k] = Type.Any();
     }
     return Type.Object(props);
@@ -48,7 +50,7 @@ function params(schema: Record<string, any>): any {
     properties[k] =
       v === "boolean?" ? { type: "boolean" }
       : v === "number?" ? { type: "number" }
-      : v === "array" ? { type: "array", items: {} }
+      : v === "array" || v === "array?" ? { type: "array", items: {} }
       : { type: "string" };
     if (!String(v).endsWith("?")) required.push(k);
   }
@@ -105,6 +107,7 @@ const SCHEDULE_FIELDS = {
   mode: "string?",
   enabled: "boolean?",
   goalId: "string?",
+  timezone: "string?",
 };
 
 export default function (pi: any): void {
@@ -112,7 +115,7 @@ export default function (pi: any): void {
     name: "schedule_create",
     label: "建立排程",
     description:
-      "建立真排程（使用者說提醒我/每天/每週/定時就用這個，不要口頭答應）。kind: once（expr 如 2026-12-21 09:00）/ interval（30m、2h、1d）/ cron（5 欄，如 30 8 * * *）/ hook（file:路徑 或 file:路徑:contains:文字）。target: chat（回原對話，預設）/ inbox / feed / ideas。建立後對話會出現排程卡。",
+      "建立真排程（使用者說提醒我/每天/每週/定時就用這個，不要口頭答應）。kind: once（expr 如 2026-12-21 09:00）/ interval（30m、2h、1d）/ cron（5 欄，如 30 8 * * *）/ hook（file:路徑 或 file:路徑:contains:文字）。target: chat（回原對話，預設）/ inbox / feed / ideas。timezone 選填 IANA 名稱（如 America/New_York，含 DST 處理；不填用使用者設定時區）。建立後對話會出現排程卡。",
     parameters: params({ ...SCHEDULE_FIELDS, name: "string", prompt: "string", kind: "string", expr: "string" }),
     async execute(_id: string, p: any) {
       return textResult(await callTool("schedule_create", p));
@@ -250,12 +253,52 @@ export default function (pi: any): void {
   reg("card_options", "出選項卡",
     "需要使用者決策時出結構化選項卡（question + options [{label, value?}] 或字串陣列，1-8 個）。使用者一鍵選擇後回覆會以新訊息送回你；不要假裝已選、不要在文字裡列選項假裝卡片。",
     { question: "string", options: "array" });
+  reg("card_widget", "出互動 widget 卡",
+    "在對話出互動 HTML widget（sandbox iframe 渲染，狀態持久化）。html 是完整片段（可含 <style>/<script>，上限 64K）；widget 內用 window.meowseWidget.getState() 讀初始狀態、setState(obj) 保存（重開對話還在）、onState(cb) 接收更新。sandbox 無 same-origin 權限、預設不連外。計算機/小遊戲/互動圖表/表單用這個，不要貼程式碼要使用者自己跑。",
+    { title: "string?", html: "string", height: "number?", state: "object?" });
+  reg("card_letter", "出 Letter 簡報卡",
+    "在對話出 Letter 長文簡報卡（標題/副標/日期 + Markdown body 或 sections [{heading, body}]）。週報/回顧/正式簡報用這個，不要貼一長串文字。",
+    { title: "string", subtitle: "string?", date: "string?", body: "string?", sections: "array?" });
+  reg("card_map", "出地圖卡",
+    "在對話出地圖卡（本地繪製示意圖 + OpenStreetMap/Google 地圖連結，不依賴 CDN、離線可看座標）。lat/lon 必填，markers [{lat, lon, label}] 選填，zoom 1-18。地點/路線/多點標記用這個；座標必須來自查證，不要捏造。",
+    { title: "string?", lat: "number", lon: "number", zoom: "number?", markers: "array?", note: "string?" });
   reg("memory_explain", "查記憶出處",
     "查記憶 claim 出處鏈（query: claim id 或關鍵字）：來源對話/日期/檔案/取代關係。回答事實來源或使用者質疑記憶時用；查不到誠實說，不要捏造來源。",
     { query: "string" });
   reg("memory_correct", "糾正記憶",
     "糾正一條記憶 claim（需 claimId 先 memory_explain 查 + text 新事實）。舊 claim 標 superseded 保留出處鏈，新 claim 生效。",
     { claimId: "string", text: "string" });
+  reg("document_create", "產出文件",
+    "產出文件進 Library 並在對話出文件卡（產出後 Meowse 自檢格式）。format: pdf/docx/xlsx/csv/pptx/html（html=單檔簡報）。title 必填。內容擇一或組合：sections [{heading, paragraphs[], bullets[]}]（pdf/docx/html）、tables [{title, headers[], rows[[]]}]（xlsx/csv/pdf/docx）、slides [{title, bullets[], notes}]（pptx/html）。使用者要報告/簡報/試算表/文件就用這個，不要只貼文字假裝交付；工具回錯誤就誠實說明。",
+    { format: "string", title: "string", body: "string?", sections: "array?", tables: "array?", slides: "array?" });
+  reg("workflow_create", "建立工作流",
+    "建立多步驟 workflow（name + steps[{id?,name?,kind:prompt/tool/approval,prompt?,tool?,arguments?,dependsOn?,condition?(contains:/notContains:/equals:),retries?,mode?}]）。依賴成 DAG、條件依前步輸出、approval 是人工核准點。prompt 可用 {{stepId}} 注入前步輸出。",
+    { name: "string", description: "string?", steps: "array" });
+  reg("workflow_list", "列出工作流", "列出 workflows 與最近執行。執行/查狀態前先呼叫找 id。", {});
+  reg("workflow_run", "執行工作流",
+    "背景執行 workflow（需 id）。完成 handoff 回對話；不要等它、不要假裝已完成。",
+    { id: "string" });
+  reg("workflow_status", "查工作流狀態",
+    "查 workflow 執行狀態（runId 選填，省略查最近一次）：各步驟 status/output/error。",
+    { runId: "string?" });
+  reg("image_generate", "生成圖片",
+    "生成圖片進 Library（prompt 必填）。只有 provider 支援或已設定圖片 endpoint 才可用；工具回不可用就誠實說明，不要假裝已生成。",
+    { prompt: "string", size: "string?" });
+  reg("podcast_create", "產生 Podcast",
+    "把腳本用本地 TTS 合成 podcast 音檔進 Library 並發 Feed 帖（title + script）。本地發布，不假裝已上架公開 feed。",
+    { title: "string", script: "string" });
+  reg("desktop_screenshot", "桌面截圖",
+    "截取使用者桌面（需使用者核准，背景不可用）。圖片回傳給你看並存 Library；看不到就誠實說。",
+    {});
+  reg("clipboard_get", "讀剪貼簿", "讀使用者剪貼簿（需核准，背景不可用）。", {});
+  reg("clipboard_set", "寫剪貼簿", "把文字寫進使用者剪貼簿（需核准）。", { text: "string" });
+  reg("window_list", "列出視窗", "列出目前桌面視窗標題。", {});
+  reg("booking_track", "訂單追蹤",
+    "訂票/訂房/訂餐完成後建追蹤（title 必填；merchant/detail/confirmation/dueAt 選填）。不要把完整卡號寫進 detail。",
+    { title: "string", merchant: "string?", detail: "string?", confirmation: "string?", dueAt: "number?" });
+  reg("goal_log_edit", "編輯目標日誌",
+    "改或刪目標日誌單筆（goalId + index + text，或 delete=true）。",
+    { goalId: "string", index: "number", text: "string?", delete: "boolean?" });
   reg("ideas_act", "處理 Idea",
     "處理 idea（需 id + action）：run=派子代理執行、skip=略過（記口味訊號）、done=標記完成、open=重新開啟。",
     { id: "string", action: "string" });

@@ -1,4 +1,4 @@
-# Meowse v0.7.0 — Muse 1:1 對齊對照（v0.5 定調，v0.6/v0.7 逐項更新）
+# Meowse v0.10.0 — Muse 1:1 對齊對照（v0.5 定調，逐版更新）
 
 > 定調（2026-12-20 使用者原話）：「我們先 1:1 的複製整個 Muse bot 的功能之後再來思考客製化」
 > 「讓整個 ui 的設計美感跟 ux flow 都跟 muse bot 一模一樣 不要自己設計」
@@ -8,6 +8,8 @@
 > 不是從 Muse 截圖描摹。保留 Meowse 名字與貓咪頭像。客製化功能本版不加。
 
 圖例：✅ 已複製（本地真功能）／🔁 本地替代（形狀相同、機制不同並明說）／☁️ 雲端做不到（附原因）
+
+> **v0.10 更新**：對話文件卡（document_create 產出 PDF/DOCX/XLSX/CSV/PPTX/HTML，自檢徽章＋下載＋Library 入口）；Settings>Connectors Skills 管理（啟停 switch/版本/來源 pill/預覽 modal/匯出下載/匯入表單，形狀沿用既有 list-row/card）；Settings>General 軟體更新區（檢查/下載更新/每日檢查開關/離線錯誤明示）；無障礙（skip link、aria-live、focus trap、aria-current、焦點可見）；i18n 主要字串 zh-TW/en 即時切換。完整逐項狀態見 completion-100.zh-TW.md。
 
 ## UI / UX 殼層
 
@@ -37,7 +39,7 @@
 | 記憶 | ✅ v0.6：真 TF-IDF（中文 bigram+多詞+IDF、cap+截斷標示）+agent memory_search/save/forget 工具（確認卡）；注入配額保尾段+people/groups INDEX 自動生成+session mtime 刷新；每日萃取預設啟用（去重+來源）；forget 擴掃真刪（含 Goals/ideas/inbox/排程/標題/workspace）+重掃驗證殘留清單；匯入/Identity 編輯。非語意向量，誠實標示 |
 | 對話 | ✅ 刪除自己訊息、反應、引用、分享（本地匯出）、附件（圖片/檔案/拖放/貼上）、聽寫游標插入/附加不覆寫（Web Speech，不支援明說）、語音訊息手動開始/停止錄音（上限 120 秒）真存音檔進 Library＋對話內播放（🔁 無本機轉錄引擎，標示未轉錄不假裝）、附件二進位落盤 Library＋圖片縮圖重開還在、結構化卡片 card_list/card_agenda/card_options（選項一鍵回覆送回 agent）、目標/追蹤/子代理/排程/語音結構化卡（子代理 Stop、追蹤完成）、圖片生成入口（🔁 草稿進 composer，取決於 Pi provider） |
 | 核准/權限 | ✅ Approvals 面板、Activity 執行中 Stop（對話 abort＋子代理真 kill）、Settings>Permissions 總覽＋Manage（Connectors/Websites/Spaces/Scheduled tasks 逐項 Allow/Ask/Deny 全真生效：Spaces Ask 讀放行寫跳卡、Schedules Ask 進 Inbox 等手動核准、connector Ask 最嚴格者勝、網站 Revoke、Reset approvals）；Browser 四權限接真 API（下載 Ask 事後放行：前景跳卡保留/拒絕移除、背景移除＋Inbox）；核准歷史 append-only（Approvals/Activity 可查、清除需 CLEAR 留紀錄）、Always allow 範圍授權可撤銷（Settings>Permissions/Approvals）；PowerShell/cmd 破壞指令同 bash 跳卡 |
-| Settings panes | ✅ 對話框左側 panes：General（Appearance 淺/深/系統＋主題色、Usage、Language、主動/通知、Meowse 專屬 Pi 路徑/模型/doctor 低調一區）、Browser（造訪/下載/上傳/填憑證 Allow/Ask/Deny＋狀態/啟動/逐站權限）、Connectors（搜尋＋Available/Connected、公司內 MCP 管理、Skills 清單在其下方）、Permissions、Data Controls（匯入/forget/匯出/Reset）、Help & Support、Legal info。無自創分頁；Messaging Channels/Devices/Wallet/Secure store 為 ☁️ 不放假入口，原因寫在 Legal 與本文件 |
+| Settings panes | ✅ 對話框左側 panes：General（Appearance 淺/深/系統＋主題色、Usage、Language zh-TW/en 真切換、主動/通知、桌面常駐、Meowse 專屬 Pi 路徑/模型/doctor、軟體更新區）、Browser（造訪/下載/上傳/填憑證 Allow/Ask/Deny＋狀態/啟動/逐站權限）、Connectors（搜尋＋Available/Connected、公司內 MCP 管理、Skills 管理在其下方：啟停/版本/來源/預覽/匯入匯出）、Permissions、Data Controls（匯入/forget/匯出/Reset）、Help & Support、Legal info。無自創分頁；Messaging Channels/Devices/Wallet/Secure store 為 ☁️ 不放假入口，原因寫在 Legal 與本文件 |
 | MCP/瀏覽器/子代理/Inbox/Skills 歸位 | ✅ MCP→Settings>Connectors；瀏覽器權限→Settings>Browser、操作入口在 rail Spaces 區；排程→Activity>Upcoming；記憶→Identity；子代理/Inbox→Activity；Skills→Settings>Connectors 下方。舊平鋪導覽全移除 |
 
 ## 雲端專屬（做不到，逐項原因）

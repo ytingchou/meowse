@@ -15,8 +15,8 @@ fn print_help() {
          用法：\n  meowse [--port N] [--no-open] [--demo]   啟動 server 並開瀏覽器（預設）\n  \
          meowse doctor                            檢查 Pi / 模型 / 資料目錄 / 埠\n  \
          meowse ask \"問題\" [--deep|--fast]        一次性 prompt，串流輸出到終端\n  \
-         meowse export [路徑]                     匯出備份（記憶/目標/排程/對話）\n  \
-         meowse import <路徑>                     從備份還原（會先備份現況）\n  \
+         meowse export [路徑] [--encrypt]         匯出備份（--encrypt 用環境變數 MEOWSE_BACKUP_PASSPHRASE 加密）\n  \
+         meowse import <路徑>                     從備份還原（加密備份同上環境變數給密碼）\n  \
          meowse install-extension                 安裝核准閘門 + MCP + 瀏覽器 + 排程/記憶工具 extension 到 ~/.pi/agent/extensions/\n  \
          meowse mcp list                          列出公司內 MCP server 與狀態\n  \
          meowse mcp test <name>                   測試連線並列工具\n  \
@@ -30,6 +30,7 @@ fn print_help() {
          meowse autostart on|off|status           開機自動啟動（Windows HKCU Run / Linux XDG autostart）\n  \
          meowse quick-chat [--start]              開啟/聚焦 Quick chat（Wayland 自訂快捷鍵綁此指令）\n  \
          meowse notify <標題> <內容> [--approval] 送原生通知（受免打擾設定管制）\n  \
+         meowse update [--check]                  檢查 GitHub 最新版；無 --check 時下載+校驗 checksum+備份替換（重啟生效）\n  \
          meowse --version                         版本\n\n\
          環境變數：MEOWSE_HOME（資料目錄）、MEOWSE_PI（pi 路徑）、MEOWSE_PORT、MEOWSE_TOKEN、MEOWSE_DEMO=1、MEOWSE_BROWSER（Chrome/Edge 路徑）",
         VERSION
@@ -86,10 +87,22 @@ fn main() {
         }
         Some("export") => {
             let app = App::new(home.clone(), token, force_demo);
-            match app.export_json() {
+            let encrypt = args.iter().any(|a| a == "--encrypt");
+            let exported = app.export_json().and_then(|plain| {
+                if encrypt {
+                    let pass = std::env::var("MEOWSE_BACKUP_PASSPHRASE").map_err(|_| {
+                        "--encrypt 需要環境變數 MEOWSE_BACKUP_PASSPHRASE（密碼不寫進指令列/不落盤）".to_string()
+                    })?;
+                    meowse::v11::encrypt_backup(&plain, &pass)
+                } else {
+                    Ok(plain)
+                }
+            });
+            match exported {
                 Ok(content) => {
-                    let path = args.get(1).cloned().unwrap_or_else(|| {
-                        format!("meowse-backup-{}.json", util::date_key(util::now_ms(), 480))
+                    let path = args.iter().skip(1).find(|a| !a.starts_with("--")).cloned().unwrap_or_else(|| {
+                        format!("meowse-backup{}.json",
+                            if encrypt { "-encrypted" } else { "" })
                     });
                     match std::fs::write(&path, &content) {
                         Ok(()) => println!("已匯出備份：{}（{} bytes）", path, content.len()),
@@ -118,7 +131,8 @@ fn main() {
                 std::process::exit(1);
             });
             let app = App::new(home, token, force_demo);
-            match app.import_json(&content) {
+            let pass = std::env::var("MEOWSE_BACKUP_PASSPHRASE").unwrap_or_default();
+            match app.import_any(&content, &pass) {
                 Ok(v) => println!("已還原備份：workspace 檔案 {} 個（還原前的現況已另存 {}）",
                     v["restoredFiles"], v["backupBeforeImport"].as_str().unwrap_or("backup-before-import-*.json")),
                 Err(e) => {
@@ -146,7 +160,7 @@ fn main() {
                     }
                 }
             }
-            println!("之後 Pi 執行危險指令（bash/PowerShell/cmd）前會跳核准卡；agent 可用 mcp_list / mcp_call 呼叫公司內 MCP、用 browser_* 操作本機 Chrome/Edge、用 schedule_*/memory_* 建排程與查/存/忘記憶、用 card_list/card_agenda/card_options 出結構化卡片（權限與接管都由 Meowse 把關）。");
+            println!("之後 Pi 執行危險指令（bash/PowerShell/cmd）前會跳核准卡；agent 可用 mcp_list / mcp_call 呼叫公司內 MCP、用 browser_* 操作本機 Chrome/Edge、用 schedule_*/memory_* 建排程與查/存/忘記憶、用 card_list/card_agenda/card_options 出結構化卡片、用 document_create 產 PDF/DOCX/XLSX/CSV/PPTX/HTML 文件進 Library（權限與接管都由 Meowse 把關）。");
         }
         Some("autostart") => match args.get(1).map(|s| s.as_str()) {
             Some("on") => match desktop::autostart_set(&home, true) {
@@ -185,6 +199,47 @@ fn main() {
             let outcome = desktop::notify(&home, text[0], &text[1..].join(" "), kind);
             println!("{}", outcome.describe());
         }
+        Some("update") => {
+            let settings = meowse::v10::load_update_settings(&home);
+            match meowse::v10::check_update(&settings, VERSION) {
+                Ok(info) => {
+                    let latest = info["latest"].as_str().unwrap_or("");
+                    if info["updateAvailable"].as_bool() != Some(true) {
+                        println!("已是最新版 v{}（最新 release v{}）", VERSION, latest);
+                    } else if args.iter().any(|a| a == "--check") {
+                        println!("有新版 v{}（目前 v{}）：{}", latest, VERSION,
+                            info["htmlUrl"].as_str().unwrap_or(""));
+                        println!("執行 `meowse update` 下載並替換（備份舊版+校驗 checksum，重啟生效）");
+                    } else {
+                        match meowse::v10::download_update(
+                            info["assetUrl"].as_str().unwrap_or(""),
+                            info["checksumsUrl"].as_str().unwrap_or(""),
+                            info["assetName"].as_str().unwrap_or(""),
+                        ) {
+                            Ok((bytes, verified, digest)) => {
+                                let exe = std::env::current_exe().unwrap_or_else(|_| {
+                                    eprintln!("找不到目前執行檔路徑");
+                                    std::process::exit(1);
+                                });
+                                match meowse::v10::apply_update(&exe, &bytes, latest) {
+                                    Ok(backup) => println!(
+                                        "已更新 v{} -> v{}（{} bytes，sha256 {}…，checksum {}）。舊版備份：{}。請重啟 Meowse 生效。",
+                                        VERSION, latest, bytes.len(), &digest[..12],
+                                        if verified { "已校驗" } else { "release 無 SHA256SUMS，未校驗" },
+                                        backup.display()),
+                                    Err(e) => { eprintln!("更新失敗：{}", e); std::process::exit(1); }
+                                }
+                            }
+                            Err(e) => { eprintln!("下載失敗：{}", e); std::process::exit(1); }
+                        }
+                    }
+                }
+                Err(e) => {
+                    eprintln!("檢查更新失敗：{}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
         Some("mcp") => mcp_cli(&home, &args[1..]),
         Some("browser") => browser_cli(&home, &args[1..]),
         _ => serve(home, token, force_demo, &args),
@@ -192,6 +247,16 @@ fn main() {
 }
 
 fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[String]) {
+    // v0.12 單例鎖：已有 Meowse 在跑就提示既有埠，不雙開搶 profile/資料
+    if !args.iter().any(|a| a == "--allow-multiple") {
+        if let meowse::v12::InstanceState::Running { pid, port } =
+            meowse::v12::check_instance(&home)
+        {
+            println!("🐱 Meowse 已在執行（pid {}，http://127.0.0.1:{}/）。", pid, port);
+            println!("   不重複啟動以免雙開搶資料/profile；要強制第二個實例加 --allow-multiple。");
+            return;
+        }
+    }
     let app = App::new(home.clone(), token.clone(), force_demo);
     let mut port: u16 = std::env::var("MEOWSE_PORT")
         .ok()
@@ -218,6 +283,7 @@ fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[Stri
         }
     };
     app.set_api_base(format!("http://127.0.0.1:{}", port));
+    let _ = meowse::v12::write_instance_lock(&home, port);
     let url = format!("http://127.0.0.1:{}/?token={}", port, token);
     println!("🐱 Meowse v{} 啟動", VERSION);
     println!("   資料目錄：{}", home.display());
@@ -286,6 +352,21 @@ fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[Stri
 
     if !args.iter().any(|a| a == "--no-open" || a == "--autostart") {
         open_browser(&url);
+    }
+    // v0.11 區網模式（預設關）：設定開啟才綁 0.0.0.0 + TLS + 裝置 token
+    let v11 = meowse::v11::load_v11_settings(&home);
+    if v11.lan.enabled {
+        match app.start_lan_server() {
+            Ok(status) => {
+                println!("   ⚠️ 區網存取已開啟（{}）：{}",
+                    if v11.lan.use_tls { "HTTPS 自簽" } else { "HTTP 明文，強烈建議開 TLS" },
+                    status["urls"].as_array()
+                        .map(|u| u.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" "))
+                        .unwrap_or_default());
+                println!("      只在信任網路使用；裝置 token 在 Settings 管理/撤銷。");
+            }
+            Err(e) => println!("   ⚠️ 區網存取啟動失敗：{}", e),
+        }
     }
     let handler_app = app.clone();
     let handler: http::Handler = Arc::new(move |req: Request| -> Response { handler_app.handle(req) });
@@ -438,6 +519,36 @@ fn doctor(home: &std::path::Path) {
     println!("真 Pi 整合狀態：{}", if info.found { "已偵測到 Pi，RPC 探測結果如上" } else { "未驗證（本機沒有 Pi）" });
     for line in desktop::doctor_lines(home) {
         println!("{}", line);
+    }
+    // v0.11：時區/ntfy/區網/備份/語音
+    println!("時區：{}（目前 {}）", cfg.timezone_name,
+        meowse::v11::fmt_in_zone(&cfg.timezone_name, util::now_ms()));
+    let v11 = meowse::v11::load_v11_settings(home);
+    println!("ntfy 推送：{}（server {}，topic {}）",
+        if v11.ntfy.enabled { "開" } else { "關" },
+        v11.ntfy.server,
+        if v11.ntfy.topic.is_empty() { "未設定" } else { "已設定" });
+    println!("區網存取：{}（埠 {}，{}）",
+        if v11.lan.enabled { "開 ⚠️" } else { "關（預設）" },
+        v11.lan.port,
+        if v11.lan.use_tls { "HTTPS 自簽" } else { "HTTP 明文" });
+    match meowse::v11::load_tls_config(home) {
+        Ok(Some((_, info))) => println!("TLS 憑證：{} SAN={} 到期={}",
+            &info.fingerprint_sha256[..16],
+            info.sans.join(","),
+            info.not_after_ms.map(|t| util::fmt_local(t, cfg.timezone_offset_minutes)).unwrap_or_default()),
+        Ok(None) => println!("TLS 憑證：尚未產生（開區網 TLS 時自動自簽）"),
+        Err(e) => println!("TLS 憑證：⚠️ {}", e),
+    }
+    println!("自動加密備份：{}（每 {} 小時，保留 {} 份；密碼只存記憶體）",
+        if v11.backup.auto_enabled { "開" } else { "關" },
+        v11.backup.interval_hours, v11.backup.keep);
+    let voice = meowse::v11::voice_status(home, &v11.voice);
+    if voice.ready {
+        println!("語音轉錄：whisper 就緒（{}，{}，模型 {}）",
+            voice.whisper_path, voice.whisper_flavor, voice.model_path);
+    } else {
+        println!("語音轉錄：未就緒，缺 {}（瀏覽器聽寫仍可用）", voice.missing.join("、"));
     }
 }
 

@@ -1,6 +1,7 @@
 ---
 name: weekly-review
 description: 每週回顧。當使用者要求「週回顧」「這週做了什麼」「weekly review」，或排程在週末/週五觸發時使用；彙整本週完成、未完成、學到的事與下週優先事項。
+version: 1.0.0
 ---
 
 # 每週回顧

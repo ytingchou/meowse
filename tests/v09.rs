@@ -117,20 +117,25 @@ fn v09_journal_snapshot_immediate_read_and_docs() {
 
 #[test]
 fn v09_mtls_unsupported_explicit() {
+    // v0.12：mTLS clientCert 已支援；crlFile/ocspStapling 仍明確不支援
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let home = temp_home("mtls");
     std::fs::write(home.join("mcp.json"), json!({"mcpServers": {
         "secure": {"url": "https://127.0.0.1:9/mcp", "enabled": true,
-                   "clientCert": "client.pem", "ocsp": true}
+                   "clientCert": "client.pem", "clientKey": "client-key.pem",
+                   "revocationCheck": true, "crlFile": "ca.crl"}
     }}).to_string()).unwrap();
     let mgr = meowse::mcp::McpManager::new(home.clone());
     let cfg = mgr.find("secure").unwrap();
-    assert!(cfg.unsupported_tls.iter().any(|f| f == "clientCert"));
+    assert_eq!(cfg.client_cert, "client.pem");
+    assert!(cfg.revocation_check);
+    assert!(!cfg.unsupported_tls.iter().any(|f| f == "clientCert"));
+    assert!(cfg.unsupported_tls.iter().any(|f| f == "crlFile"));
     let masked = cfg.masked_json();
-    assert!(masked["tlsUnsupportedNote"].as_str().unwrap().contains("mTLS"));
+    assert!(masked["tlsUnsupportedNote"].as_str().unwrap().contains("CRL"));
     let err = mgr.tools("secure", true).unwrap_err();
     assert_eq!(err.kind, "tls_unsupported", "{}", err.message);
-    assert!(err.hint.contains("CRL/OCSP"));
+    assert!(err.hint.contains("CRL"));
     let _ = std::fs::remove_dir_all(&home);
 }
 

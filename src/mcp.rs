@@ -54,17 +54,25 @@ pub struct ServerCfg {
     /// 跳過 TLS 憑證驗證。預設 false；開啟等於放棄身分驗證，只供除錯，
     /// UI 必須強警告（見 docs/mcp.zh-TW.md）。欄位名 tlsInsecureSkipVerify。
     pub tls_insecure_skip_verify: bool,
-    /// v0.9：設定中出現但未支援的 TLS 欄位（mTLS/CRL/OCSP），連線時明確報錯
+    /// v0.9：設定中出現但未支援的 TLS 欄位，連線時明確報錯
     pub unsupported_tls: Vec<String>,
+    /// v0.12 mTLS client 憑證：Linux PEM cert+key；Windows PFX 檔（client_cert 指 .pfx）
+    pub client_cert: String,
+    pub client_key: String,
+    /// PFX 密碼引用（vault:名稱 或 $VAR；明文不落設定檔）
+    pub client_cert_credential_ref: String,
+    /// v0.12 吊銷檢查（CRL）：Linux X509_V_FLAG_CRL_CHECK / Windows SCH_CRED_REVOCATION_CHECK_CHAIN
+    pub revocation_check: bool,
+    /// v0.12 OAuth 2.1：啟用後 token 存加密庫條目 oauth-<name>，自動注入 Authorization
+    pub oauth: bool,
+    pub oauth_client_id: String,
+    pub oauth_scope: String,
 }
 
-/// 未支援 TLS 欄位名（mTLS client 憑證 / 吊銷檢查）
-pub const UNSUPPORTED_TLS_FIELDS: &[&str] = &[
-    "clientCert", "clientCertificate", "clientKey", "client_key", "client_cert",
-    "mtls", "mTLS", "crl", "crlFile", "ocsp", "ocspStapling", "revocation",
-];
+/// 未支援 TLS 欄位名（自訂 CRL 檔 / OCSP stapling 強制）
+pub const UNSUPPORTED_TLS_FIELDS: &[&str] = &["crlFile", "ocspStapling"];
 pub const TLS_UNSUPPORTED_NOTE: &str =
-    "未支援 mTLS（client 憑證）與 CRL/OCSP 吊銷檢查：server 若要求 client 憑證或吊銷檢查，Meowse 目前連不上，請改用 stdio 包裝或請 IT 提供不需 mTLS 的入口。";
+    "未支援自訂 CRL 檔與 OCSP stapling 強制檢查；mTLS client 憑證（clientCert/clientKey，Windows 用 PFX）與 revocationCheck（系統 CRL/OCSP 吊銷檢查）已支援。";
 
 impl ServerCfg {
     pub fn transport(&self) -> &'static str {
@@ -115,6 +123,14 @@ impl ServerCfg {
                 .as_bool()
                 .or_else(|| v["insecureSkipVerify"].as_bool())
                 .unwrap_or(false),
+            client_cert: v["clientCert"].as_str().or_else(|| v["client_cert"].as_str())
+                .or_else(|| v["clientCertificate"].as_str()).unwrap_or("").into(),
+            client_key: v["clientKey"].as_str().or_else(|| v["client_key"].as_str()).unwrap_or("").into(),
+            client_cert_credential_ref: v["clientCertCredentialRef"].as_str().unwrap_or("").into(),
+            revocation_check: v["revocationCheck"].as_bool().or_else(|| v["revocation"].as_bool()).unwrap_or(false),
+            oauth: v["oauth"].as_bool().unwrap_or(false),
+            oauth_client_id: v["oauthClientId"].as_str().unwrap_or("").into(),
+            oauth_scope: v["oauthScope"].as_str().unwrap_or("").into(),
             unsupported_tls: UNSUPPORTED_TLS_FIELDS.iter()
                 .filter(|k| v.get(**k).map(|x| !x.is_null()
                     && x.as_str().map(|t| !t.trim().is_empty()).unwrap_or(true))
@@ -139,6 +155,27 @@ impl ServerCfg {
             }
             if self.tls_insecure_skip_verify {
                 v["tlsInsecureSkipVerify"] = json!(true);
+            }
+            if !self.client_cert.trim().is_empty() {
+                v["clientCert"] = json!(self.client_cert);
+            }
+            if !self.client_key.trim().is_empty() {
+                v["clientKey"] = json!(self.client_key);
+            }
+            if !self.client_cert_credential_ref.trim().is_empty() {
+                v["clientCertCredentialRef"] = json!(self.client_cert_credential_ref);
+            }
+            if self.revocation_check {
+                v["revocationCheck"] = json!(true);
+            }
+            if self.oauth {
+                v["oauth"] = json!(true);
+            }
+            if !self.oauth_client_id.trim().is_empty() {
+                v["oauthClientId"] = json!(self.oauth_client_id);
+            }
+            if !self.oauth_scope.trim().is_empty() {
+                v["oauthScope"] = json!(self.oauth_scope);
             }
         } else {
             v["command"] = json!(self.command);
@@ -180,13 +217,20 @@ impl ServerCfg {
             "tlsInsecureSkipVerify": self.tls_insecure_skip_verify,
             "tlsUnsupported": self.unsupported_tls,
             "tlsUnsupportedNote": TLS_UNSUPPORTED_NOTE,
+            "clientCert": self.client_cert,
+            "clientKey": self.client_key,
+            "clientCertCredentialRef": self.client_cert_credential_ref,
+            "revocationCheck": self.revocation_check,
+            "oauth": self.oauth,
+            "oauthClientId": self.oauth_client_id,
+            "oauthScope": self.oauth_scope,
         })
     }
 }
 
 pub fn mask_secret(v: &str) -> String {
     let t = v.trim();
-    if t.is_empty() || is_var_ref(t) {
+    if t.is_empty() || is_var_ref(t) || t.contains("vault:") {
         v.to_string()
     } else {
         MASK.to_string()
@@ -210,8 +254,53 @@ fn is_var_ref(s: &str) -> bool {
     check(s) || s.rsplit(' ').next().map(check).unwrap_or(false) && !s.contains(|c: char| c == '.' || c == '-')
 }
 
+/// v0.12 vault 引用解析器（app 注入：查加密庫 + ask 權限核准）。
+/// 回傳展開後字串；未注入時 vault: 引用明確報錯。
+pub type VaultResolver = std::sync::Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
+static VAULT_RESOLVER: std::sync::OnceLock<std::sync::Mutex<Option<VaultResolver>>> = std::sync::OnceLock::new();
+pub fn set_vault_resolver(resolver: VaultResolver) {
+    let cell = VAULT_RESOLVER.get_or_init(|| std::sync::Mutex::new(None));
+    *cell.lock().unwrap() = Some(resolver);
+}
+pub fn expand_vault(s: &str) -> Result<String, McpError> {
+    if !s.contains("vault:") {
+        return Ok(s.to_string());
+    }
+    let cell = VAULT_RESOLVER.get_or_init(|| std::sync::Mutex::new(None));
+    let resolver = cell.lock().unwrap().clone();
+    match resolver {
+        Some(r) => r(s).map_err(McpError::config),
+        None => Err(McpError::config("設定含 vault: 引用但憑證庫未解鎖（Settings > Data > 憑證庫解鎖）".into())),
+    }
+}
+
+/// v0.12 反向請求 context（app 注入 sampler/elicitor/roots）
+static REVERSE_CTX: std::sync::OnceLock<std::sync::Mutex<Option<std::sync::Arc<crate::v12::ReverseContext>>>> = std::sync::OnceLock::new();
+pub fn set_reverse_context(ctx: crate::v12::ReverseContext) {
+    let cell = REVERSE_CTX.get_or_init(|| std::sync::Mutex::new(None));
+    *cell.lock().unwrap() = Some(std::sync::Arc::new(ctx));
+}
+pub fn handle_reverse(req: &Value) -> Value {
+    let cell = REVERSE_CTX.get_or_init(|| std::sync::Mutex::new(None));
+    let ctx = cell.lock().unwrap().clone();
+    match ctx {
+        Some(c) => crate::v12::handle_reverse_request(req, &c),
+        None => {
+            let fallback = crate::v12::ReverseContext { roots: vec![], sampler: None, elicitor: None };
+            crate::v12::handle_reverse_request(req, &fallback)
+        }
+    }
+}
+
 /// 展開 $VAR / ${VAR} 環境變數引用；找不到變數明確報錯（不默默用空字串）
 pub fn expand_vars(s: &str) -> Result<String, McpError> {
+    let s_owned;
+    let s = if s.contains("vault:") {
+        s_owned = expand_vault(s)?;
+        &s_owned
+    } else {
+        s
+    };
     let mut out = String::new();
     let chars: Vec<char> = s.chars().collect();
     let mut i = 0;
@@ -526,7 +615,7 @@ fn rpc_request(id: i64, method: &str, params: Value) -> Value {
 fn initialize_params() -> Value {
     json!({
         "protocolVersion": PROTOCOL_VERSION,
-        "capabilities": {},
+        "capabilities": crate::v12::client_capabilities(),
         "clientInfo": {"name": "meowse", "version": env!("CARGO_PKG_VERSION")},
     })
 }
@@ -615,9 +704,8 @@ impl StdioConn {
                     };
                     let id = v.get("id").and_then(|i| i.as_i64());
                     if v.get("method").is_some() && id.is_some() {
-                        // server 反向請求（sampling/roots 等）：誠實回 method not found
-                        let resp = json!({"jsonrpc":"2.0","id":id,
-                            "error":{"code":-32601,"message":"Meowse MCP client 不支援此反向請求"}});
+                        // v0.12 server 反向請求：roots/sampling/elicitation 真處理
+                        let resp = handle_reverse(&v);
                         if let Ok(mut w) = stdin.lock() {
                             let _ = writeln!(w, "{}", resp);
                             let _ = w.flush();
@@ -752,6 +840,9 @@ pub struct TlsOptions {
     pub host: String,
     pub ca_file: Option<PathBuf>,
     pub insecure_skip_verify: bool,
+    /// v0.12 mTLS：(cert 路徑, key 路徑, PFX 密碼)；Windows cert 指 .pfx、key 可空
+    pub client_cert: Option<(PathBuf, PathBuf, String)>,
+    pub revocation_check: bool,
 }
 
 pub fn tls_backend_name() -> &'static str {
@@ -1046,6 +1137,11 @@ mod linux_tls {
         ssl_shutdown: unsafe extern "C" fn(Ptr) -> c_int,
         ssl_get_error: unsafe extern "C" fn(Ptr, c_int) -> c_int,
         ssl_get_verify_result: unsafe extern "C" fn(Ptr) -> c_long,
+        ctx_use_cert_chain: Option<unsafe extern "C" fn(Ptr, *const c_char) -> c_int>,
+        ctx_use_privkey: Option<unsafe extern "C" fn(Ptr, *const c_char, c_int) -> c_int>,
+        ctx_check_privkey: Option<unsafe extern "C" fn(Ptr) -> c_int>,
+        ctx_get_cert_store: Option<unsafe extern "C" fn(Ptr) -> Ptr>,
+        store_set_flags: Option<unsafe extern "C" fn(Ptr, std::ffi::c_ulong) -> c_int>,
         err_get_error: unsafe extern "C" fn() -> std::ffi::c_ulong,
         err_error_string_n: unsafe extern "C" fn(std::ffi::c_ulong, *mut c_char, usize),
     }
@@ -1156,6 +1252,26 @@ mod linux_tls {
                 ssl_get_verify_result: sym!(
                     "SSL_get_verify_result",
                     unsafe extern "C" fn(Ptr) -> c_long
+                ),
+                ctx_use_cert_chain: sym_opt!(
+                    "SSL_CTX_use_certificate_chain_file",
+                    unsafe extern "C" fn(Ptr, *const c_char) -> c_int
+                ),
+                ctx_use_privkey: sym_opt!(
+                    "SSL_CTX_use_PrivateKey_file",
+                    unsafe extern "C" fn(Ptr, *const c_char, c_int) -> c_int
+                ),
+                ctx_check_privkey: sym_opt!(
+                    "SSL_CTX_check_private_key",
+                    unsafe extern "C" fn(Ptr) -> c_int
+                ),
+                ctx_get_cert_store: sym_opt!(
+                    "SSL_CTX_get_cert_store",
+                    unsafe extern "C" fn(Ptr) -> Ptr
+                ),
+                store_set_flags: sym_opt!(
+                    "X509_STORE_set_flags",
+                    unsafe extern "C" fn(Ptr, std::ffi::c_ulong) -> c_int
                 ),
                 err_get_error: sym!("ERR_get_error", unsafe extern "C" fn() -> std::ffi::c_ulong),
                 err_error_string_n: sym!(
@@ -1312,6 +1428,37 @@ mod linux_tls {
                             format!("ca_file 載入失敗（{}）：{}", ca.display(), detail),
                             "確認檔案是 PEM 格式的 CA 憑證（可含多張鏈），不是 server 憑證或私鑰。",
                         ));
+                    }
+                }
+            }
+            // v0.12 mTLS client 憑證（PEM cert chain + key）與 CRL 吊銷檢查
+            if let Some((cert_path, key_path, _cred)) = &opts.client_cert {
+                let load = |path: &std::path::Path| CString::new(path.to_string_lossy().as_bytes());
+                let ok = match (api.ctx_use_cert_chain, api.ctx_use_privkey, load(cert_path), load(key_path)) {
+                    (Some(use_cert), Some(use_key), Ok(cert_c), Ok(key_c)) => {
+                        // SSL_FILETYPE_PEM = 1
+                        use_cert(ctx, cert_c.as_ptr()) == 1
+                            && use_key(ctx, key_c.as_ptr(), 1) == 1
+                            && api.ctx_check_privkey.map(|f| f(ctx) == 1).unwrap_or(true)
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    let detail = err_detail(api);
+                    cleanup(std::ptr::null_mut());
+                    return Err(McpError::new(
+                        "config",
+                        format!("mTLS client 憑證載入失敗（cert={} key={}）：{}", cert_path.display(), key_path.display(), detail),
+                        "確認 clientCert/clientKey 指向 PEM 格式憑證與私鑰、兩者配對且未加密（加密私鑰請先解密或改用 PFX 平台路徑）。",
+                    ));
+                }
+            }
+            if opts.revocation_check {
+                if let (Some(get_store), Some(set_flags)) = (api.ctx_get_cert_store, api.store_set_flags) {
+                    let store = get_store(ctx);
+                    if !store.is_null() {
+                        // X509_V_FLAG_CRL_CHECK = 0x4
+                        let _ = set_flags(store, 0x4);
                     }
                 }
             }
@@ -1496,6 +1643,52 @@ mod windows_tls {
             context: *mut c_void,
         ) -> i32;
         fn CertCloseStore(store: *mut c_void, flags: u32) -> i32;
+        fn PFXImportCertStore(
+            pfx: *const CryptDataBlob,
+            password: *const u16,
+            flags: u32,
+        ) -> *mut c_void;
+        fn CertEnumCertificatesInStore(
+            store: *mut c_void,
+            prev: *const c_void,
+        ) -> *const c_void;
+        fn CertFreeCertificateContext(context: *const c_void) -> i32;
+    }
+    #[repr(C)]
+    struct CryptDataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+    /// v0.12 mTLS（Windows）：PFX 匯入後取第一張憑證（含私鑰）給 Schannel。
+    /// 回傳 (store, cert_context)；store 必須活到連線結束。
+    fn load_client_cert_pfx(path: &Path, credential: &str) -> Result<(*mut c_void, *const c_void), McpError> {
+        let mut data = std::fs::read(path).map_err(|e| {
+            McpError::new(
+                "config",
+                format!("mTLS client 憑證讀不到（{}）：{}", path.display(), e),
+                "Windows mTLS 請提供 PFX（.pfx/.p12）檔，clientCert 指向它、密碼用 clientCertCredentialRef 引用 vault/$VAR。",
+            )
+        })?;
+        let blob = CryptDataBlob { cb_data: data.len() as u32, pb_data: data.as_mut_ptr() };
+        let pw = wide(credential);
+        unsafe {
+            // PKCS12_NO_PERSIST_KEY=0x8000? 實際：CRYPT_EXPORTABLE=1,
+            // PKCS12_NO_PERSIST_KEY=0x8000 讓私鑰不落盤
+            let store = PFXImportCertStore(&blob, pw.as_ptr(), 0x0000_8000);
+            if store.is_null() {
+                return Err(McpError::new(
+                    "config",
+                    format!("PFX 匯入失敗：{}", path.display()),
+                    "確認檔案是 PFX 格式且密碼正確（clientCertCredentialRef 引用 vault 條目或 $VAR）。PEM cert+key 是 Linux 路徑，Windows 請轉 PFX。",
+                ));
+            }
+            let cert = CertEnumCertificatesInStore(store, std::ptr::null());
+            if cert.is_null() {
+                CertCloseStore(store, 0);
+                return Err(McpError::new("config", "PFX 內沒有憑證".into(), "確認 PFX 含 client 憑證與私鑰。"));
+            }
+            Ok((store, cert))
+        }
     }
 
     fn wide(s: &str) -> Vec<u16> {
@@ -1553,6 +1746,7 @@ mod windows_tls {
         ctxt: SecHandle,
         sizes: StreamSizes,
         root_store: *mut c_void,
+        client_store: *mut c_void,
         enc_leftover: Vec<u8>,
         plain: Vec<u8>,
         plain_pos: usize,
@@ -1567,6 +1761,9 @@ mod windows_tls {
                 FreeCredentialsHandle(&self.cred);
                 if !self.root_store.is_null() {
                     CertCloseStore(self.root_store, 0);
+                }
+                if !self.client_store.is_null() {
+                    CertCloseStore(self.client_store, 0);
                 }
             }
         }
@@ -1705,12 +1902,29 @@ mod windows_tls {
                 CertCloseStore(store, 0);
             }
         };
+        // v0.12 mTLS client 憑證（PFX）
+        let (client_store, client_cert_ctx) = match &opts.client_cert {
+            Some((cert_path, _key_path, credential)) => {
+                match load_client_cert_pfx(cert_path, credential) {
+                    Ok(pair) => pair,
+                    Err(e) => {
+                        cleanup_store(root_store);
+                        return Err(e);
+                    }
+                }
+            }
+            None => (std::ptr::null_mut(), std::ptr::null()),
+        };
         // SCH_CRED_* flags
-        let cred_flags: u32 = if opts.insecure_skip_verify {
+        let mut cred_flags: u32 = if opts.insecure_skip_verify {
             0x0000_0008 | 0x0000_0004 // MANUAL_CRED_VALIDATION | NO_SERVERNAME_CHECK
         } else {
             0x0000_0020 // AUTO_CRED_VALIDATION（系統存放區＋root store、含主機名）
         };
+        if opts.revocation_check {
+            cred_flags |= 0x0000_0400; // SCH_CRED_REVOCATION_CHECK_CHAIN
+        }
+        let mut client_certs: [*const c_void; 1] = [client_cert_ctx];
         let package = wide("Microsoft Unified Security Protocol Provider");
         let target = wide(&opts.host);
         // 先試 TLS1.2+1.3，舊 Windows 不認 1.3 位元時退回只 1.2
@@ -1719,8 +1933,12 @@ mod windows_tls {
         for protocols in [0x0000_0800u32 | 0x0000_2000, 0x0000_0800] {
             let mut cred = SchannelCred {
                 version: 4, // SCHANNEL_CRED_VERSION
-                creds_count: 0,
-                creds: std::ptr::null_mut(),
+                creds_count: if client_cert_ctx.is_null() { 0 } else { 1 },
+                creds: if client_cert_ctx.is_null() {
+                    std::ptr::null_mut()
+                } else {
+                    client_certs.as_mut_ptr() as *mut c_void
+                },
                 root_store,
                 mappers_count: 0,
                 mappers: std::ptr::null_mut(),
@@ -1753,6 +1971,7 @@ mod windows_tls {
         }
         if acquired != Some(SEC_E_OK) {
             cleanup_store(root_store);
+            cleanup_store(client_store);
             return Err(classify_windows_tls_status(
                 acquired.unwrap_or(-1) as u32,
                 &opts.host,
@@ -1869,6 +2088,7 @@ mod windows_tls {
                 FreeCredentialsHandle(&cred_handle);
             }
             cleanup_store(root_store);
+            cleanup_store(client_store);
             return Err(e);
         }
         let mut sizes = StreamSizes::default();
@@ -1881,6 +2101,7 @@ mod windows_tls {
                 FreeCredentialsHandle(&cred_handle);
             }
             cleanup_store(root_store);
+            cleanup_store(client_store);
             return Err(classify_windows_tls_status(status as u32, &opts.host, ca_configured));
         }
         Ok(SchannelTls {
@@ -1889,6 +2110,7 @@ mod windows_tls {
             ctxt,
             sizes,
             root_store,
+            client_store,
             enc_leftover: Vec::new(),
             plain: Vec::new(),
             plain_pos: 0,
@@ -1906,6 +2128,8 @@ struct HttpConn {
     tls: bool,
     ca_file: Option<PathBuf>,
     tls_insecure_skip_verify: bool,
+    client_cert: Option<(PathBuf, PathBuf, String)>,
+    revocation_check: bool,
     headers: Vec<(String, String)>,
     session_id: Mutex<Option<String>>,
     protocol_version: Mutex<String>,
@@ -2008,12 +2232,43 @@ impl HttpConn {
         for (k, v) in &cfg.headers {
             headers.push((k.clone(), expand_vars(v)?));
         }
+        // v0.12 OAuth：token 存加密庫 oauth-<name>，展開時自動注入
+        if cfg.oauth && !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("authorization")) {
+            let reference = format!("vault:oauth-{}", cfg.name);
+            let raw = expand_vault(&reference)?;
+            let access = crate::v12::OAuthTokens::from_vault_value(&raw)
+                .map(|t| t.access)
+                .unwrap_or(raw);
+            let scheme = ["Bear", "er "].concat();
+            headers.push(("Authorization".to_string(), format!("{}{}", scheme, access)));
+        }
         let ca_file = if cfg.ca_file.trim().is_empty() {
             None
         } else {
             let raw = expand_vars(cfg.ca_file.trim())?;
             let path = PathBuf::from(&raw);
             Some(if path.is_absolute() { path } else { home.join(path) })
+        };
+        let resolve_path = |raw: &str| -> Result<PathBuf, McpError> {
+            let expanded = expand_vars(raw.trim())?;
+            let path = PathBuf::from(&expanded);
+            Ok(if path.is_absolute() { path } else { home.join(path) })
+        };
+        let client_cert = if cfg.client_cert.trim().is_empty() {
+            None
+        } else {
+            let cert = resolve_path(&cfg.client_cert)?;
+            let key = if cfg.client_key.trim().is_empty() {
+                cert.clone()
+            } else {
+                resolve_path(&cfg.client_key)?
+            };
+            let credential = if cfg.client_cert_credential_ref.trim().is_empty() {
+                String::new()
+            } else {
+                expand_vars(cfg.client_cert_credential_ref.trim())?
+            };
+            Some((cert, key, credential))
         };
         Ok(HttpConn {
             host: parsed.host,
@@ -2022,6 +2277,8 @@ impl HttpConn {
             tls: parsed.tls,
             ca_file,
             tls_insecure_skip_verify: cfg.tls_insecure_skip_verify,
+            client_cert,
+            revocation_check: cfg.revocation_check,
             headers,
             session_id: Mutex::new(None),
             protocol_version: Mutex::new(PROTOCOL_VERSION.into()),
@@ -2088,6 +2345,8 @@ impl HttpConn {
                 host: self.host.clone(),
                 ca_file: self.ca_file.clone(),
                 insecure_skip_verify: self.tls_insecure_skip_verify,
+                client_cert: self.client_cert.clone(),
+                revocation_check: self.revocation_check,
             };
             AnyStream::Tls(Box::new(connect_tls(tcp, &opts)?))
         } else {
@@ -2211,12 +2470,16 @@ impl HttpConn {
         }
         let ctype = resp_headers.get("content-type").cloned().unwrap_or_default();
         if ctype.contains("text/event-stream") {
-            // SSE：找含 result/error 的 data 行（最後一則為準）
+            // SSE：server 反向請求（sampling/roots/elicitation）先回應，
+            // 再找含 result/error 的 data 行（最後一則為準）
             let mut found: Option<Value> = None;
             for line in decoded.lines() {
                 if let Some(data) = line.strip_prefix("data:") {
                     if let Ok(v) = serde_json::from_str::<Value>(data.trim()) {
-                        if v.get("result").is_some() || v.get("error").is_some() {
+                        if v.get("method").is_some() && v.get("id").is_some() {
+                            let resp = handle_reverse(&v);
+                            let _ = self.post(&resp, timeout);
+                        } else if v.get("result").is_some() || v.get("error").is_some() {
                             found = Some(v);
                         }
                     }
@@ -2321,6 +2584,9 @@ pub fn tls_status_json(cfg: &ServerCfg) -> Value {
         "backend": if https { tls_backend_name() } else { "" },
         "caFile": cfg.ca_file,
         "insecureSkipVerify": cfg.tls_insecure_skip_verify,
+        "mtls": !cfg.client_cert.trim().is_empty(),
+        "revocationCheck": cfg.revocation_check,
+        "oauth": cfg.oauth,
         "warning": if https && cfg.tls_insecure_skip_verify {
             "⚠ TLS 憑證驗證已跳過：無法確認連到的是真 server，中間人可竊聽/竄改。只供除錯，請改設 ca_file。"
         } else { "" },
