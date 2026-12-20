@@ -355,7 +355,7 @@ const icon=(n,sz)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 const state={view:"chat",chats:[],chatId:null,chat:null,running:false,streamText:"",thinkingText:"",streamSteps:[],
   identity:{assistantName:"喵斯",assistantEmoji:"🐱",theme:"light"},config:{},status:null,replyTo:null,attachments:[],
   spTab:"activity",setPane:"general",libSection:"spaces",libSort:"mtime",libGrid:true,libSelect:false,libSelected:new Set(),
-  spaces:[],goalFilter:"active",overview:null,helps:new Map(),feed:[],ideas:[],goals:[],tracking:[],msgShown:60,libShown:80,feedShown:30};
+  spaces:[],dbName:"",dbSql:"",goalFilter:"active",overview:null,helps:new Map(),feed:[],ideas:[],goals:[],tracking:[],msgShown:60,libShown:80,feedShown:30};
 const TABS=[["chat","Chat","chat"],["feed","Feed","feed"],["ideas","Ideas","ideas"],["goals","Goals","goals"],["library","Library","library"]];
 /* v0.10 i18n 第一批：主要介面字串 zh-TW/en 切換（設定持久化於 config.language）。
    未翻譯字串 fallback 繁中原文，不假裝全翻譯。 */
@@ -699,6 +699,18 @@ function cardHtml(c){
         ${c.status!=="done"?`<button class="btn primary" data-trackdone="${esc(c.id||"")}">完成</button>`:""}
         <button class="btn" data-goalcard="">在 Goals 查看</button></div>
       </div>`;}
+  if(c.type==="database")return `<div class="card" style="margin:8px 0">
+        <div class="row"><strong class="grow">🗄 資料庫「${esc(c.name||"")}」</strong>
+        <span class="pill">${c.tables||0} 張表</span></div>
+        <div class="muted small" style="margin-top:4px">${esc(c.path||"")}（本地 SQLite，可備份）</div>
+        <div style="margin-top:8px"><button class="btn" data-dbcard="${esc(c.name||"")}">在 Library 管理</button></div>
+      </div>`;
+  if(c.type==="space")return `<div class="card" style="margin:8px 0">
+        <div class="row"><strong class="grow">🌐 Space「${esc(c.name||"")}」</strong>
+        ${c.hasData?'<span class="pill ok">含資料層</span>':""}</div>
+        <div class="muted small" style="margin-top:4px">${esc(c.path||"")}</div>
+        <div style="margin-top:8px"><button class="btn" data-spacecard="${esc(c.path||"")}">開啟 Space</button></div>
+      </div>`;
   if(c.type==="subagent")return `<div class="card" style="margin:8px 0">
         <div class="row"><strong class="grow">🤖 子代理</strong>${pill(c.status||"running")}</div>
         ${c.task?`<div class="small" style="margin-top:4px">${esc(String(c.task).slice(0,300))}</div>`:""}
@@ -927,6 +939,8 @@ function bindMsgActions(){
   $$("#msgWrap [data-schedcard]").forEach(b=>b.onclick=()=>openStatusPanel("activity"));
   $$("#msgWrap [data-goalcard]").forEach(b=>b.onclick=()=>switchView("goals"));
   $$("#msgWrap [data-doclib]").forEach(b=>b.onclick=()=>{state.libSection="documents";switchView("library")});
+  $$("#msgWrap [data-dbcard]").forEach(b=>b.onclick=()=>{state.libSection="databases";state.dbName=b.dataset.dbcard;switchView("library")});
+  $$("#msgWrap [data-spacecard]").forEach(b=>b.onclick=()=>{state.libSection="spaces";switchView("library");guard(loadLibrary()).then(()=>previewSpace(b.dataset.spacecard))});
   $$("#msgWrap [data-substop]").forEach(b=>b.onclick=async()=>{
     const r=await post(`/api/subagents/${b.dataset.substop}/stop`,{});
     toast(r.message||"子代理已停止");guard(openChat(state.chatId))});
@@ -1578,7 +1592,7 @@ async function loadLibrary(){
 function libFiltered(){
   const sec=state.libSection;
   let list=state.spaces.filter(f=>{
-    if(sec==="trash")return false;
+    if(sec==="trash"||sec==="databases")return false;
     if(sec==="system")return f.system;
     if(f.system)return false;
     if(sec==="spaces")return f.path.startsWith("workspace/spaces/");
@@ -1598,7 +1612,7 @@ function libFiltered(){
   return list;
 }
 async function renderLibrary(){
-  const secs=[["spaces","Spaces"],["documents","Documents"]];
+  const secs=[["spaces","Spaces"],["documents","Documents"],["databases","Databases"]];
   const media=[["images","Images"],["videos","Videos"]];
   $("#libSide").innerHTML=`<h1 style="font-size:21px;margin:0 8px">Library</h1>
     <h4>Files</h4>${secs.map(([v,l])=>`<button data-libsec="${v}" class="${state.libSection===v?"active":""}">${icon(v==="spaces"?"globe":"file",16)}${l}</button>`).join("")}
@@ -1607,6 +1621,7 @@ async function renderLibrary(){
     <button data-libsec="system" class="${state.libSection==="system"?"active":""}">${icon("gear",16)}System files</button>
     <button data-libsec="trash" class="${state.libSection==="trash"?"active":""}">${icon("trash",16)}${t("trash")}</button>`;
   $$("#libSide [data-libsec]").forEach(b=>b.onclick=()=>{state.libSection=b.dataset.libsec;state.libShown=80;state.libSelect=false;state.libSelected.clear();renderLibrary()});
+  if(state.libSection==="databases"){ await renderDatabases(); return; }
   if(state.libSection==="trash"){
     const trash=await get("/api/trash");
     $("#libMain").innerHTML=`<h1 style="font-size:24px;margin:0">${t("trash")}</h1>
@@ -1636,7 +1651,7 @@ async function renderLibrary(){
       ${state.libSelect?`<button class="btn danger" id="libDelSel">刪除所選（${state.libSelected.size}）</button>`:""}
     </div>
     <div class="row" style="margin-top:10px">
-      ${[["spaces","Spaces"],["documents","Documents"],["images","Images"],["videos","Videos"],["system","System files"],["trash","回收桶"]]
+      ${[["spaces","Spaces"],["documents","Documents"],["databases","Databases"],["images","Images"],["videos","Videos"],["system","System files"],["trash","回收桶"]]
         .map(([v,l])=>`<button class="chip" data-libsec2="${v}">${l}</button>`).join("")}
     </div>
     <div id="libGrid" class="${state.libGrid?"lib-grid":"lib-list"}">
@@ -1732,7 +1747,7 @@ async function previewSpace(path){
     box.innerHTML=`<div class="card"><div class="row"><strong class="grow">${esc(path)}</strong>
       <span class="pill">Space · 狀態經 postMessage bridge 持久化</span></div>
       <iframe id="spaceFrame" data-space-path="${esc(path)}" src="${spaceUrl(path)}" sandbox="allow-scripts" style="width:100%;height:520px;border:1px solid var(--border);border-radius:12px;margin-top:10px"></iframe>
-      <p class="muted small">Space 內用 parent.postMessage({meowse:"space-state",id,op:"get"|"set",state},"*") 讀寫自己的狀態；parent 驗證來源 iframe 後以本 space 路徑轉發 /api/spaces/state，space 不能自報路徑讀寫別的 space。</p></div>`;return;
+      <p class="muted small">Space 內用 parent.postMessage({meowse:"space-state",id,op:"get"|"set",state},"*") 讀寫狀態，或 {meowse:"space-action",id,action,params} 呼叫資料層 actions（讀放行、寫依 Permissions ask/deny）；parent 驗證來源 iframe 後以本 space 路徑轉發，space 不能自報路徑。</p></div>`;return;
   }
   if(path.toLowerCase().endsWith(".csv")||path.toLowerCase().endsWith(".pdf")){
     const r=await post("/api/v12/library/preview",{path});
@@ -1772,8 +1787,17 @@ window.addEventListener("message",async e=>{
   const frame=$("#spaceFrame");
   if(!frame||e.source!==frame.contentWindow)return;
   const d=e.data||{};
-  if(d.meowse!=="space-state"||!d.id||!["get","set"].includes(d.op))return;
   const path=frame.dataset.spacePath;
+  if(d.meowse==="space-action"&&d.id&&d.action){
+    const replyA=(ok,extra)=>frame.contentWindow.postMessage(
+      {meowse:"space-action-result",id:d.id,ok,...extra},"*");
+    try{
+      const r=await post("/api/spaces/action",{path,action:d.action,params:d.params||{}});
+      replyA(true,{result:r.result});
+    }catch(err){replyA(false,{error:err.message||String(err)})}
+    return;
+  }
+  if(d.meowse!=="space-state"||!d.id||!["get","set"].includes(d.op))return;
   const reply=(ok,extra)=>frame.contentWindow.postMessage(
     {meowse:"space-state-result",id:d.id,ok,...extra},"*");
   try{
@@ -1786,6 +1810,124 @@ window.addEventListener("message",async e=>{
     }
   }catch(err){reply(false,{error:err.message||String(err)})}
 });
+/* ============ v0.13 Databases（Library > Databases） ============ */
+async function renderDatabases(){
+  const main=$("#libMain");
+  main.innerHTML=`<h1 style="font-size:24px;margin:0">Databases</h1><p class="muted">載入中…</p>`;
+  let d;
+  try{ d=await get("/api/databases"); }
+  catch(e){ main.innerHTML=`<h1 style="font-size:24px;margin:0">Databases</h1>
+    <div class="card"><strong>SQLite 不可用</strong><p class="muted">${esc(e.message)}</p></div>`; return; }
+  const sq=d.sqlite||{};
+  if(!sq.available){
+    main.innerHTML=`<h1 style="font-size:24px;margin:0">Databases</h1>
+      <div class="card"><strong>⚠️ SQLite 引擎不可用</strong>
+      <p class="muted">${esc(sq.hint||"找不到系統 SQLite")}</p>
+      <p class="muted small">嘗試過：${esc((sq.candidates||[]).join("、"))}。資料庫功能不會降級成假資料庫。</p></div>`;
+    return;
+  }
+  const list=d.databases||[];
+  if(!state.dbName&&list.length)state.dbName=list[0].name;
+  main.innerHTML=`
+    <div class="row"><h1 style="font-size:24px;margin:0" class="grow">Databases</h1>
+      <span class="pill ok">SQLite ${esc(sq.version||"")} · ${esc(sq.library||"")}</span></div>
+    <p class="muted">本地 SQLite 資料庫，檔案在 <code>workspace/databases/*.db</code>（可見、可備份）。查詢框預設唯讀；寫入走 Execute，DROP/無 WHERE 的 DELETE 會強警告二次確認。</p>
+    <div class="card"><div class="row">
+      <input id="dbNewName" placeholder="新資料庫名稱（英數/-/_）" style="max-width:240px" aria-label="新資料庫名稱">
+      <button class="btn primary" id="dbCreateBtn">建立資料庫</button>
+      <span class="muted small">建表請在下方 SQL 框用 CREATE TABLE（Execute），或在對話請喵斯用 db_create 一併建表。</span>
+    </div></div>
+    ${list.length?`<div class="row" style="margin:12px 0;flex-wrap:wrap">${list.map(db=>
+      `<button class="chip" data-dbname="${esc(db.name)}" style="${state.dbName===db.name?"font-weight:700;border-color:var(--accent)":""}">
+        🗄 ${esc(db.name)} · ${db.tables} 表 · ${fmtNum(db.size)} B</button>`).join("")}</div>`
+      :'<div class="empty">尚無資料庫。建立第一個，或在對話說「幫我建一個記帳資料庫」。</div>'}
+    <div id="dbDetail"></div>`;
+  $("#dbCreateBtn").onclick=async()=>{
+    const name=$("#dbNewName").value.trim(); if(!name)return toast("請輸入名稱","error");
+    const r=await post("/api/databases",{name}); state.dbName=r.name;
+    toast("已建立資料庫 "+r.name); guard(renderDatabases());
+  };
+  $$("#libMain [data-dbname]").forEach(b=>b.onclick=()=>{state.dbName=b.dataset.dbname;guard(renderDatabases())});
+  if(state.dbName)guard(renderDbDetail(state.dbName));
+}
+async function renderDbDetail(name){
+  const box=$("#dbDetail"); if(!box)return;
+  const schema=await get("/api/databases/schema?name="+encodeURIComponent(name));
+  const tables=schema.tables||[];
+  box.innerHTML=`
+    <div class="card"><div class="row"><strong class="grow">🗄 ${esc(name)}</strong>
+      <span class="muted small">workspace/databases/${esc(name)}.db</span></div>
+      ${tables.length?tables.map(t=>`<div style="margin-top:10px">
+        <div class="row"><strong class="grow">${esc(t.name)}</strong>
+          <span class="pill">${fmtNum(t.rowCount)} 筆</span>
+          <button class="btn" data-dbcsv="${esc(t.name)}">匯出 CSV</button>
+          <button class="btn" data-dbbrowse="${esc(t.name)}">瀏覽</button></div>
+        <div class="muted small">${t.columns.map(c=>esc(c.name)+" "+esc(c.type||"")+(c.primaryKey?" PK":"")+(c.notNull?" NOT NULL":"")).join(" · ")}</div>
+      </div>`).join(""):'<p class="muted">尚無表格。用下方 SQL 框 CREATE TABLE，或請喵斯建表。</p>'}
+    </div>
+    <div class="card">
+      <strong>SQL</strong>
+      <textarea id="dbSql" class="code" style="width:100%;min-height:84px;margin-top:8px" aria-label="SQL"
+        placeholder="SELECT * FROM 表格 LIMIT 50">${esc(state.dbSql||"")}</textarea>
+      <div class="row" style="margin-top:8px">
+        <button class="btn primary" id="dbQueryBtn">查詢（唯讀）</button>
+        <button class="btn" id="dbExecBtn">Execute（寫入）</button>
+        <button class="btn" id="dbExportBtn">查詢結果匯出 CSV</button>
+        <span class="muted small">參數綁定請在對話用 db_query/db_execute 的 params；UI 框直接寫 SQL。</span>
+      </div>
+      <div id="dbResult" style="margin-top:10px"></div>
+    </div>`;
+  const resultHtml=r=>{
+    if(!r.rows||!r.rows.length)
+      return `<p class="muted">完成：${r.changes!=null?"影響 "+r.changes+" 列":"0 列"}${r.lastInsertRowid?" · lastInsertRowid "+r.lastInsertRowid:""}</p>`;
+    const cell=v=>v===null||v===undefined?'<span class="muted">NULL</span>'
+      :(typeof v==="object"&&v.$blob!==undefined)?esc("blob "+v.bytes+"B")
+      :esc(String(v));
+    return `<div style="overflow:auto"><table class="md-table">
+      <tr>${r.columns.map(c=>`<th>${esc(c)}</th>`).join("")}</tr>
+      ${r.rows.map(row=>`<tr>${r.columns.map(c=>`<td>${cell(row[c])}</td>`).join("")}</tr>`).join("")}
+      </table></div><p class="muted small">${r.rowCount} 列${r.truncated?"（已截斷）":""}</p>`;
+  };
+  const runQuery=async(sql)=>{
+    state.dbSql=sql;
+    const r=await post("/api/databases/query",{name,sql,params:[],limit:200});
+    $("#dbResult").innerHTML=resultHtml(r);
+  };
+  $("#dbQueryBtn").onclick=()=>guard(runQuery($("#dbSql").value));
+  $("#dbExecBtn").onclick=()=>guard((async()=>{
+    const sql=$("#dbSql").value; state.dbSql=sql;
+    let r=await fetch("/api/databases/execute",{method:"POST",
+      headers:{"Content-Type":"application/json","x-meowse-token":token},
+      body:JSON.stringify({name,sql,params:[]})});
+    let d=await r.json().catch(()=>({}));
+    if(r.status===409&&d.danger){
+      if(!await confirmDialog("⚠️ 危險操作",d.warning+" 確定要執行嗎？","確定執行"))return;
+      r=await fetch("/api/databases/execute",{method:"POST",
+        headers:{"Content-Type":"application/json","x-meowse-token":token},
+        body:JSON.stringify({name,sql,params:[],confirmDanger:true})});
+      d=await r.json().catch(()=>({}));
+    }
+    if(!r.ok)throw new Error(d.error||("HTTP "+r.status));
+    $("#dbResult").innerHTML=resultHtml(d);
+    toast("執行完成"); guard(renderDatabases());
+  })());
+  const downloadCsv=async(payload)=>{
+    const r=await fetch("/api/databases/export",{method:"POST",
+      headers:{"Content-Type":"application/json","x-meowse-token":token},
+      body:JSON.stringify(payload)});
+    if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||("HTTP "+r.status))}
+    const blob=await r.blob(); const a=document.createElement("a");
+    a.href=URL.createObjectURL(blob);
+    a.download=(payload.table?name+"-"+payload.table:name+"-query")+".csv";
+    a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  };
+  $("#dbExportBtn").onclick=()=>guard(downloadCsv({name,sql:$("#dbSql").value,params:[]}));
+  $$("#dbDetail [data-dbcsv]").forEach(b=>b.onclick=()=>guard(downloadCsv({name,table:b.dataset.dbcsv})));
+  $$("#dbDetail [data-dbbrowse]").forEach(b=>b.onclick=()=>{
+    const sql=`SELECT * FROM "${b.dataset.dbbrowse}" LIMIT 100`;
+    $("#dbSql").value=sql; guard(runQuery(sql));
+  });
+}
 /* ============ Browser space ============ */
 async function loadBrowser(){
   $("#browserInner").innerHTML="<h1>瀏覽器</h1>"+skeleton();
@@ -3383,6 +3525,7 @@ async function init(){
     if(state.status&&!state.status.onboarded)showOnboarding();
     /* screenshot / deep-link helpers: ?view=feed&panel=activity&settings=general */
     const q=new URLSearchParams(location.search);
+    if(q.get("lib"))state.libSection=q.get("lib");
     if(q.get("view"))switchView(q.get("view"));
     if(q.get("panel"))openStatusPanel(q.get("panel"));
     if(q.get("settings"))openSettings(q.get("settings"));

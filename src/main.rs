@@ -550,6 +550,10 @@ fn doctor(home: &std::path::Path) {
     } else {
         println!("語音轉錄：未就緒，缺 {}（瀏覽器聽寫仍可用）", voice.missing.join("、"));
     }
+    // v0.13 SQLite 本地資料庫
+    for line in meowse::v13::doctor_lines(home) {
+        println!("{}", line);
+    }
 }
 
 /// ask 模式起一個臨時本機 API，讓 Pi 的 MCP extension 能回呼 Meowse（核准卡需 UI，ask 模式 ask 工具會逾時被擋並誠實回報）

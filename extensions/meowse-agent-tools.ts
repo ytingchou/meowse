@@ -8,7 +8,9 @@
  *        web_search, web_fetch (citations stored on the message),
  *        card_list/card_agenda/card_options (structured cards),
  *        document_create (PDF/DOCX/XLSX/CSV/PPTX/HTML into Library),
- *        memory_explain/memory_correct (claim provenance chain).
+ *        memory_explain/memory_correct (claim provenance chain),
+ *        db_create/list/schema/query/execute (local SQLite databases),
+ *        space_create/data_define/records_*/actions_* (Spaces data layer).
  * All execution goes through Meowse (POST /api/agent/tools) so Meowse's
  * permission gate applies: token + chatId ownership verified server-side;
  * destructive tools (schedule_delete, memory_forget) pop a confirmation
@@ -40,6 +42,8 @@ function params(schema: Record<string, any>): any {
       else if (v === "number?") props[k] = Type.Optional(Type.Number());
       else if (v === "array") props[k] = Type.Array(Type.Any());
       else if (v === "array?") props[k] = Type.Optional(Type.Array(Type.Any()));
+      else if (v === "object") props[k] = Type.Record(Type.String(), Type.Any());
+      else if (v === "object?") props[k] = Type.Optional(Type.Record(Type.String(), Type.Any()));
       else props[k] = Type.Any();
     }
     return Type.Object(props);
@@ -51,6 +55,7 @@ function params(schema: Record<string, any>): any {
       v === "boolean?" ? { type: "boolean" }
       : v === "number?" ? { type: "number" }
       : v === "array" || v === "array?" ? { type: "array", items: {} }
+      : v === "object" || v === "object?" ? { type: "object" }
       : { type: "string" };
     if (!String(v).endsWith("?")) required.push(k);
   }
@@ -299,6 +304,49 @@ export default function (pi: any): void {
   reg("goal_log_edit", "編輯目標日誌",
     "改或刪目標日誌單筆（goalId + index + text，或 delete=true）。",
     { goalId: "string", index: "number", text: "string?", delete: "boolean?" });
+  // ---- v0.13 本地資料庫 + Spaces 資料層 ----
+  reg("db_create", "建立資料庫",
+    "建立使用者本地 SQLite 資料庫（workspace/databases/<name>.db，可見可備份）。ddl 選填 CREATE TABLE 語句陣列（一次一句）、sql 選填單句。建立後對話出現資料庫卡。使用者要記帳/庫存/追蹤結構化資料就用這個，不要只寫文字檔假裝。",
+    { name: "string", ddl: "array?", sql: "string?" });
+  reg("db_list", "列出資料庫",
+    "列出所有本地資料庫（名稱/路徑/大小/表格數）與 SQLite 引擎狀態。操作前先查，不要捏造名稱。",
+    {});
+  reg("db_schema", "查資料庫結構",
+    "查資料庫表格/欄位/型別/筆數（需 name，先 db_list）。寫 SQL 前先看結構。",
+    { name: "string" });
+  reg("db_query", "唯讀查詢資料庫",
+    "唯讀 SQL 查詢（SELECT/WITH…SELECT/EXPLAIN，唯讀連線把關，寫入會被擋）。params 陣列=位置參數 ?、物件=具名參數 :name，一律參數綁定不要拼字串。結果截斷上限 limit（預設 200）。",
+    { name: "string", sql: "string", params: "array?", limit: "number?" });
+  reg("db_execute", "寫入資料庫",
+    "寫入 SQL（INSERT/UPDATE/DELETE/CREATE/ALTER/DROP）。會跳核准卡、使用者核准才執行；DROP 與無 WHERE 的 DELETE/UPDATE 有強警告；背景任務直接拒絕。被拒絕不要重試。params 用參數綁定。",
+    { name: "string", sql: "string", params: "array?" });
+  reg("space_create", "建立 Space",
+    "建立 Space 頁面（workspace/spaces/<name>.html），可一併帶 manifest 建資料層（tables+actions，資料存 space 專屬 data.db）。template=expense 建記帳範例。html 選填自訂頁面（頁面用 postMessage {meowse:'space-action',id,action,params} 呼叫 actions）。建立後對話出現 Space 卡。",
+    { name: "string", title: "string?", html: "string?", template: "string?", manifest: "object?" });
+  reg("space_data_define", "定義 Space 資料層",
+    "為既有 space 加/更新結構化資料層：manifest={tables:[{name,columns:[{name,type(integer/real/text/boolean/blob),required,primaryKey,autoIncrement,maxLength,min,max,default}]}],actions:[{name,kind(insert/update/delete/query),table,sql?(query 唯讀),orderBy,limit,params:[{name,type,required}]}]}。建表冪等、既有表補缺欄不刪資料。",
+    { path: "string", manifest: "object" });
+  reg("space_records_list", "列 Space 資料表",
+    "列 space 資料層的表格/欄位/筆數與 actions（path 如 workspace/spaces/expense-tracker.html）。讀寫 records 前先查。",
+    { path: "string" });
+  reg("space_records_query", "查 Space 資料列",
+    "查 space 資料列：table 必填、where 等值條件物件、orderBy 如 'id desc'、limit/offset。只能查 manifest 宣告的表。",
+    { path: "string", table: "string", where: "object?", orderBy: "string?", limit: "number?", offset: "number?" });
+  reg("space_records_create", "新增 Space 資料列",
+    "新增一列到 space 資料表（record 欄位依 manifest 驗證型別/必填）。頁面與你讀寫同一份 data.db。",
+    { path: "string", table: "string", record: "object" });
+  reg("space_records_update", "更新 Space 資料列",
+    "依 id 更新 space 資料列（record 只給要改的欄位）。",
+    { path: "string", table: "string", id: "number", record: "object" });
+  reg("space_records_delete", "刪除 Space 資料列",
+    "依 id 刪除 space 資料列。",
+    { path: "string", table: "string", id: "number" });
+  reg("space_actions_list", "列 Space actions",
+    "列 space 宣告的 actions（名稱/kind/參數定義）。",
+    { path: "string" });
+  reg("space_actions_invoke", "執行 Space action",
+    "執行 space 宣告的 action（params 依宣告驗證）。寫入類 action 依 space 權限：ask 跳核准卡、deny 擋下。",
+    { path: "string", action: "string", params: "object?" });
   reg("ideas_act", "處理 Idea",
     "處理 idea（需 id + action）：run=派子代理執行、skip=略過（記口味訊號）、done=標記完成、open=重新開啟。",
     { id: "string", action: "string" });

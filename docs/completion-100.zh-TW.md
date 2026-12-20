@@ -121,8 +121,8 @@
 | # | Muse 功能 | 狀態 | 證據 |
 |---|---|---|---|
 | 6.1 | Library 分區（Spaces/文件/媒體/系統檔案）＋搜尋/排序/grid-list/多選 | ✅ | v05 Library；長清單分頁渲染（非真虛擬化，明示） |
-| 6.2 | Spaces 靜態頁＋互動 app 狀態保存（bridge） | ✅ | space postMessage bridge；v07 |
-| 6.3 | Space 版本快照/還原＋釘選側欄 | ✅ | .versions；v05 |
+| 6.2 | Spaces 靜態頁＋互動 app 狀態保存（bridge） | ✅ | space postMessage bridge（state get/set）；v07。v0.13 起另有結構化資料層（6.17–6.20），key-value state 保留相容 |
+| 6.3 | Space 版本快照/還原＋釘選側欄 | ✅ | .versions；v05。v0.13 快照含 manifest+data.db（checkpoint 後複製）、還原一致、還原前自動快照現況；tests/v13 version_restore_with_db |
 | 6.4 | 文件產出 PDF | ✅ | v0.10 手寫 PDF（A4/分頁/CJK CIDFont）＋自檢；tests/v10＋python zlib 驗證 |
 | 6.5 | 文件產出試算表 xlsx/csv | ✅ | v0.10 zip+XML 手寫（inlineStr/數值型）＋CSV BOM；tests/v10＋python zip/XML 驗證 |
 | 6.6 | 文件產出簡報 pptx/HTML 簡報 | ✅ | v0.10 pptx（master/layout/theme/slides）＋單檔 HTML 翻頁；tests/v10 |
@@ -135,6 +135,12 @@
 | 6.13 | 上傳落點 workspace/user＋zip 解包檢視 | ✅ | v0.12 zip 一鍵解包（手寫 inflate、zip-slip 防護、條目/大小上限）進 Library。tests/v12 zip_list_read_extract_and_slip_protection |
 | 6.14 | Library 改名/用量統計 | ✅ | v0.12 Library 改名（選單＋API，防路徑穿越）＋用量統計（分區 MB/檔數）。tests/v12 app 整合 |
 | 6.15 | Space widget（手機主畫面） | ☁️ | 原生 app widget；替代：v0.11 PWA 加到主畫面（4.15） |
+| 6.16 | 本地資料庫引擎（OS 內建 SQLite） | ✅ 🔬 | v0.13 src/v13.rs：Linux dlopen libsqlite3.so.0、Windows winsqlite3.dll（LoadLibraryA/GetProcAddress 手寫 FFI，零新依賴）；WAL/交易 rollback/參數綁定/型別正確（int/real/text/blob/null）/注入字串當參數不執行/缺庫誠實報錯給修法（MEOWSE_SQLITE_LIB）不降級假 DB；doctor 含 SQLite 段。tests/v13 ffi/wal/missing。Windows winsqlite3 實機與公司機器 libsqlite3 未驗 |
+| 6.17 | 使用者資料庫管理（db 工具＋UI） | ✅ 🔬 | v0.13 workspace/databases/*.db（可見可備份）；agent 工具 db_create/list/schema/query（唯讀連線+唯讀 SQL 雙把關）/execute（核准卡、DROP/無 WHERE DELETE 強警告、背景拒絕、Always allow 範圍 db:execute:<name>）；Library > Databases 管理（清單/表格/欄位/筆數/SQL 框/結果表格/CSV 匯出/危險二次確認）；對話建 DB 出資料庫卡。tests/v13 http approval。真 Pi 工具呼叫未實機 |
+| 6.18 | Spaces 結構化資料層（schema/actions manifest） | ✅ | v0.13 每 space 可宣告 tables+actions（insert/update/delete/query、參數型別/必填/min/max/maxLength 驗證、query sql 強制唯讀）；資料存 sidecar <stem>.space/data.db＋space.json；既有表補缺欄不刪資料；space_create 一併建表、space_data_define 為既有 space 加資料層。tests/v13 manifest validation |
+| 6.19 | Space actions bridge＋權限 | ✅ | v0.13 頁面 postMessage {meowse:"space-action",id,action,params}，parent 驗證來源 iframe、以開啟中 space 路徑轉發（不接受自報 path）；權限沿用 space allow/ask/deny（讀放行、寫 ask 跳卡、deny 擋讀寫）。tests/v13 http space permissions |
+| 6.20 | Agent 讀寫 space records/actions | ✅ 🔬 | v0.13 space_records_list/query/create/update/delete＋space_actions_list/invoke（只能碰 manifest 宣告表/欄位、where 參數綁定）；agent 改 records 後頁面 bridge 讀到更新。tests/v13 example e2e/http。真 Pi 未實機 |
+| 6.21 | 範例 space＋備份含資料庫 | ✅ | v0.13 記帳範例 space 種子（expense-tracker.html，頁面新增→agent 統計→頁面讀更新 E2E）；備份 export/import 含 workspace/databases 與 space data.db/manifest（備份前 checkpoint、wal 不入包、checksum 沿用、還原清舊 wal/shm）。分享/公開連結仍 ☁️（6.12），本地以匯出檔案替代。tests/v13 backup/example |
 
 ## 7. Feed（feed.md）
 
@@ -319,10 +325,12 @@ P0＝不過核心鏈路斷掉；P1＝影響日常；P2＝後補。詳見 gap-aud
 | 14 | v0.12：Telegram 真 bot 收發＋核准按鈕、OS keychain（secret-tool）/Windows DPAPI 自動解鎖、閒置鎖定解鎖 | P1 |
 | 15 | v0.12：桌面截圖/剪貼簿/視窗列舉（Linux/Windows）、本地 TTS（espeak-ng/System.Speech）、ffmpeg 影片抽幀、圖片生成真 endpoint | P1 |
 | 16 | v0.12：workflow 核准點全流程、Feed idea 帖一鍵執行、螢幕閱讀器實測 | P2 |
+| 17 | v0.13：Windows winsqlite3.dll 實機（建庫/查詢/核准卡）、公司機器 libsqlite3 存在與否、真 Pi db_*/space_* 工具呼叫 | P1 |
 
 ## 後續版本建議（依價值排序）
 
 - **v0.12 已清零**：⬜/🟡 全部完成（見版本紀錄），無新增雲端簽核；☁️ 33 項維持雲端替代結案。
+- **v0.13 新增 6 項全 ✅**（6.16–6.21 本地資料庫＋Spaces 資料層，使用者追問後補齊原清單未涵蓋的 records/actions 與使用者可用 DB）；分享/公開連結維持 ☁️。
 - **持續**：🔬 未實機逐項在公司機器驗證後移除 🔬；每版更新本清單狀態與完成度。
 
 ## 版本紀錄
@@ -333,6 +341,7 @@ P0＝不過核心鏈路斷掉；P1＝影響日常；P2＝後補。詳見 gap-aud
 | v0.9.0 | 2026-12-20 | 信任修復/附件語音/handoff/結構化卡片/品味出處鏈 | — | — |
 | v0.10.0 | 2026-12-21 | 本清單建立；16.1–16.3 語意整理、6.4–6.8 文件產出、11.8–11.9 Skills 管理、18.2–18.4 更新機制、1.18/1.19 無障礙+i18n 第一批 | 本地名目 78.5%（風險調整 72.2%） | 73.0% |
 | v0.11.0 | 2026-12-21 | PWA＋ntfy＋區網 TLS（4.15/4.10/13.6）、備份加密自動化（2.12）、語音轉錄（9.3）、widget/Letter/地圖卡（1.10–1.12/3.5）、IANA 時區 DST（4.13）、品味深度（7.5）、claim 回填（2.4）、i18n 主要頁面（1.18） | 本地名目 83.8%（風險調整 76.1%） | 77.3% |
+| v0.13.0 | 2026-12-21 | Spaces 資料層＋本地資料庫：OS SQLite dlopen FFI（6.16）、db 工具/UI/核准卡（6.17）、manifest schema/actions（6.18）、bridge+權限（6.19）、agent records/actions（6.20）、範例記帳 space＋備份/版本含 db（6.21）；新增 6 項全 ✅ | 本地名目 100%（風險調整 88.6%） | 90.9% |
 | v0.12.0 | 2026-12-21 | 100% 收尾：⬜16＋🟡14 全清零（MCP OAuth/mTLS/sampling-roots-elicitation、加密憑證庫＋OS keychain、Telegram 通道、媒體生成/本地 TTS/Podcast/影片抽幀、workflow 編排、子代理即時進度、聊天 ZIP 匯入、語意向量、預算警戒、桌面工具、結帳卡/租約、單例鎖、i18n 深層、對比量測等），15.5 由 ☁️ 轉 ✅；無新增雲端簽核 | 本地名目 100%（風險調整 88.8%） | 90.6% |
 
 ### v0.12.0 統計（依本清單逐項計）
@@ -346,3 +355,10 @@ P0＝不過核心鏈路斷掉；P1＝影響日常；P2＝後補。詳見 gap-aud
 - 注意：與 gap-audit-v0.8 的 70–76%／53–60% 分母不同——舊盤點以「面向加權」計，本清單以 176 個細項等權計，雲端項佔比與深度權重不同，兩者不可直接相減。後續版本一律以本清單計數為準。
 - 「本地 100%」已達名目目標；剩餘差距全在 🔬 32 項實機驗證（風險調整 88.8%）與 ☁️ 33 項雲端專屬（本地替代已結案）。
 - v0.12 誠實限制：語意向量為 hashing n-gram（品質不如 transformer embedding）；圖片生成需自備 OpenAI 相容 endpoint（Pi 無標準圖片 API）；自訂 CRL 檔/OCSP stapling 強制未支援（系統吊銷檢查已支援）；Telegram 需自備 bot 且需能連 Bot API（或自架 Bot API server）；長篇設定說明文案仍繁中為主；Podcast 只本地發布無公開 feed。
+
+### v0.13.0 統計（依本清單逐項計）
+
+- 項目總數 **182**：✅ 149、🟡 0、⬜ 0、☁️ 33；其中 🔬 未實機 34 項。
+- **本地完成度（名目）100%**（149／149）；**風險調整 88.6%**（未實機 ✅ 計 0.5：(149－17)／149）。
+- **全功能完成度 90.9%**（(149＋16.5)／182）。
+- v0.13 誠實限制：Windows winsqlite3 與公司機器 libsqlite3 未實機（缺庫會誠實報錯給修法、不降級）；space 資料層 manifest 為 Meowse 自訂形狀（對齊 Muse records/actions 語意，非官方格式）；分享/公開連結仍雲端天花板（匯出檔案替代）；UI SQL 框不支援參數綁定（agent 工具支援）。

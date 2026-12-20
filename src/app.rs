@@ -140,6 +140,8 @@ impl App {
         app.check_missed_schedules();
         app.refresh_models_async();
         app.init_v12();
+        // v0.13 範例記帳 space（已存在不覆寫；SQLite 缺庫誠實跳過，doctor 報修法）
+        let _ = crate::v13::ensure_example_space(&app.home);
         app
     }
 
@@ -3155,6 +3157,7 @@ impl App {
                         .join(".pi/agent/extensions/meowse-browser.ts").exists(),
                     "agentToolsExtensionInstalled": util::user_home()
                         .join(".pi/agent/extensions/meowse-agent-tools.ts").exists(),
+                    "sqlite": crate::v13::doctor_json(&self.home),
                 }))
             }
             ("POST", ["api", "feed", "generate"]) => {
@@ -4551,12 +4554,22 @@ impl App {
                 let store=self.store.lock().unwrap();
                 match store.safe_path(&rel){ Some(p)=>{
                     if p.is_file(){
-                        let vdir=self.home.join("workspace/.versions").join(rel.replace(['/', '\\'],"_"));
-                        let _=fs::create_dir_all(&vdir);
-                        let _=fs::copy(&p,vdir.join(format!("{}",util::now_ms())));
-                    }
+                        // v0.13 版本快照含 space 資料層（manifest + data.db checkpoint 後複製）
+                        drop(store);
+                        if self.snapshot_space(&rel).is_err() {
+                            // 非 space 檔案（Library 文件）：原版單檔快照
+                            let vdir=self.home.join("workspace/.versions").join(rel.replace(['/', '\\'],"_"));
+                            let _=fs::create_dir_all(&vdir);
+                            let _=fs::copy(&p,vdir.join(format!("{}",util::now_ms())));
+                        }
+                        let store=self.store.lock().unwrap();
+                        let p=match store.safe_path(&rel){ Some(p)=>p, None=>return err("路徑不合法") };
+                        match util::atomic_write(&p,body["content"].as_str().unwrap_or("").as_bytes()){
+                            Ok(())=>ok(json!({"ok":true})), Err(e)=>err(&e.to_string()) }
+                    } else {
                     match util::atomic_write(&p,body["content"].as_str().unwrap_or("").as_bytes()){
                         Ok(())=>ok(json!({"ok":true})), Err(e)=>err(&e.to_string()) }
+                    }
                 } None=>err("路徑不合法") }
             }
             ("GET", ["api", "spaces", "versions"]) => {
@@ -4564,7 +4577,11 @@ impl App {
                 let vdir=self.home.join("workspace/.versions").join(rel.replace(['/', '\\'],"_"));
                 let mut out=Vec::new();
                 if let Ok(rd)=fs::read_dir(&vdir){ for e in rd.flatten(){
-                    out.push(json!({"version":e.file_name().to_string_lossy(),"size":e.metadata().map(|m|m.len()).unwrap_or(0)}));
+                    let vname=e.file_name().to_string_lossy().to_string();
+                    if !vname.chars().all(|c|c.is_ascii_digit()){ continue; }
+                    out.push(json!({"version":vname,"size":e.metadata().map(|m|m.len()).unwrap_or(0),
+                        "hasDb":vdir.join(format!("{}.data.db",vname)).exists(),
+                        "hasManifest":vdir.join(format!("{}.space.json",vname)).exists()}));
                 }}
                 out.sort_by(|a,b|b["version"].as_str().cmp(&a["version"].as_str()));
                 ok(json!(out))
@@ -4573,10 +4590,12 @@ impl App {
                 let rel=body["path"].as_str().unwrap_or("").to_string();
                 let version=body["version"].as_str().unwrap_or("").to_string();
                 if version.contains(['/', '\\'])||version.contains(".."){ return err("版本不合法"); }
-                let src=self.home.join("workspace/.versions").join(rel.replace(['/', '\\'],"_")).join(&version);
+                let vdir=self.home.join("workspace/.versions").join(rel.replace(['/', '\\'],"_"));
                 let store=self.store.lock().unwrap();
                 match store.safe_path(&rel){ Some(p)=>{
-                    match fs::copy(&src,&p){ Ok(_)=>ok(json!({"ok":true})), Err(e)=>err(&e.to_string()) }
+                    drop(store);
+                    match self.restore_space_version(&rel,&vdir,&version,&p){
+                        Ok(v)=>ok(v), Err(e)=>err(&e) }
                 } None=>err("路徑不合法") }
             }
             // ---------- v0.11：ntfy / 區網 / 備份 / 語音 / 時區 ----------
@@ -4860,7 +4879,8 @@ impl App {
                     "knownZones": crate::v11::known_zones(),
                 }))
             }
-            _ => self.handle_v12_api(req, seg)
+            _ => self.handle_v13_api(req, seg)
+                .or_else(|| self.handle_v12_api(req, seg))
                 .unwrap_or_else(|| Response::json(404, &json!({"ok":false,"error":"找不到此 API"}))),
         }
     }
@@ -5738,6 +5758,9 @@ impl App {
                 for e in rd.flatten() {
                     let p = e.path();
                     if p.is_dir() {
+                        // v0.13 space 資料 sidecar（<stem>.space/data.db）與 .state 不列為檔案
+                        let dname = e.file_name().to_string_lossy().to_string();
+                        if dname.ends_with(".space") || dname == ".state" { continue; }
                         walk(home, &p, out, depth + 1);
                     } else if let (Ok(rel), Ok(m)) = (p.strip_prefix(home), fs::metadata(&p)) {
                         let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
@@ -6326,6 +6349,8 @@ impl App {
             *conns = mask_value(conns);
         }
         drop(store);
+        // v0.13 備份前 checkpoint 所有 .db（databases + space data.db），單檔一致
+        crate::v13::checkpoint_all(&self.home);
         let files = collect_backup_files(&self.home);
         let mut entries: Vec<Value> = Vec::new();
         let mut total: u64 = 0;
@@ -6349,7 +6374,7 @@ impl App {
                 "fileCount": files.len(),
                 "totalBytes": total,
                 "checksum": sha1_hex(&overall_input),
-                "note": "含 workspace/spaces、library（含語音）、uploads、.trash、.versions、skills、memory/ 全部檔案。匯入衝突策略：同路徑覆蓋（覆蓋前先把現況完整備份為 backup-before-import-*.json）；本機有、備份沒有的檔案保留不刪。瀏覽器 profile/登入狀態與 Pi session 不在備份內。",
+                "note": "含 workspace/spaces（含 space data.db）、library（含語音）、uploads、.trash、.versions、databases（使用者 SQLite .db）、skills、memory/ 全部檔案。匯入衝突策略：同路徑覆蓋（覆蓋前先把現況完整備份為 backup-before-import-*.json）；本機有、備份沒有的檔案保留不刪。瀏覽器 profile/登入狀態與 Pi session 不在備份內。",
             },
             "settings": {
                 "desktop": serde_json::to_value(desktop::load_settings(&self.home))
@@ -6465,6 +6490,11 @@ impl App {
         for (rel, data) in &verified {
             util::atomic_write(&self.home.join(rel), data)
                 .map_err(|e| format!("還原檔案 {} 失敗：{}", rel, e))?;
+            if rel.ends_with(".db") {
+                // 清掉舊 WAL/SHM，避免與還原後主檔不一致
+                let _ = fs::remove_file(self.home.join(format!("{}-wal", rel)));
+                let _ = fs::remove_file(self.home.join(format!("{}-shm", rel)));
+            }
             restored += 1;
         }
         // desktop 設定寫回（不自動同步 OS 開機啟動，見 export note）
@@ -6508,13 +6538,17 @@ fn collect_backup_files(home: &std::path::Path) -> Vec<String> {
                 if p.is_dir() {
                     walk(home, &p, out, depth + 1);
                 } else if let Ok(rel) = p.strip_prefix(home) {
-                    out.push(rel.to_string_lossy().replace('\\', "/"));
+                    let rel = rel.to_string_lossy().replace('\\', "/");
+                    // WAL 已 checkpoint 併回主檔；-wal/-shm 不入備份（避免不一致還原）
+                    if rel.ends_with(".db-wal") || rel.ends_with(".db-shm") { continue; }
+                    out.push(rel);
                 }
             }
         }
     }
     for root in ["workspace/spaces", "workspace/library", "workspace/uploads",
-                 "workspace/.trash", "workspace/.versions", "skills", "memory"] {
+                 "workspace/.trash", "workspace/.versions", "workspace/databases",
+                 "skills", "memory"] {
         walk(home, &home.join(root), &mut out, 0);
     }
     out.sort();
@@ -6528,7 +6562,8 @@ fn backup_path_allowed(rel: &str) -> bool {
         return false;
     }
     ["workspace/spaces/", "workspace/library/", "workspace/uploads/",
-     "workspace/.trash/", "workspace/.versions/", "skills/", "memory/"]
+     "workspace/.trash/", "workspace/.versions/", "workspace/databases/",
+     "skills/", "memory/"]
         .iter().any(|p| rel.starts_with(p))
 }
 
@@ -9830,6 +9865,479 @@ impl App {
             "message": format!("已匯入 {} 個對話（封存狀態）、{} 則訊息。{}", imported, total_msgs, memory_note)}))
     }
 
+    // ---------- v0.13 本地資料庫 + Spaces 資料層 ----------
+    fn push_system_card(&self, chat_id: &str, text: &str, card: Value) {
+        if chat_id.is_empty() {
+            return;
+        }
+        let mut store = self.store.lock().unwrap();
+        if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
+            chat.messages.push(Msg {
+                id: util::new_id("msg"),
+                role: "system".into(),
+                text: text.to_string(),
+                ts: util::now_ms(),
+                card: Some(card),
+                ..Default::default()
+            });
+            chat.updated_at = util::now_ms();
+        }
+        store.save();
+    }
+
+    /// agent 工具的 space 閘門：deny 擋、ask 寫入跳卡（背景直接擋，不掛等）、讀放行
+    fn agent_space_gate(&self, path: &str, write: bool, background: bool) -> Result<(), String> {
+        match self.permission_of("spaces", path).as_str() {
+            "deny" => Err(format!("Space「{}」在 Permissions 設定為 Deny，已阻擋", path)),
+            "ask" if write && background => Err(format!(
+                "Space「{}」設定為 Ask，背景任務不能跳核准卡寫入，已阻擋",
+                path
+            )),
+            _ => self.space_gate(path, write),
+        }
+    }
+
+    /// 版本快照：space HTML + manifest + data.db（checkpoint 後複製）一致快照
+    fn snapshot_space(&self, rel: &str) -> Result<Value, String> {
+        crate::v13::validate_space_path(rel)?;
+        let vdir = self
+            .home
+            .join("workspace/.versions")
+            .join(rel.replace(['/', '\\'], "_"));
+        fs::create_dir_all(&vdir).map_err(|e| e.to_string())?;
+        let version = format!("{}", util::now_ms());
+        let html = self.home.join(rel);
+        if html.is_file() {
+            fs::copy(&html, vdir.join(&version)).map_err(|e| e.to_string())?;
+        } else {
+            fs::write(vdir.join(&version), b"").map_err(|e| e.to_string())?;
+        }
+        let mut has_db = false;
+        let mut has_manifest = false;
+        if let Ok(db) = crate::v13::space_db_path(&self.home, rel) {
+            if db.exists() {
+                crate::v13::checkpoint_file(&db);
+                fs::copy(&db, vdir.join(format!("{}.data.db", version)))
+                    .map_err(|e| e.to_string())?;
+                has_db = true;
+            }
+        }
+        if let Ok(manifest) = crate::v13::space_manifest_path(&self.home, rel) {
+            if manifest.exists() {
+                fs::copy(&manifest, vdir.join(format!("{}.space.json", version)))
+                    .map_err(|e| e.to_string())?;
+                has_manifest = true;
+            }
+        }
+        Ok(json!({"ok": true, "version": version, "hasDb": has_db, "hasManifest": has_manifest}))
+    }
+
+    fn restore_space_version(
+        &self,
+        rel: &str,
+        vdir: &std::path::Path,
+        version: &str,
+        dest: &std::path::Path,
+    ) -> Result<Value, String> {
+        // 還原前先快照現況（HTML+db），還原錯了還能回去
+        let _ = self.snapshot_space(rel);
+        fs::copy(vdir.join(version), dest).map_err(|e| e.to_string())?;
+        let mut restored_db = false;
+        let db_src = vdir.join(format!("{}.data.db", version));
+        if db_src.exists() {
+            let db_dest = crate::v13::space_db_path(&self.home, rel)?;
+            if let Some(parent) = db_dest.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            fs::copy(&db_src, &db_dest).map_err(|e| e.to_string())?;
+            let _ = fs::remove_file(db_dest.with_extension("db-wal"));
+            let _ = fs::remove_file(db_dest.with_extension("db-shm"));
+            restored_db = true;
+        }
+        let manifest_src = vdir.join(format!("{}.space.json", version));
+        if manifest_src.exists() {
+            let manifest_dest = crate::v13::space_manifest_path(&self.home, rel)?;
+            if let Some(parent) = manifest_dest.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            fs::copy(&manifest_src, &manifest_dest).map_err(|e| e.to_string())?;
+        }
+        Ok(json!({"ok": true, "restoredDb": restored_db,
+                  "message": if restored_db { "已還原 space 頁面與資料庫到該版本" } else { "已還原 space 頁面（該版本無資料庫快照）" }}))
+    }
+
+    fn handle_v13_api(self: &Arc<Self>, req: &Request, seg: &[&str]) -> Option<Response> {
+        let body = req.json();
+        let m = req.method.as_str();
+        let err = |msg: &str| Response::json(400, &json!({"ok":false,"error":msg}));
+        let ok = |v: Value| Response::json(200, &v);
+        let resp = match (m, seg) {
+            ("GET", ["api", "databases"]) => match crate::v13::list_databases(&self.home) {
+                Ok(list) => ok(json!({"ok": true, "databases": list,
+                    "sqlite": crate::v13::doctor_json(&self.home)})),
+                Err(e) => err(&e),
+            },
+            ("POST", ["api", "databases"]) => {
+                let name = body["name"].as_str().unwrap_or("");
+                let ddl: Vec<String> = body["ddl"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                    .unwrap_or_default();
+                match crate::v13::create_database(&self.home, name, &ddl) {
+                    Ok(v) => ok(v),
+                    Err(e) => err(&e),
+                }
+            }
+            ("GET", ["api", "databases", "schema"]) => {
+                let name = req.query.get("name").cloned().unwrap_or_default();
+                match crate::v13::db_path(&self.home, &name)
+                    .and_then(|p| crate::v13::schema_of(&p))
+                {
+                    Ok(mut v) => {
+                        v["ok"] = json!(true);
+                        v["name"] = json!(name);
+                        ok(v)
+                    }
+                    Err(e) => err(&e),
+                }
+            }
+            ("POST", ["api", "databases", "query"]) => {
+                let name = body["name"].as_str().unwrap_or("");
+                let sql = body["sql"].as_str().unwrap_or("");
+                let params = body.get("params").cloned().unwrap_or(json!([]));
+                let limit = body["limit"].as_u64().unwrap_or(200) as usize;
+                match crate::v13::db_query(&self.home, name, sql, &params, limit) {
+                    Ok(mut v) => {
+                        v["ok"] = json!(true);
+                        ok(v)
+                    }
+                    Err(e) => err(&e),
+                }
+            }
+            ("POST", ["api", "databases", "execute"]) => {
+                // UI 使用者親自操作：危險 SQL 需二次確認（confirmDanger），一般寫入直接執行
+                let name = body["name"].as_str().unwrap_or("");
+                let sql = body["sql"].as_str().unwrap_or("");
+                let params = body.get("params").cloned().unwrap_or(json!([]));
+                if let Some(warning) = crate::v13::danger_warning(sql) {
+                    if body["confirmDanger"].as_bool() != Some(true) {
+                        return Some(Response::json(409, &json!({
+                            "ok": false, "danger": true, "warning": warning,
+                            "error": format!("{} 確認要執行請再按一次執行。", warning)})));
+                    }
+                }
+                match crate::v13::db_execute(&self.home, name, sql, &params) {
+                    Ok(mut v) => {
+                        v["ok"] = json!(true);
+                        ok(v)
+                    }
+                    Err(e) => err(&e),
+                }
+            }
+            ("POST", ["api", "databases", "export"]) => {
+                let name = body["name"].as_str().unwrap_or("").to_string();
+                let table = body["table"].as_str().unwrap_or("").to_string();
+                let sql = if !table.is_empty() {
+                    if !crate::v13::valid_ident(&table) {
+                        return Some(err("表格名稱不合法"));
+                    }
+                    format!("SELECT * FROM {}", crate::v13::quote_ident(&table))
+                } else {
+                    body["sql"].as_str().unwrap_or("").to_string()
+                };
+                let params = body.get("params").cloned().unwrap_or(json!([]));
+                match crate::v13::export_csv(&self.home, &name, &sql, &params) {
+                    Ok(csv) => Response::Bytes {
+                        status: 200,
+                        content_type: "text/csv; charset=utf-8".into(),
+                        body: csv.into_bytes(),
+                        extra_headers: vec![(
+                            "Content-Disposition".into(),
+                            format!("attachment; filename=\"{}-{}.csv\"", name,
+                                if table.is_empty() { "query".to_string() } else { table }),
+                        )],
+                    },
+                    Err(e) => err(&e),
+                }
+            }
+            ("GET", ["api", "spaces", "data"]) => {
+                let rel = req.query.get("path").cloned().unwrap_or_default();
+                if let Err(e) = self.space_gate(&rel, false) {
+                    return Some(err(&e));
+                }
+                match crate::v13::space_data_info(&self.home, &rel) {
+                    Ok(mut v) => {
+                        v["ok"] = json!(true);
+                        ok(v)
+                    }
+                    Err(e) => err(&e),
+                }
+            }
+            ("POST", ["api", "spaces", "data"]) => {
+                let rel = body["path"].as_str().unwrap_or("");
+                if let Err(e) = self.space_gate(rel, true) {
+                    return Some(err(&e));
+                }
+                let manifest = body.get("manifest").cloned().unwrap_or(json!({}));
+                match crate::v13::apply_space_data(&self.home, rel, &manifest) {
+                    Ok(mut v) => {
+                        v["ok"] = json!(true);
+                        ok(v)
+                    }
+                    Err(e) => err(&e),
+                }
+            }
+            ("POST", ["api", "spaces", "action"]) => {
+                // bridge 轉發：path 由 parent 以開啟中的 space 為準，action 參數在此驗證
+                let rel = body["path"].as_str().unwrap_or("");
+                let action = body["action"].as_str().unwrap_or("");
+                let params = body.get("params").cloned().unwrap_or(json!({}));
+                let manifest = match crate::v13::load_manifest(&self.home, rel) {
+                    Ok(Some(manifest)) => manifest,
+                    Ok(None) => return Some(err("此 space 尚無資料層（無 actions 可呼叫）")),
+                    Err(e) => return Some(err(&e)),
+                };
+                let write = match crate::v13::action_is_write(&manifest, action) {
+                    Ok(w) => w,
+                    Err(e) => return Some(err(&e)),
+                };
+                if let Err(e) = self.space_gate(rel, write) {
+                    return Some(err(&e));
+                }
+                match crate::v13::invoke_action(&self.home, rel, action, &params) {
+                    Ok(v) => ok(json!({"ok": true, "result": v})),
+                    Err(e) => err(&e),
+                }
+            }
+            ("POST", ["api", "spaces", "snapshot"]) => {
+                let rel = body["path"].as_str().unwrap_or("");
+                if let Err(e) = self.space_gate(rel, true) {
+                    return Some(err(&e));
+                }
+                match self.snapshot_space(rel) {
+                    Ok(v) => ok(v),
+                    Err(e) => err(&e),
+                }
+            }
+            _ => return None,
+        };
+        Some(resp)
+    }
+
+    // ---------- v0.13 agent 工具 ----------
+    fn v13_agent_tool(
+        self: &Arc<Self>,
+        tool: &str,
+        args: &Value,
+        chat_id: &str,
+        background: bool,
+    ) -> Result<Value, String> {
+        match tool {
+            "db_create" => {
+                let name = args["name"].as_str().unwrap_or("");
+                let mut ddl: Vec<String> = args["ddl"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                    .unwrap_or_default();
+                if let Some(sql) = args["sql"].as_str().filter(|s| !s.trim().is_empty()) {
+                    ddl.push(sql.to_string());
+                }
+                let v = crate::v13::create_database(&self.home, name, &ddl)?;
+                let tables = v["schema"]["tables"].as_array().map(|a| a.len()).unwrap_or(0);
+                self.push_system_card(chat_id,
+                    &format!("🗄 已建立資料庫「{}」（{} 張表）", name, tables),
+                    json!({"type": "database", "name": name,
+                           "path": v["path"], "tables": tables}));
+                let mut store = self.store.lock().unwrap();
+                store.log_activity("database", &format!("agent 建立資料庫 {}", name));
+                store.save();
+                Ok(json!({"ok": true, "database": v,
+                    "message": format!("資料庫「{}」已建立於 workspace/databases/{}.db，用 db_query/db_execute 操作", name, name)}))
+            }
+            "db_list" => Ok(json!({"ok": true,
+                "databases": crate::v13::list_databases(&self.home)?,
+                "sqlite": crate::v13::doctor_json(&self.home)})),
+            "db_schema" => {
+                let name = args["name"].as_str().unwrap_or("");
+                let path = crate::v13::db_path(&self.home, name)?;
+                let mut v = crate::v13::schema_of(&path)?;
+                v["ok"] = json!(true);
+                v["name"] = json!(name);
+                Ok(v)
+            }
+            "db_query" => {
+                let name = args["name"].as_str().unwrap_or("");
+                let sql = args["sql"].as_str().unwrap_or("");
+                let params = args.get("params").cloned().unwrap_or(json!([]));
+                let limit = args["limit"].as_u64().unwrap_or(200) as usize;
+                let mut v = crate::v13::db_query(&self.home, name, sql, &params, limit)?;
+                v["ok"] = json!(true);
+                Ok(v)
+            }
+            "db_execute" => {
+                let name = args["name"].as_str().unwrap_or("");
+                let sql = args["sql"].as_str().unwrap_or("");
+                let params = args.get("params").cloned().unwrap_or(json!([]));
+                if crate::v13::is_readonly_sql(sql) {
+                    // 唯讀 SQL 不算寫入，直接跑並提示改用 db_query
+                    let mut v = crate::v13::db_query(&self.home, name, sql, &params, 200)?;
+                    v["ok"] = json!(true);
+                    v["message"] = json!("這是唯讀查詢，已直接執行；下次請用 db_query");
+                    return Ok(v);
+                }
+                if background {
+                    return Err("背景任務不能寫入資料庫（需使用者核准卡），已阻擋。請改在前景對話執行。".into());
+                }
+                let warning = crate::v13::danger_warning(sql);
+                let scope = format!("db:execute:{}", name);
+                let title = if warning.is_some() {
+                    format!("⚠️ 核准危險資料庫操作（{}）？", name)
+                } else {
+                    format!("核准寫入資料庫「{}」？", name)
+                };
+                let message = format!(
+                    "{}agent 想在資料庫「{}」執行寫入 SQL：\n{}\n參數：{}",
+                    warning.map(|w| format!("{}\n", w)).unwrap_or_default(),
+                    name,
+                    sql.chars().take(500).collect::<String>(),
+                    params.to_string().chars().take(300).collect::<String>()
+                );
+                let answer = self.ask_help_scoped(
+                    chat_id, &title, &message, None,
+                    Some((&scope, &format!("寫入資料庫 {}", name))), "database");
+                if answer != "allow" {
+                    return Err("使用者未核准資料庫寫入，未執行。不要重試，先向使用者說明。".into());
+                }
+                let mut v = crate::v13::db_execute(&self.home, name, sql, &params)?;
+                v["ok"] = json!(true);
+                Ok(v)
+            }
+            "space_create" => {
+                let name = args["name"].as_str().unwrap_or("");
+                if !crate::v13::valid_db_name(name) {
+                    return Err("space_create 需要 name（英數、-、_，作為檔名 workspace/spaces/<name>.html）".into());
+                }
+                let rel = format!("workspace/spaces/{}.html", name);
+                let path = self.home.join(&rel);
+                if path.exists() {
+                    return Err(format!("space「{}」已存在，不覆寫（改用別的名字或 space_data_define 加資料層）", rel));
+                }
+                let template = args["template"].as_str().unwrap_or("");
+                let (html, manifest) = if template == "expense" {
+                    (crate::v13::example_space_html().to_string(),
+                     Some(crate::v13::example_manifest()))
+                } else {
+                    let title = args["title"].as_str().unwrap_or(name);
+                    let html = args["html"].as_str().map(|s| s.to_string()).unwrap_or_else(|| {
+                        format!("<!DOCTYPE html><html lang=\"zh-Hant\"><head><meta charset=\"utf-8\"><title>{}</title></head><body style=\"font-family:system-ui;padding:20px\"><h1>{}</h1><p>Space 已建立。資料層 actions 經 postMessage bridge 呼叫：parent.postMessage({{meowse:\"space-action\",id,action,params}},\"*\")</p></body></html>",
+                            title, title)
+                    });
+                    (html, args.get("manifest").cloned())
+                };
+                if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                util::atomic_write(&path, html.as_bytes()).map_err(|e| e.to_string())?;
+                let mut data_info = Value::Null;
+                if let Some(manifest) = manifest {
+                    data_info = crate::v13::apply_space_data(&self.home, &rel, &manifest)?;
+                }
+                self.push_system_card(chat_id,
+                    &format!("🌐 已建立 Space「{}」", name),
+                    json!({"type": "space", "name": name, "path": rel,
+                           "hasData": !data_info.is_null()}));
+                let mut store = self.store.lock().unwrap();
+                store.log_activity("space", &format!("agent 建立 space {}", rel));
+                store.save();
+                Ok(json!({"ok": true, "path": rel, "data": data_info,
+                    "message": format!("Space 已建立於 {}，在 Library > Spaces 開啟", rel)}))
+            }
+            "space_data_define" => {
+                let rel = args["path"].as_str().unwrap_or("");
+                self.agent_space_gate(rel, true, background)?;
+                let manifest = args.get("manifest").cloned().unwrap_or(json!({}));
+                let mut v = crate::v13::apply_space_data(&self.home, rel, &manifest)?;
+                v["ok"] = json!(true);
+                v["message"] = json!("資料層已套用（建表完成，頁面可用 space-action bridge 呼叫 actions）");
+                Ok(v)
+            }
+            "space_records_list" => {
+                let rel = args["path"].as_str().unwrap_or("");
+                self.agent_space_gate(rel, false, background)?;
+                let mut v = crate::v13::space_data_info(&self.home, rel)?;
+                v["ok"] = json!(true);
+                Ok(v)
+            }
+            "space_records_query" => {
+                let rel = args["path"].as_str().unwrap_or("");
+                self.agent_space_gate(rel, false, background)?;
+                let mut v = crate::v13::records_query(
+                    &self.home, rel,
+                    args["table"].as_str().unwrap_or(""),
+                    args.get("where").unwrap_or(&json!({})),
+                    args["orderBy"].as_str().unwrap_or(""),
+                    args["limit"].as_u64().unwrap_or(200) as usize,
+                    args["offset"].as_u64().unwrap_or(0) as usize,
+                )?;
+                v["ok"] = json!(true);
+                Ok(v)
+            }
+            "space_records_create" => {
+                let rel = args["path"].as_str().unwrap_or("");
+                self.agent_space_gate(rel, true, background)?;
+                crate::v13::records_create(
+                    &self.home, rel,
+                    args["table"].as_str().unwrap_or(""),
+                    args.get("record").unwrap_or(&json!({})),
+                )
+            }
+            "space_records_update" => {
+                let rel = args["path"].as_str().unwrap_or("");
+                self.agent_space_gate(rel, true, background)?;
+                let id = args["id"].as_i64().ok_or("space_records_update 需要 id（整數）")?;
+                crate::v13::records_update(
+                    &self.home, rel,
+                    args["table"].as_str().unwrap_or(""),
+                    id,
+                    args.get("record").unwrap_or(&json!({})),
+                )
+            }
+            "space_records_delete" => {
+                let rel = args["path"].as_str().unwrap_or("");
+                self.agent_space_gate(rel, true, background)?;
+                let id = args["id"].as_i64().ok_or("space_records_delete 需要 id（整數）")?;
+                crate::v13::records_delete(
+                    &self.home, rel,
+                    args["table"].as_str().unwrap_or(""),
+                    id,
+                )
+            }
+            "space_actions_list" => {
+                let rel = args["path"].as_str().unwrap_or("");
+                self.agent_space_gate(rel, false, background)?;
+                let manifest = crate::v13::load_manifest(&self.home, rel)?
+                    .ok_or_else(|| format!("space「{}」尚無資料層", rel))?;
+                Ok(json!({"ok": true, "path": rel, "actions": manifest["actions"]}))
+            }
+            "space_actions_invoke" => {
+                let rel = args["path"].as_str().unwrap_or("");
+                let action = args["action"].as_str().unwrap_or("");
+                let manifest = crate::v13::load_manifest(&self.home, rel)?
+                    .ok_or_else(|| format!("space「{}」尚無資料層", rel))?;
+                let write = crate::v13::action_is_write(&manifest, action)?;
+                self.agent_space_gate(rel, write, background)?;
+                let params = args.get("params").cloned().unwrap_or(json!({}));
+                let mut v = crate::v13::invoke_action(&self.home, rel, action, &params)?;
+                v["ok"] = json!(true);
+                Ok(v)
+            }
+            other => Err(format!(
+                "未知工具「{}」：可用 schedule_*/memory_*/goal_*/tracking_*/subagent_spawn/feed_*/ideas_*/web_*/card_*/document_create/workflow_*/image_generate/podcast_create/desktop_screenshot/clipboard_get/clipboard_set/window_list/booking_track/goal_log_edit/db_create/db_list/db_schema/db_query/db_execute/space_create/space_data_define/space_records_list/space_records_query/space_records_create/space_records_update/space_records_delete/space_actions_list/space_actions_invoke",
+                other
+            )),
+        }
+    }
+
     // ---------- v12 agent 工具 ----------
     fn v12_agent_tool(
         self: &Arc<Self>,
@@ -10018,10 +10526,7 @@ impl App {
                 store.save();
                 Ok(json!({"ok": true, "message": "目標日誌已更新"}))
             }
-            other => Err(format!(
-                "未知工具「{}」：可用 schedule_*/memory_*/goal_*/tracking_*/subagent_spawn/feed_*/ideas_*/web_*/card_*/document_create/workflow_*/image_generate/podcast_create/desktop_screenshot/clipboard_get/clipboard_set/window_list/booking_track/goal_log_edit",
-                other
-            )),
+            other => self.v13_agent_tool(other, args, chat_id, background),
         }
     }
 }

@@ -1,10 +1,21 @@
-# Meowse（喵斯）v0.12.0
+# Meowse（喵斯）v0.13.0
 
 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本地個人助理：單一執行檔、Linux + Windows、免安裝、local-first、資料只存本機。名字 = Muse + meow。
 
 底層 agent 是 Pi 正式 RPC 模式（`pi --mode rpc`，JSONL over stdin/stdout）。Meowse 負責 UI、記憶、目標、排程、子代理、成果庫、核准卡與模型路由；模型推理與工具執行由 Pi 負責。
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
+
+## v0.13.0 Spaces 資料層＋本地資料庫
+
+使用者追問後確認的兩個缺口補齊：Spaces 原本只有 key-value 狀態保存、無結構化 records/actions；也沒有使用者可用的本地資料庫。本版：
+
+- **本地資料庫引擎**：OS 內建 SQLite 手寫 dlopen/FFI（Linux `libsqlite3.so.0`、Windows `winsqlite3.dll`，零新依賴、不硬連結）；WAL、交易、參數綁定防注入、唯讀/讀寫連線分級；缺庫誠實報錯給修法（可設 `MEOWSE_SQLITE_LIB`），不降級成假 DB。`meowse doctor` 與 `/api/doctor` 含 SQLite 段（庫名/版本/可用性）。
+- **使用者資料庫**：檔案在 `workspace/databases/*.db`（可見可備份）；agent 工具 `db_create/list/schema/query/execute`（query 唯讀預設、execute 跳核准卡、DROP/無 WHERE 的 DELETE 強警告、背景拒絕）；Library > Databases 管理（清單/表格/欄位/筆數/SQL 查詢框/結果表格/CSV 匯出）；對話建 DB 出現資料庫卡。
+- **Spaces 結構化資料層**：每 space 可宣告 schema 與 actions（manifest 存 sidecar `<stem>.space/space.json`，資料存同目錄 `data.db`）；頁面經 postMessage bridge `{meowse:"space-action",id,action,params}` 呼叫（parent 驗證來源、權限沿用 space allow/ask/deny：讀放行、寫 ask 跳卡、deny 擋）；agent 工具 `space_create`（一併建表/actions）、`space_data_define`（既有 space 加資料層）、`space_records_list/query/create/update/delete`、`space_actions_list/invoke`。
+- **一致性**：版本快照含 manifest+data.db（checkpoint 後複製、還原一致）；備份 export/import 含 `workspace/databases` 與 space db（checksum 沿用）。
+- **範例**：記帳 space 種子（Library > Spaces 的 expense-tracker.html）：頁面新增 → agent `space_records_query` 統計 → 頁面讀到更新，E2E 測試證明。截圖：`docs/screenshots/v0.13-database.png`。
+- 誠實差異：分享/公開連結仍是雲端天花板（本地以匯出檔案替代）；manifest 為 Meowse 自訂形狀（對齊 records/actions 語意）；Windows winsqlite3、真 Pi 工具、公司機器 libsqlite3 未實機驗證。
 
 ## v0.12.0 100% 收尾版（⬜/🟡 全清零）
 
@@ -220,7 +231,8 @@ Meowse 不發明 provider model ID。啟動時用 Pi RPC `get_available_models` 
 - Linux：`~/.meowse`；Windows：`%APPDATA%\Meowse`（`MEOWSE_HOME` 可覆寫）
 - `data.json`＋`data.journal.jsonl`：對話/目標/排程/Feed/Ideas/Inbox/子代理/用量/核准歷史/Always allow/claims；寫入 append journal、定期 compact 快照（快照可能落後 journal，讀取一律快照＋journal 重播精確讀取）
 - `SOUL.md` / `USER.md` / `MEMORY.md` / `AGENTS.md` + `memory/`（每日筆記、people/、groups/）：啟動 session 時以 `--append-system-prompt` 注入；UI 可看/編輯/搜尋
-- `workspace/spaces/`、`workspace/library/`：agent 交付物（HTML/Markdown/檔案），UI 內預覽/下載
+- `workspace/spaces/`、`workspace/library/`：agent 交付物（HTML/Markdown/檔案），UI 內預覽/下載；space 資料層在 `workspace/spaces/<stem>.space/`（space.json manifest＋data.db）
+- `workspace/databases/`：使用者本地 SQLite 資料庫（*.db，Library > Databases 管理，含在備份內）
 - `skills/`：內建 5 個 skill 範本（晨報、週報、檔案整理、網頁研究、記憶整理），可自行修改/新增；`skills-state.json` 存啟停狀態（停用不注入 system prompt）
 - `update.json`：更新設定（啟用/repo/apiBase/上次檢查）；`workspace/library/documents/`：document_create 產出文件
 - `mcp.json`：公司內 MCP server 設定（密鑰以 `$VAR` 引用，不進匯出備份；見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)）
@@ -255,13 +267,13 @@ Meowse 不發明 provider model ID。啟動時用 Pi RPC `get_available_models` 
    │  HTTP + SSE（127.0.0.1 + token）
 Meowse（Rust 單一執行檔，僅 serde/serde_json 依賴，手寫 HTTP server）
    ├─ 對話 session 管理、模型路由、記憶注入、排程器、子代理
-   ├─ data.json 快照＋data.journal.jsonl（append-only）+ 記憶 Markdown 檔 + workspace/
+   ├─ data.json 快照＋data.journal.jsonl（append-only）+ 記憶 Markdown 檔 + workspace/ + OS SQLite（dlopen，databases/ 與 space data.db）
    │  JSONL over stdin/stdout（LF 分隔，U+2028 不誤切）
 Pi Coding Agent（pi --mode rpc）
    └─ 模型（你的 LiteLLM/provider：Opus 5.5 deep / Sonnet 5.5 fast）、工具、skills、extensions
 ```
 
-依賴策略：只用 `serde` + `serde_json`，其餘 std（手寫 HTTP/SSE、thread-per-connection、JSON 檔儲存不用 SQLite），利於 Windows 交叉編譯與公司離線環境。時區以固定偏移計算（預設 UTC+8，設定頁可改），不依賴系統 tz 資料庫。
+依賴策略：只用 `serde` + `serde_json`，其餘 std（手寫 HTTP/SSE、thread-per-connection、journal 資料層）；SQLite 用 OS 內建函式庫 dlopen（不新增 crate、不硬連結），利於 Windows 交叉編譯與公司離線環境。時區以固定偏移計算（預設 UTC+8，設定頁可改），不依賴系統 tz 資料庫。
 
 ## 從原始碼建置
 

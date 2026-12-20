@@ -1,5 +1,7 @@
 # Meowse 功能盤點：與 Muse bot 的對齊對照
 
+"> **v0.13 更新（2026-12-21）**：Spaces 資料層＋本地資料庫——OS 內建 SQLite dlopen FFI（Linux libsqlite3.so.0／Windows winsqlite3.dll，零新依賴、缺庫誠實報錯不降級）；使用者資料庫 workspace/databases/*.db＋db_create/list/schema/query（唯讀）/execute（核准卡、DROP 強警告）工具＋Library > Databases 管理 UI＋對話資料庫卡；Spaces 結構化 records/actions（manifest schema/actions 宣告、sidecar data.db、postMessage space-action bridge、space allow/ask/deny 權限、agent space_records_*/space_actions_* 工具、space_create 一併建表）；版本快照與備份含 db；記帳範例 space 種子。completion-100 新增 6.16–6.21 全 ✅（總數 182、本地名目 100%、風險調整 88.6%、全功能 90.9%）。誠實差異：分享/公開連結仍 ☁️ 雲端天花板（匯出替代）；manifest 為自訂形狀對齊語意。未驗證：Windows winsqlite3 實機、真 Pi db/space 工具、公司機器 libsqlite3。
+
 > **v0.12 更新（2026-12-21）**：100% 收尾版——completion-100 清單 ⬜16＋🟡14 全清零，本地名目 100%（143/143，風險調整 88.8%，🔬 未實機 32 項；全功能 90.6%，☁️ 33 項雲端替代結案、無新增簽核）。本版完成：MCP OAuth 2.1 PKCE/mTLS/系統吊銷檢查/sampling-roots-elicitation、加密憑證庫＋OS keychain、Telegram 自架通道、媒體生成偵測＋本地 TTS/Podcast/影片抽幀、workflow 編排、子代理即時進度、聊天 ZIP 匯入、語意向量、預算警戒、桌面工具、結帳卡/瀏覽器租約、單例鎖、i18n 深層、WCAG 對比量測。未驗證：真 OAuth/mTLS server、真 Telegram、keychain/DPAPI、Windows 全組。
 
 > **v0.10 更新（2026-12-21）**：新增 docs/completion-100.zh-TW.md 檢查清單（176 項逐項狀態＋證據，後續版本依據；本地名目 78.5%、風險調整 72.2%、全功能 73.0%，分母與舊盤點不同不可直接相減）。本版完成：自我改進語意化（Pi fast 合併/矛盾/偏好/relationships/alignment，逐字驗證套用、無 Pi 降級明示）、文件產出管線 document_create（PDF/DOCX/XLSX/CSV/PPTX/HTML 本地手寫＋自檢＋Library＋文件卡）、Skills 管理 UI（啟停真影響注入/版本/來源/預覽/匯入匯出）、更新機制（GitHub 檢查可關/離線報錯/下載 checksum/備份替換回退）、無障礙+i18n 第一批（ARIA/focus trap/zh-TW-en 主要字串）。未修：MCP OAuth、語音轉錄、PWA/ntfy、備份加密、HTML widget/Letter/地圖卡。未驗證：真 Pi 語意品質、真 Office 開檔、Windows 更新替換。

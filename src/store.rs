@@ -1009,6 +1009,7 @@ impl Store {
             "workspace/spaces",
             "workspace/library",
             "workspace/uploads",
+            "workspace/databases",
             "skills",
             "pi-sessions",
         ] {
