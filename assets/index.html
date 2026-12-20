@@ -70,7 +70,17 @@ a{color:var(--accent)} .muted{color:var(--muted);font-size:13px}.small{font-size
 html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-color:#6b5f2e}
 #messages{flex:1;overflow-y:auto;padding:14px 18px 10px}
 .msg-wrap{max-width:760px;margin:0 auto}
-.msg{display:flex;gap:10px;margin:16px 0;position:relative}
+.msg{display:flex;gap:10px;margin:16px 0;position:relative;content-visibility:auto;contain-intrinsic-size:auto 120px}
+.cite{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 4px;margin:0 1px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:11px;font-weight:650;vertical-align:super;line-height:1}
+.cite:hover{background:var(--accent);color:#fff}
+.sources{margin-top:8px}
+.sources-panel{border:1px solid var(--border);border-radius:12px;padding:10px 13px;margin-top:8px;background:var(--muted-bg)}
+.source-row{padding:7px 0;border-bottom:1px solid var(--border)}
+.source-row:last-child{border-bottom:0}
+.source-row a{font-weight:600;text-decoration:none}
+.source-row a:hover{text-decoration:underline}
+.virt-bar{text-align:center;padding:8px 0 2px}
+.lib-card,.feed-card{content-visibility:auto;contain-intrinsic-size:auto 180px}
 .msg.user{justify-content:flex-end}
 .bubble{max-width:78%;padding:10px 15px;border-radius:20px;word-break:break-word;white-space:normal}
 .msg.user .bubble{background:var(--user-bubble);border-bottom-right-radius:6px}
@@ -324,7 +334,7 @@ const icon=(n,sz)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 const state={view:"chat",chats:[],chatId:null,chat:null,running:false,streamText:"",thinkingText:"",streamSteps:[],
   identity:{assistantName:"喵斯",assistantEmoji:"🐱",theme:"light"},config:{},status:null,replyTo:null,attachments:[],
   spTab:"activity",setPane:"general",libSection:"spaces",libSort:"mtime",libGrid:true,libSelect:false,libSelected:new Set(),
-  spaces:[],goalFilter:"active",overview:null,helps:new Map(),feed:[],ideas:[],goals:[],tracking:[]};
+  spaces:[],goalFilter:"active",overview:null,helps:new Map(),feed:[],ideas:[],goals:[],tracking:[],msgShown:60,libShown:80,feedShown:30};
 const TABS=[["chat","Chat","chat"],["feed","Feed","feed"],["ideas","Ideas","ideas"],["goals","Goals","goals"],["library","Library","library"]];
 /* markdown (escape-first) */
 function md(src){
@@ -500,7 +510,7 @@ async function ensureChat(){
 }
 async function openChat(id){
   saveDraftNow();
-  state.chatId=id;state.chat=await get("/api/chats/"+id);
+  state.chatId=id;state.msgShown=60;state.chat=await get("/api/chats/"+id);
   state.running=!!state.chat.running;state.streamText="";state.thinkingText="";state.streamSteps=[];
   renderChatList();renderMessages();restoreDraft();setRunning(state.running);
   connectSSE();
@@ -555,6 +565,30 @@ function cardHtml(c){
         ${c.status==="running"?`<button class="btn danger" data-substop="${esc(c.id||"")}">Stop 停止</button>`:""}
         <button class="btn" data-schedcard="">在 Activity 查看</button></div>
       </div>`;
+  if(c.type==="list")return `<div class="card struct-card" style="margin:8px 0">
+        <div class="row"><strong class="grow">📋 ${esc(c.title||"清單")}</strong>
+        <span class="pill">${(c.items||[]).length} 項</span></div>
+        ${(c.items||[]).map(it=>`<div class="list-row">
+          <span>${it.status==="done"?"☑":it.status==="failed"?"✗":it.status==="active"?"◐":"☐"}</span>
+          <span class="grow">${esc(it.title||"")}${it.detail?`<br><span class="muted small">${esc(it.detail)}</span>`:""}</span>
+          ${it.status?pill(it.status):""}</div>`).join("")}
+      </div>`;
+  if(c.type==="agenda")return `<div class="card struct-card" style="margin:8px 0">
+        <div class="row"><strong class="grow">🗓 ${esc(c.title||"議程")}</strong>
+        <span class="pill">${(c.items||[]).length} 項</span></div>
+        ${(c.items||[]).map(it=>`<div class="list-row">
+          <span class="pill">${esc(it.time||"")}</span>
+          <span class="grow"><strong>${esc(it.title||"")}</strong>${it.detail?`<br><span class="muted small">${esc(it.detail)}</span>`:""}</span>
+          </div>`).join("")}
+      </div>`;
+  if(c.type==="options")return `<div class="card struct-card options-card" style="margin:8px 0">
+        <div class="row"><strong class="grow">❓ ${esc(c.question||c.title||"請選擇")}</strong>
+        ${c.answered?'<span class="pill ok">已回答</span>':""}</div>
+        <div style="margin-top:10px">${(c.options||[]).map(o=>
+          `<button class="chip" data-cardopt="${esc(c.id||"")}" data-cardval="${esc(o.value||o.label||"")}"
+            ${c.answered?"disabled":""}>${esc(o.label||o.value||"")}${c.answered&&c.answered===(o.value||o.label)?" ✓":""}</button>`).join("")}</div>
+        ${c.answered?`<div class="muted small" style="margin-top:6px">你選了：${esc(c.answered)}</div>`:""}
+      </div>`;
   if(c.type==="voice")return `<div class="card" style="margin:8px 0">
         <div class="row"><strong class="grow">🎙 ${esc(c.name||"語音訊息")}</strong>
         <span class="pill warn">${esc(c.transcriptStatus||"未轉錄")}</span></div>
@@ -563,16 +597,52 @@ function cardHtml(c){
       </div>`;
   return"";
 }
+function msgSources(m){
+  const c=m&&m.card;
+  return (c&&Array.isArray(c.sources))?c.sources:[];
+}
+function citeBody(m){
+  let html=md(m.text);
+  const srcs=msgSources(m);
+  if(srcs.length){
+    html=html.replace(/\[(\d{1,2})\]/g,(all,n)=>{
+      const i=+n-1;
+      return srcs[i]?`<button class="cite" data-cite="${m.id}:${i}" title="${esc(srcs[i].title||srcs[i].url)}" aria-label="來源 ${n}">${n}</button>`:all;
+    });
+  }
+  return html;
+}
+function sourcesHtml(m){
+  const srcs=msgSources(m);
+  if(!srcs.length)return"";
+  return `<div class="sources">
+    <button class="btn" data-sources="${m.id}" aria-expanded="false">View sources（${srcs.length}）</button>
+    <div class="sources-panel" id="sources-${m.id}" hidden>
+      ${srcs.map((src,i)=>`<div class="source-row">
+        <span class="cite">${i+1}</span>
+        <a href="${esc(src.url)}" target="_blank" rel="noopener">${esc(src.title||src.url)}</a>
+        <div class="muted small" style="word-break:break-all">${esc(src.url)}${src.via?" · "+esc(src.via):""}${src.fetchedAt?" · "+fmtTime(src.fetchedAt):""}</div>
+        ${src.snippet?`<div class="small">${esc(src.snippet)}</div>`:""}
+      </div>`).join("")}
+    </div></div>`;
+}
 function msgEl(m){
   const isUser=m.role==="user";
-  const opts=isUser?[]:parseOptions(m.text);
+  const opts=(isUser||(m.card&&m.card.type==="options"))?[]:parseOptions(m.text);
+  const atts=(m.attachments||[]).map(a=>a.kind==="image"
+    ?`<div style="margin:6px 0"><img src="${fileUrl(a.path)}" alt="${esc(a.name||"圖片")}" style="max-width:280px;max-height:220px;border-radius:12px;border:1px solid var(--border)">
+      <div class="muted small">${esc(a.name||"")} · 已存 Library ${esc(a.path||"")}</div></div>`
+    :`<div class="attach-chip" style="margin:4px 4px 4px 0">${icon("file",15)} ${esc(a.name||"附件")}
+      <span class="muted small">${fmtNum(a.size||0)} B · Library</span></div>`).join("");
   return `<div class="msg ${isUser?"user":"assistant"}" data-msg="${m.id}">
     ${isUser?"":`<span class="avatar sm">${esc(state.identity.assistantEmoji||"🐱")}</span>`}
     <div class="bubble">
       ${m.replyQuote?`<div class="quote">${esc(m.replyQuote)}</div>`:""}
       ${stepsHtml(m.steps)}
-      <div class="body">${md(m.text)}</div>
+      <div class="body">${citeBody(m)}</div>
+      ${atts}
       ${cardHtml(m.card)}
+      ${sourcesHtml(m)}
       ${opts.length?`<div>${opts.map(o=>`<button class="chip" data-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`:""}
       ${(m.reactions&&m.reactions.length)?`<div class="reactions">${m.reactions.map(r=>`<span>${esc(r)}</span>`).join("")}</div>`:""}
       <div class="msg-meta">${fmtTime(m.ts)}${m.model?" · "+esc(m.model):""}</div>
@@ -602,14 +672,46 @@ function homeHtml(){
     ${(ov.latestFeed||[]).map(f=>`<div class="list-row"><span class="grow">${esc(f.title)}</span><span class="muted">Feed</span></div>`).join("")}
   </div>`:"");
 }
-function renderMessages(){
+function renderMessages(keepScroll){
   const wrap=$("#msgWrap");
+  const box=$("#messages");
+  const prevH=box.scrollHeight, prevTop=box.scrollTop;
   if(!state.chat||!state.chat.messages.length){wrap.innerHTML=homeHtml()}
-  else wrap.innerHTML=state.chat.messages.map(msgEl).join("");
+  else{
+    /* 分頁渲染（非真虛擬化）：只渲染最近 msgShown 則（content-visibility 跳過畫面外繪製），
+       往上捲或按鈕載入更早訊息 */
+    const total=state.chat.messages.length;
+    const shown=state.chat.messages.slice(-state.msgShown);
+    const hidden=total-shown.length;
+    wrap.innerHTML=(hidden>0?`<div class="virt-bar"><button class="btn" id="loadEarlier">載入更早訊息（還有 ${hidden} 則）</button></div>`:"")
+      +shown.map(msgEl).join("");
+    const btn=$("#loadEarlier");
+    if(btn)btn.onclick=()=>{state.msgShown+=60;renderMessages(true)};
+  }
   for(const h of state.helps.values())wrap.insertAdjacentHTML("beforeend",helpHtml(h.chatId,h.help));
-  bindMsgActions();scrollBottom();
+  bindMsgActions();
+  if(keepScroll){box.scrollTop=prevTop+(box.scrollHeight-prevH)}
+  else scrollBottom();
 }
+let virtScrollBusy=false;
+document.addEventListener("DOMContentLoaded",()=>{
+  const box=$("#messages");
+  if(box)box.addEventListener("scroll",()=>{
+    if(virtScrollBusy||box.scrollTop>240)return;
+    if(!state.chat||state.msgShown>=state.chat.messages.length)return;
+    virtScrollBusy=true;
+    state.msgShown+=60;renderMessages(true);
+    setTimeout(()=>virtScrollBusy=false,120);
+  },{passive:true});
+});
 function bindMsgActions(){
+  $$("#msgWrap [data-sources]").forEach(b=>b.onclick=()=>{
+    const panel=document.getElementById("sources-"+b.dataset.sources);
+    if(panel){panel.hidden=!panel.hidden;b.setAttribute("aria-expanded",String(!panel.hidden))}});
+  $$("#msgWrap [data-cite]").forEach(b=>b.onclick=()=>{
+    const [mid]=b.dataset.cite.split(":");
+    const panel=document.getElementById("sources-"+mid);
+    if(panel){panel.hidden=false;panel.scrollIntoView({behavior:"smooth",block:"nearest"})}});
   $$("#msgWrap [data-schedcard]").forEach(b=>b.onclick=()=>openStatusPanel("activity"));
   $$("#msgWrap [data-goalcard]").forEach(b=>b.onclick=()=>switchView("goals"));
   $$("#msgWrap [data-substop]").forEach(b=>b.onclick=async()=>{
@@ -620,6 +722,12 @@ function bindMsgActions(){
     toast("追蹤事項已完成");guard(openChat(state.chatId))});
   $$("#msgWrap [data-suggest]").forEach(b=>b.onclick=()=>guard(sendText(b.dataset.suggest)));
   $$("#msgWrap [data-opt]").forEach(b=>b.onclick=()=>guard(sendText(b.dataset.opt)));
+  $$("#msgWrap [data-cardopt]").forEach(b=>b.onclick=()=>guard((async()=>{
+    b.disabled=true;
+    const r=await post("/api/cards/options/answer",
+      {chatId:state.chatId,cardId:b.dataset.cardopt,value:b.dataset.cardval});
+    toast("已送回 agent："+r.value);guard(openChat(state.chatId));
+  })()));
   $$("#msgWrap .msg").forEach(el=>{
     const m=state.chat&&state.chat.messages.find(x=>x.id===el.dataset.msg);if(!m)return;
     el.querySelectorAll("[data-act]").forEach(b=>b.onclick=e=>guard(msgAction(m,b.dataset.act,e)));
@@ -679,7 +787,12 @@ async function msgAction(m,act,e){
 }
 function scrollBottom(){const el=$("#messages");el.scrollTop=el.scrollHeight}
 /* streaming bubble */
+let streamRaf=0;
 function paintStream(){
+  if(streamRaf)return;
+  streamRaf=requestAnimationFrame(()=>{streamRaf=0;paintStreamNow()});
+}
+function paintStreamNow(){
   let el=$("#streamMsg");
   if(!el){$("#msgWrap").insertAdjacentHTML("beforeend",
     `<div class="msg assistant" id="streamMsg"><span class="avatar sm">${esc(state.identity.assistantEmoji||"🐱")}</span>
@@ -702,8 +815,10 @@ function helpHtml(chatId,help){
   return `<div class="help-card" data-help="${help.id}" data-chat="${chatId||""}">
     <h3>🙋 ${esc(help.title||"需要你幫忙")}</h3>
     ${help.message?`<div class="body">${md(help.message)}</div>`:""}
+    ${help.scopeLabel?`<div class="muted small" style="margin-top:6px">Always allow 範圍：${esc(help.scopeLabel)}（僅此範圍，可在 Settings &gt; Permissions 撤銷）</div>`:""}
     ${help.method==="confirm"?`<div class="row" style="margin-top:12px">
-        <button class="btn primary" data-help-act="allow">Allow 允許</button>
+        <button class="btn primary" data-help-act="allow">Allow 允許這次</button>
+        ${help.scope?`<button class="btn" data-help-act="always">Always allow（僅此範圍）</button>`:""}
         <button class="btn danger" data-help-act="deny">Deny 拒絕</button></div>`
       :help.method==="select"?`<div style="margin-top:10px">${opts.map(o=>`<button class="chip" data-help-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`
       :`<div class="row" style="margin-top:10px"><input class="grow" data-help-input placeholder="${esc(help.placeholder||"輸入…")}" value="${esc(help.prefill||"")}">
@@ -720,6 +835,7 @@ function bindHelpCards(){
 async function answerHelp(chatId,id,act,card,value){
   const body={chatId,helpId:id};
   if(act==="allow")body.confirmed=true;
+  else if(act==="always"){body.confirmed=true;body.alwaysAllow=true}
   else if(act==="deny")body.confirmed=false;
   else if(act==="cancel")body.cancelled=true;
   else if(act==="opt")body.value=value;
@@ -766,15 +882,14 @@ function renderAttachments(){
 function addFiles(files){
   for(const f of files){
     if(f.size>12*1024*1024){toast(`「${f.name}」超過 12MB 上限`,"error");continue}
+    // v0.9 一律二進位 base64 上傳（readAsText 會損壞 PDF/zip/xlsx）
     const reader=new FileReader();
-    if(f.type.startsWith("image/")){
-      reader.onload=()=>{state.attachments.push({kind:"image",name:f.name,mimeType:f.type,
-        data:String(reader.result).split(",")[1]});renderAttachments()};
-      reader.readAsDataURL(f);
-    }else{
-      reader.onload=()=>{state.attachments.push({kind:"file",name:f.name,text:String(reader.result)});renderAttachments()};
-      reader.readAsText(f);
-    }
+    reader.onload=()=>{state.attachments.push({
+      kind:f.type.startsWith("image/")?"image":"file",
+      name:f.name,mimeType:f.type||"application/octet-stream",
+      data:String(reader.result).split(",")[1]||""});renderAttachments()};
+    reader.onerror=()=>toast(`讀取「${f.name}」失敗`,"error");
+    reader.readAsDataURL(f);
   }
 }
 $("#attachBtn").innerHTML=icon("plus");
@@ -782,7 +897,7 @@ $("#attachBtn").onclick=e=>{
   const r=e.currentTarget.getBoundingClientRect();
   showMenu(r.left,r.top-150,[
     {label:"附加檔案／圖片",icon:"file",fn:()=>$("#fileInput").click()},
-    {label:"語音訊息（存 Library，未轉錄）",icon:"mic",fn:recordVoice},
+    {label:"語音訊息（手動開始/停止，上限 120 秒，未轉錄）",icon:"mic",fn:recordVoice},
     {label:"產生圖片…",icon:"image",fn:()=>{input.value="產生圖片：";input.focus();autoGrow();
       toast("圖片生成取決於 Pi provider 是否提供圖片模型")}},
     {label:"派子代理做這件事",icon:"chat",fn:async()=>{
@@ -804,33 +919,75 @@ $("#micBtn").innerHTML=icon("mic");
 $("#micBtn").onclick=()=>{
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   if(!SR)return toast("此瀏覽器不支援聽寫，請用系統聽寫","error");
-  const rec=new SR();rec.lang="zh-TW";rec.interimResults=true;
-  $("#micBtn").style.color="var(--danger)";toast("聽寫中…說完自動停止");
-  rec.onresult=e=>{let t="";for(const r of e.results)t+=r[0].transcript;
-    input.value=t;autoGrow()};
-  rec.onend=()=>{$("#micBtn").style.color="";input.focus()};
-  rec.onerror=()=>{$("#micBtn").style.color="";toast("聽寫失敗（離線或未授權麥克風）","error")};
+  const rec=new SR();rec.lang="zh-TW";rec.interimResults=true;rec.continuous=true;
+  $("#micBtn").style.color="var(--danger)";
+  toast("聽寫中…插入游標處（不覆寫既有文字），再按麥克風停止");
+  // v0.9 聽寫不覆寫：記住起始文字與游標，interim 只替換插入段
+  const base=input.value;
+  const selStart=input.selectionStart??base.length;
+  const selEnd=input.selectionEnd??selStart;
+  let finalText="";
+  const insertDictation=(existing,start,end,transcript)=>{
+    const t=transcript.trim();if(!t)return[existing,start];
+    const before=existing.slice(0,start),after=existing.slice(end);
+    let ins=t;
+    if(before&&!/\s$/.test(before))ins=" "+ins;
+    if(after&&!/^\s/.test(after))ins=ins+" ";
+    return[before+ins+after,before.length+ins.length];
+  };
+  rec.onresult=e=>{
+    let interim="";
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      if(e.results[i].isFinal)finalText+=e.results[i][0].transcript;
+      else interim+=e.results[i][0].transcript;
+    }
+    const [value,cursor]=insertDictation(base,selStart,selEnd,finalText+interim);
+    input.value=value;input.setSelectionRange(cursor,cursor);autoGrow();
+    scheduleDraftSave();
+  };
+  if(state.dictationRec){state.dictationRec.stop();state.dictationRec=null;
+    $("#micBtn").style.color="";return}
+  state.dictationRec=rec;
+  rec.onend=()=>{if(state.dictationRec===rec)state.dictationRec=null;
+    $("#micBtn").style.color="";input.focus()};
+  rec.onerror=()=>{state.dictationRec=null;$("#micBtn").style.color="";
+    toast("聽寫失敗（離線或未授權麥克風）；已輸入文字保留不覆寫","error")};
   rec.start();
 };
+const VOICE_MAX_SEC=120;
 async function recordVoice(){
+  // v0.9 手動開始/停止（不再固定 5 秒）；上限 120 秒明示，轉錄無引擎誠實標示
+  if(state.voiceRec&&state.voiceRec.state!=="inactive"){
+    state.voiceRec.stop();return;
+  }
   if(!navigator.mediaDevices||!window.MediaRecorder)return toast("此瀏覽器不支援錄音","error");
   try{
     const stream=await navigator.mediaDevices.getUserMedia({audio:true});
     const rec=new MediaRecorder(stream);const chunks=[];
+    const startedAt=Date.now();
+    state.voiceRec=rec;
+    const timer=setInterval(()=>{
+      const sec=Math.floor((Date.now()-startedAt)/1000);
+      toast(`錄音中 ${sec} 秒（上限 ${VOICE_MAX_SEC} 秒）…再按「語音訊息」停止`);
+      if(sec>=VOICE_MAX_SEC&&rec.state!=="inactive")rec.stop();
+    },1000);
     rec.ondataavailable=e=>chunks.push(e.data);
-    rec.onstop=()=>{stream.getTracks().forEach(t=>t.stop());
+    rec.onstop=()=>{clearInterval(timer);state.voiceRec=null;
+      stream.getTracks().forEach(t=>t.stop());
+      const durationMs=Date.now()-startedAt;
       const blob=new Blob(chunks,{type:rec.mimeType});
       const reader=new FileReader();
       reader.onload=async()=>{
         try{
           const r=await post("/api/voice",{chatId:state.chatId||"",name:"語音訊息",
-            mimeType:rec.mimeType||"audio/webm",
+            mimeType:rec.mimeType||"audio/webm",durationMs,
             data:String(reader.result).split(",")[1]||""});
-          toast("語音已存入 Library（"+(r.transcriptStatus||"未轉錄")+"）");
+          toast("語音已存入 Library（"+(r.transcriptStatus||"未轉錄（本機無轉錄引擎）")+"）");
           if(state.chatId)guard(openChat(state.chatId));
         }catch(e){toast("語音上傳失敗："+e.message,"error")}};
       reader.readAsDataURL(blob)};
-    rec.start();toast("錄音中…5 秒後自動停止");setTimeout(()=>rec.state!=="inactive"&&rec.stop(),5000);
+    rec.start();
+    toast(`開始錄音（上限 ${VOICE_MAX_SEC} 秒，未轉錄：本機無轉錄引擎）…再按「語音訊息」停止`);
   }catch(e){toast("麥克風未授權","error")}
 }
 async function sendFromInput(){
@@ -843,8 +1000,10 @@ async function sendFromInput(){
 async function sendText(text){
   if(!state.chatId)await ensureChat();
   const behavior=state.running?"steer":"prompt";
-  const images=state.attachments.filter(a=>a.kind==="image").map(a=>({data:a.data,mimeType:a.mimeType}));
-  const files=state.attachments.filter(a=>a.kind==="file").map(a=>({name:a.name,text:a.text}));
+  const images=state.attachments.filter(a=>a.kind==="image")
+    .map(a=>({name:a.name,data:a.data,mimeType:a.mimeType}));
+  const files=state.attachments.filter(a=>a.kind==="file")
+    .map(a=>({name:a.name,mimeType:a.mimeType,data:a.data}));
   state.attachments=[];renderAttachments();
   const body={text,mode:$("#modeSelect").value,behavior,images,files};
   if(state.replyTo){body.replyTo=state.replyTo.id;body.replyQuote=state.replyTo.quote;
@@ -876,7 +1035,13 @@ function handleEvent(d){
       if(ex)Object.assign(ex,d.step);else state.streamSteps.push(d.step);
       paintStream()}break;
     case "help":if(d.help)showHelp(d.chatId||state.chatId,d.help);break;
-    case "done":if(mine){clearStreamBubble();setRunning(false);guard(openChat(state.chatId))}break;
+    case "done":if(mine){clearStreamBubble();setRunning(false);
+      /* v0.8 串流增量 append：直接把完成訊息接到 DOM，不全量 refetch 對話 */
+      if(d.message&&state.chat&&!state.chat.messages.some(x=>x.id===d.message.id)){
+        state.chat.messages.push(d.message);state.msgShown+=1;
+        $("#msgWrap").insertAdjacentHTML("beforeend",msgEl(d.message));
+        bindMsgActions();scrollBottom();guard(loadChats());
+      }else if(!d.message){guard(openChat(state.chatId))}}break;
     case "error":if(mine){clearStreamBubble();setRunning(false);toast(d.message||"發生錯誤","error")}break;
     case "queue":if(mine){const q=$("#queueBar");
       const parts=[...(d.steering||[]).map(x=>"↪ "+x),...(d.followUp||[]).map(x=>"⏭ "+x)];
@@ -921,7 +1086,7 @@ function renderFeed(){
     <div id="feedList"></div>`;
   const draw=q=>{
     const list=state.feed.filter(f=>!q||(f.title+f.body).toLowerCase().includes(q.toLowerCase()));
-    $("#feedList").innerHTML=list.length?list.map(f=>`
+    $("#feedList").innerHTML=list.length?list.slice(0,state.feedShown).map(f=>`
       <article class="card feed-card" data-feed="${f.id}">
         <div class="kicker">${esc(f.kicker||f.category||"Feed")} · ${esc(f.category||"")}</div>
         <h2>${esc(f.title)}</h2>
@@ -934,7 +1099,10 @@ function renderFeed(){
           <span class="grow"></span>
           <button data-fact="delete">${icon("trash",16)} 刪除</button>
         </div>
-      </article>`).join(""):'<div class="empty">還沒有帖子。寫好 brief 後按 Generate。</div>';
+      </article>`).join("")
+      +(list.length>state.feedShown?`<div class="virt-bar"><button class="btn" id="feedMore">載入更多（還有 ${list.length-state.feedShown} 則）</button></div>`:"")
+      :'<div class="empty">還沒有帖子。寫好 brief 後按 Generate。</div>';
+    const fm=$("#feedMore");if(fm)fm.onclick=()=>{state.feedShown+=30;draw(q)};
     $$("#feedList [data-feed]").forEach(card=>{
       const f=state.feed.find(x=>x.id===card.dataset.feed);
       card.querySelectorAll("[data-fact]").forEach(b=>b.onclick=()=>guard(feedAction(f,b.dataset.fact)));
@@ -1168,7 +1336,7 @@ async function renderLibrary(){
     <h4>System</h4>
     <button data-libsec="system" class="${state.libSection==="system"?"active":""}">${icon("gear",16)}System files</button>
     <button data-libsec="trash" class="${state.libSection==="trash"?"active":""}">${icon("trash",16)}回收桶</button>`;
-  $$("#libSide [data-libsec]").forEach(b=>b.onclick=()=>{state.libSection=b.dataset.libsec;state.libSelect=false;state.libSelected.clear();renderLibrary()});
+  $$("#libSide [data-libsec]").forEach(b=>b.onclick=()=>{state.libSection=b.dataset.libsec;state.libShown=80;state.libSelect=false;state.libSelected.clear();renderLibrary()});
   if(state.libSection==="trash"){
     const trash=await get("/api/trash");
     $("#libMain").innerHTML=`<h1 style="font-size:24px;margin:0">回收桶</h1>
@@ -1202,7 +1370,7 @@ async function renderLibrary(){
         .map(([v,l])=>`<button class="chip" data-libsec2="${v}">${l}</button>`).join("")}
     </div>
     <div id="libGrid" class="${state.libGrid?"lib-grid":"lib-list"}">
-    ${list.length?list.map(f=>`
+    ${list.length?list.slice(0,state.libShown).map(f=>`
       <div class="lib-card" data-lib="${esc(f.path)}">
         ${state.libSelect?`<input type="checkbox" data-libcheck="${esc(f.path)}" ${state.libSelected.has(f.path)?"checked":""} style="position:absolute;top:10px;left:10px;width:19px;height:19px">`:""}
         <div class="thumb">${["png","jpg","jpeg","gif","svg","webp"].includes(f.kind)
@@ -1210,10 +1378,13 @@ async function renderLibrary(){
         <div class="grow"><div class="name">${f.pinned?"📌 ":""}${esc(f.name)}</div>
         <div class="muted small">${esc(f.path)} · ${fmtNum(f.size)} B</div></div>
         <button class="icon-btn" data-libmenu="${esc(f.path)}" aria-label="檔案選單">${icon("more",18)}</button>
-      </div>`).join(""):'<div class="empty">這裡還沒有檔案。喵斯的交付物會出現在 Library。</div>'}
+      </div>`).join("")
+      +(list.length>state.libShown?`<div class="virt-bar" style="grid-column:1/-1"><button class="btn" id="libMore">載入更多（還有 ${list.length-state.libShown} 個）</button></div>`:"")
+      :'<div class="empty">這裡還沒有檔案。喵斯的交付物會出現在 Library。</div>'}
     </div>
     <div id="libPreview"></div>`;
-  $("#libSearch").addEventListener("input",()=>renderLibraryKeepSearch());
+  const libMore=$("#libMore");if(libMore)libMore.onclick=()=>{state.libShown+=80;renderLibrary()};
+  $("#libSearch").addEventListener("input",()=>{state.libShown=80;renderLibraryKeepSearch()});
   $("#libSort").onchange=e=>{state.libSort=e.target.value;renderLibrary()};
   $("#libGridBtn").onclick=()=>{state.libGrid=true;renderLibrary()};
   $("#libListBtn").onclick=()=>{state.libGrid=false;renderLibrary()};
@@ -1396,14 +1567,21 @@ async function renderStatusPanel(){
   else await renderIdentity(body);
 }
 async function renderActivity(body,upcomingOnly){
-  const [act,schedules]=await Promise.all([get("/api/activity"),get("/api/schedules")]);
+  const [act,schedules,selfImprove]=await Promise.all([get("/api/activity"),get("/api/schedules"),
+    get("/api/self-improve").catch(()=>null)]);
   const upcoming=schedules.filter(s=>s.enabled);
   const schedRow=s=>`<div class="list-row" data-sched="${s.id}">
-      <span class="grow"><strong>${esc(s.name)}</strong><br>
+      <span class="grow"><strong>${esc(s.name)}</strong>
+      ${s.blocked?'<span class="pill bad">已阻擋 blocked</span>':""}
+      ${s.running?'<span class="pill warn">執行中</span>':""}
+      ${s.interrupted?'<span class="pill warn">上次中斷</span>':""}<br>
       <span class="muted small">${s.kind==="hook"?"Hook："+esc(s.expr):"下次 "+fmtTime(s.nextRun)} · ${esc(s.kind)} ${esc(s.expr)}
       ${s.missed?` · missed ${s.missed}`:""}</span>
-      ${(s.runHistory&&s.runHistory.length)?`<br><span class="muted small">最近執行：${fmtTime(s.runHistory[0].ts)} ${esc(s.runHistory[0].status)}</span>`:""}
+      ${s.blocked&&s.blockedReason?`<br><span class="small" style="color:var(--danger)">${esc(s.blockedReason)}</span>`:""}
+      ${(s.runHistory&&s.runHistory.length)?`<br><span class="muted small">最近執行：${fmtTime(s.runHistory[0].ts)} ${esc(s.runHistory[0].status)}${s.runHistory[0].summary?" · "+esc(String(s.runHistory[0].summary).slice(0,90)):""}</span>`:""}
       </span>
+      ${s.blocked?`<button class="btn primary" data-sact="unblock-run">解除並執行</button>
+      <button class="btn" data-sact="unblock">解除</button>`:""}
       <button class="btn" data-sact="run">立即執行</button>
       <button class="btn" data-sact="menu">${icon("more",15)}</button></div>`;
   body.innerHTML=`
@@ -1415,6 +1593,20 @@ async function renderActivity(body,upcomingOnly){
       <button class="btn" id="schedAll">See all 全部排程</button>
     </div>
     <div id="schedBox"></div>
+    ${selfImprove?`<h4>自我改進（每日整理）</h4>
+    <div class="card" style="margin:6px 0">
+      <div class="set-row" style="border:0;padding:2px 0"><span class="grow"><label>每日自我改進</label><br>
+        <span class="muted small">規則式整理記憶/人物/目標/PROFILE/skill 建議，每項變更記 memory/NOTES.md（依主動設定，可關）</span></span>
+        <label class="switch"><input type="checkbox" id="siEnabled" ${selfImprove.settings.selfImproveEnabled?"checked":""}><i></i></label></div>
+      <div class="set-row" style="border:0;padding:2px 0"><span class="grow"><label>中斷補跑</label><br>
+        <span class="muted small">程式重啟時執行中的排程標 interrupted 並補跑一次（關閉則只標示）</span></span>
+        <label class="switch"><input type="checkbox" id="siRerun" ${selfImprove.settings.rerunInterrupted?"checked":""}><i></i></label></div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="siRun">立即整理</button>
+        <button class="btn" id="siNotes">查看 NOTES 變更紀錄</button>
+      </div>
+      <div id="siOut" class="muted small" style="margin-top:8px"></div>
+    </div>`:""}
     ${upcomingOnly?"":`
     <h4>子代理</h4>
     ${(act.subagents&&act.subagents.length)?act.subagents.slice(0,10).map(sa=>`
@@ -1438,6 +1630,12 @@ async function renderActivity(body,upcomingOnly){
       ${i.read?"":`<button class="btn" data-inboxread="${i.id}">已讀</button>`}</div>`).join("")
       :'<p class="muted">Inbox 是空的</p>'}
     <button class="btn" id="inboxReadAll">全部標已讀</button>
+    <h4>核准歷史（append-only）</h4>
+    ${(act.approvalHistory&&act.approvalHistory.length)?act.approvalHistory.slice(0,20).map(a=>
+      `<div class="list-row"><span class="pill ${a.decision==="allow"?"ok":a.decision==="deny"?"bad":"warn"}">${esc(a.decision)}</span>
+      <span class="grow">${esc(a.title||"")}<br>
+      <span class="muted small">${fmtTime(a.ts)} · ${esc(a.source||"")}${a.scope?" · "+esc(a.scope):""}</span></span></div>`).join("")
+      :'<p class="muted">尚無核准歷史（Approvals 分頁可查全部與 Always allow）</p>'}
     <h4>近期活動</h4>
     ${(act.activity&&act.activity.length)?act.activity.slice(0,20).map(a=>
       `<div class="list-row"><span class="muted">${fmtTime(a.ts)}</span><span class="grow">${esc(a.text)}</span></div>`).join("")
@@ -1450,6 +1648,20 @@ async function renderActivity(body,upcomingOnly){
     });
   };
   bindSched();
+  const siE=$("#siEnabled"),siR=$("#siRerun");
+  if(siE)siE.onchange=async()=>{await put("/api/self-improve/settings",{selfImproveEnabled:siE.checked});
+    toast(siE.checked?"自我改進已開啟":"自我改進已關閉");guard(renderStatusPanel())};
+  if(siR)siR.onchange=async()=>{await put("/api/self-improve/settings",{rerunInterrupted:siR.checked});
+    toast(siR.checked?"中斷補跑已開啟":"中斷只標示不補跑")};
+  const siRun=$("#siRun");
+  if(siRun)siRun.onclick=async()=>{siRun.disabled=true;siRun.textContent="整理中…";
+    const r=await post("/api/self-improve/run",{});
+    $("#siOut").textContent=r.message||"完成";siRun.disabled=false;siRun.textContent="立即整理"};
+  const siNotes=$("#siNotes");
+  if(siNotes)siNotes.onclick=async()=>{
+    const d=await get("/api/self-improve/notes");
+    modal(`<h2>NOTES 變更紀錄</h2><p class="muted">memory/NOTES.md — 自我改進每項變更可查</p>
+      <div class="body" style="max-height:60dvh;overflow-y:auto">${d.content?md(d.content):'<p class="muted">尚無紀錄（還沒跑過自我改進）</p>'}</div>`)};
   $("#schedAll").onclick=()=>{
     $("#schedBox").innerHTML="<h4>全部排程</h4>"+(schedules.length?schedules.map(schedRow).join(""):'<p class="muted">尚無排程</p>');
     bindSched();
@@ -1470,11 +1682,11 @@ async function renderActivity(body,upcomingOnly){
       <div class="field"><label>類型</label><select id="nsKind">
         <option value="cron">cron（5 欄）</option><option value="interval">interval（30m / 2h）</option>
         <option value="once">once（2026-12-21 09:00）</option>
-        <option value="hook">hook 事件（file:路徑 或 file:路徑:contains:文字）</option></select></div>
+        <option value="hook">hook 事件（file:/proc:/net:，可加 window:/debounce: 前綴）</option></select></div>
       <div class="field"><label>表達式</label><input id="nsExpr" placeholder="30 8 * * *"></div>
       <div class="field"><label>結果送到</label><select id="nsTarget">
         <option value="chat">回原對話</option><option value="feed">Feed</option><option value="inbox">Inbox</option></select></div>
-      <p class="muted small">Watching 是輪詢檢查（每 15 秒看條件），不是即時監控；變化在下次檢查才發現。</p>
+      <p class="muted small">Watching 是輪詢檢查（每 15 秒看條件），不是即時監控。hook 例：file:memory/notes.md:contains:完成、proc:name:build.exe（程序結束觸發）、net:127.0.0.1:8080（變可達觸發）、window:09:00-18:00;debounce:30;file:memory/notes.md（時間窗+去抖動 30 秒）。</p>
       <button class="btn primary" id="nsCreate">建立排程</button></div>`;
     $("#nsCreate").onclick=async()=>{
       await post("/api/schedules",{name:$("#nsName").value||"未命名排程",prompt:$("#nsPrompt").value,
@@ -1495,6 +1707,9 @@ async function renderActivity(body,upcomingOnly){
     await post("/api/inbox/read-all",{});guard(renderStatusPanel());guard(refreshBadges())};
 }
 async function schedAction(s,act,e){
+  if(act==="unblock"||act==="unblock-run"){
+    const r=await post(`/api/schedules/${s.id}/unblock`,{runNow:act==="unblock-run"});
+    toast(r.message||"已解除阻擋");guard(renderStatusPanel());return}
   if(act==="run"){await post(`/api/schedules/${s.id}/run`,{});toast("已在背景執行");return}
   const r=e.target.getBoundingClientRect();
   showMenu(r.left-150,r.bottom+4,[
@@ -1519,10 +1734,38 @@ async function schedAction(s,act,e){
 async function renderApprovals(body){
   const d=await get("/api/approvals");
   const pending=d.pending||[];
+  const history=d.history||[];
+  const grants=d.alwaysAllow||[];
+  const dec={allow:"允許",deny:"拒絕",timeout:"逾時拒絕",cleared:"清除紀錄",
+    revoked:"撤銷授權",reset:"Reset",forget:"forget 遮罩"};
   body.innerHTML=`<h4>待核准</h4>`+(pending.length
     ?pending.map(h=>helpHtml(h.chatId,h)).join("")
-    :'<div class="empty">目前沒有待核准事項。<br>敏感動作會先跳核准卡，你按 Allow 才執行。</div>');
+    :'<div class="empty">目前沒有待核准事項。<br>敏感動作會先跳核准卡，你按 Allow 才執行。</div>')
+    +`<h4>Always allow 授權（${grants.length}）</h4>`
+    +(grants.length?grants.map(g=>`<div class="list-row">
+        <span class="grow"><strong>${esc(g.label||g.scope)}</strong><br>
+        <span class="muted small">${esc(g.scope)} · ${fmtTime(g.createdAt)} · 來源 ${esc(g.source||"")}</span></span>
+        <button class="btn danger" data-revokegrant="${esc(g.id)}">撤銷</button></div>`).join("")
+      :'<p class="muted">尚無 Always allow 授權（核准卡上可選，範圍明確）</p>')
+    +`<h4>核准歷史（append-only，共 ${d.historyCount??history.length} 筆）</h4>`
+    +(history.length?history.slice(0,50).map(a=>`<div class="list-row">
+        <span class="pill ${a.decision==="allow"?"ok":a.decision==="deny"||a.decision==="timeout"?"bad":"warn"}">${esc(dec[a.decision]||a.decision)}</span>
+        <span class="grow"><strong>${esc(a.title||"")}</strong><br>
+        <span class="muted small">${fmtTime(a.ts)} · 來源 ${esc(a.source||"")}${a.scope?" · 範圍 "+esc(a.scope):""}</span>
+        ${a.command?`<br><span class="small">${esc(String(a.command).slice(0,220))}</span>`:""}</span></div>`).join("")
+      :'<p class="muted">尚無核准歷史</p>')
+    +`<div class="row" style="margin-top:10px">
+        <button class="btn danger" id="clearApprHistory">清除核准歷史（需確認，留紀錄）</button></div>`;
   bindHelpCards();
+  $$("#spBody [data-revokegrant]").forEach(b=>b.onclick=async()=>{
+    if(await confirmDialog("撤銷 Always allow？","之後同範圍動作會再跳核准卡。","撤銷")){
+      await post("/api/approvals/always-allow/revoke",{id:b.dataset.revokegrant});
+      toast("已撤銷授權");guard(renderStatusPanel())}});
+  const clr=$("#clearApprHistory");
+  if(clr)clr.onclick=async()=>{
+    if(await confirmDialog("清除核准歷史？","清除後會留一筆清除紀錄，無法復原。","清除")){
+      const r=await post("/api/approvals/history/clear",{confirm:"CLEAR"});
+      toast(`已清除 ${r.cleared} 筆（留清除紀錄）`);guard(renderStatusPanel())}};
 }
 async function renderIdentity(body){
   const files=await get("/api/memory/files");
@@ -1546,12 +1789,35 @@ async function renderIdentity(body){
     <div class="row"><input class="grow" id="memQ" type="search" placeholder="關鍵字（TF-IDF 加權，非語意向量）">
     <button class="btn" id="memSearchBtn">搜尋</button></div>
     <div id="memResults"></div>
+    <h4>記憶出處 claim（可查可糾正）</h4>
+    <div class="row"><input class="grow" id="claimQ" type="search" placeholder="關鍵字或 claim id（留空列最近）">
+    <button class="btn" id="claimSearchBtn">查出處</button></div>
+    <div id="claimResults"></div>
     <div id="memEditor"></div>`;
   $("#idRename").onclick=()=>{switchView("chat");input.value="把你的名字改成 ";input.focus();closeStatusPanel()};
   $("#idAvatar").onclick=()=>{switchView("chat");input.value="把你的頭像改成 ";input.focus();closeStatusPanel()};
   $("#idShare").onclick=async()=>{await navigator.clipboard.writeText(
     `${state.identity.assistantEmoji||"🐱"} ${state.identity.assistantName||"喵斯"}（Meowse 本地助理）`);toast("已複製頭像介紹")};
   $$("#spBody [data-memfile]").forEach(b=>b.onclick=()=>guard(openMemoryFile(b.dataset.memfile)));
+  $("#claimSearchBtn").onclick=async()=>{
+    const q=$("#claimQ").value.trim();
+    const d=await get("/api/memory/claims?q="+encodeURIComponent(q));
+    const claims=d.claims||[];
+    $("#claimResults").innerHTML=claims.length?claims.map(c=>
+      `<div class="list-row"><span class="grow">
+        <span class="pill ${c.status==="active"?"ok":"warn"}">${c.status==="active"?"生效中":"已被取代"}</span>
+        ${esc(c.text)}<br>
+        <span class="muted small">claim ${esc(c.id)} · ${esc(c.date||"")} · 來源 ${esc(c.source||"")}${c.sourceChatId?" · 對話 "+esc(c.sourceChatId):""} · ${esc(c.path||"")}
+        ${c.supersedes?" · 更正自 "+esc(c.supersedes):""}${c.supersededBy?" · 被 "+esc(c.supersededBy)+" 取代":""}</span></span>
+        ${c.status==="active"?`<button class="btn" data-claimcorrect="${esc(c.id)}">糾正</button>`:""}
+      </div>`).join("")
+      :'<p class="muted">查不到 claim（舊記憶可能未建出處鏈）</p>';
+    $$("#spBody [data-claimcorrect]").forEach(b=>b.onclick=async()=>{
+      const text=prompt("更正後的事實（舊 claim 保留出處鏈、標已被取代）：");
+      if(!text)return;
+      await post("/api/memory/claims/correct",{claimId:b.dataset.claimcorrect,text});
+      toast("已更正記憶 claim");guard(renderStatusPanel())});
+  };
   $("#memSearchBtn").onclick=async()=>{
     const q=$("#memQ").value.trim();if(!q)return;
     const hits=await get("/api/memory/search?q="+encodeURIComponent(q));
@@ -1744,9 +2010,9 @@ async function setBrowser(body){
       <span class="muted small">新網站預設 Ask（跳核准卡）；下方逐站覆寫</span></span>
       ${permSelect("permVisit",(b.permissions||{}).visit||"ask")}</div>
     <div class="set-row"><span class="grow"><label>下載檔案</label><br>
-      <span class="muted small">下載進 Library 並告知；Ask 無法在下載前預判檔案，背景下載會被擋、前景跳核准卡</span></span>${permSelect("permDownload",(b.permissions||{}).download||"ask")}</div>
+      <span class="muted small">下載進 Library 並告知；Ask 可預判時事前跳卡、不可預判時事後跳卡放行（拒絕移除檔案），背景不可預判下載會移除並通知</span></span>${permSelect("permDownload",(b.permissions||{}).download||"ask")}</div>
     <div class="set-row"><span class="grow"><label>上傳檔案</label><br>
-      <span class="muted small">上傳必核准（Ask/Deny）；Allow 仍逐次跳卡，不靜默上傳</span></span>${permSelect("permUpload",(b.permissions||{}).upload||"ask")}</div>
+      <span class="muted small">預設 Ask 逐次跳卡；Allow 才不跳卡、Deny 直接擋</span></span>${permSelect("permUpload",(b.permissions||{}).upload||"ask")}</div>
     <div class="set-row"><span class="grow"><label>填入憑證</label><br>
       <span class="muted small">密碼/驗證碼/信用卡一律停下由你接管，喵斯不存密碼、不自動填（無 Allow）</span></span>
       ${permSelect("permCred",(b.permissions||{}).credentialFill||"deny",["ask","deny"])}</div>
@@ -1906,8 +2172,12 @@ function mcpEdit(existing,tplName){
     <div class="field"><label>Args（空白分隔）</label><input id="meArgs" value="${esc((s.args||[]).join(" "))}"></div>
     <div class="field"><label>Env（每行 KEY=$VAR，密鑰用 $VAR 引用不寫明文）</label>
       <textarea id="meEnv" rows="2">${esc(kv(s.env))}</textarea></div>
-    <div class="field"><label>URL（HTTP，僅 http:// 內網；https 未支援）</label>
-      <input id="meUrl" value="${esc(s.url||"")}" placeholder="http://intranet.example/mcp"></div>
+    <div class="field"><label>URL（streamable HTTP，http:// 或 https:// 內網）</label>
+      <input id="meUrl" value="${esc(s.url||"")}" placeholder="https://intranet.example/mcp"></div>
+    <div class="field"><label>自訂 CA 檔 caFile（https 自簽/公司 CA，PEM 路徑；留空用系統 CA）</label>
+      <input id="meCaFile" value="${esc(s.caFile||"")}" placeholder="company-ca.pem"></div>
+    <div class="row"><label class="small"><input type="checkbox" id="meTlsInsecure" ${s.tlsInsecureSkipVerify?"checked":""}> ⚠ 跳過 TLS 憑證驗證（不安全，僅除錯；自簽請改填 caFile）</label></div>
+    <p class="muted small">未支援 mTLS（client 憑證）與 CRL/OCSP 吊銷檢查${(s.tlsUnsupported&&s.tlsUnsupported.length)?`；此 server 設定含未支援欄位（${esc(s.tlsUnsupported.join("、"))}），連線會明確報錯`:""}。server 若要求 client 憑證，請改用 stdio 包裝。</p>
     <div class="field"><label>Headers（每行 KEY=$VAR）</label>
       <textarea id="meHeaders" rows="2">${esc(kv(s.headers))}</textarea></div>
     <div class="row"><label class="small"><input type="checkbox" id="meEnabled" ${s.enabled?"checked":""}> 啟用</label>
@@ -1925,7 +2195,7 @@ function mcpEdit(existing,tplName){
       args:$("#meArgs").value.trim()?$("#meArgs").value.trim().split(/\s+/):[],
       env:parseKv($("#meEnv").value),
       url:$("#meTransport").value==="http"?$("#meUrl").value.trim():"",
-      headers:parseKv($("#meHeaders").value),timeoutSecs:s.timeoutSecs||30,
+      headers:parseKv($("#meHeaders").value),caFile:$("#meCaFile").value.trim(),tlsInsecureSkipVerify:$("#meTlsInsecure").checked,timeoutSecs:s.timeoutSecs||30,
       toolPermissions:s.toolPermissions||{}};
     const idx=mcpState.servers.findIndex(x=>x.name===(existing?existing.name:name));
     if(idx>=0)mcpState.servers[idx]=item;else mcpState.servers.push(item);
@@ -1957,6 +2227,13 @@ async function setPermissions(body){
         <button class="btn" onclick="openSettings('browser')">Browser 設定</button></div>
       <div class="row" style="margin-top:10px"><button class="btn danger" id="permReset">Reset approvals to defaults</button></div>
     </div>
+    <h4>Always allow 授權（${(perm.alwaysAllow||[]).length}）</h4>
+    ${(perm.alwaysAllow||[]).length?(perm.alwaysAllow||[]).map(g=>`<div class="list-row">
+        <span class="grow"><strong>${esc(g.label||g.scope)}</strong><br>
+        <span class="muted small">${esc(g.scope)} · ${fmtTime(g.createdAt)} · 來源 ${esc(g.source||"")}</span></span>
+        <button class="btn danger" data-revokegrant2="${esc(g.id)}">撤銷 Revoke</button></div>`).join("")
+      :'<p class="muted">尚無 Always allow（核准卡上可選，僅限卡上明示範圍）</p>'}
+    <p class="muted small">核准歷史共 ${perm.approvalHistoryCount||0} 筆（append-only，Approvals 分頁可查；清除需確認並留紀錄）。</p>
     <h4>Manage permissions</h4>
     <details open><summary><strong>Connectors</strong></summary>
       ${(mcp.servers||[]).length?(mcp.servers||[]).map(s=>row("connectors",s.name,s.name,s.transport)).join("")
@@ -1976,6 +2253,10 @@ async function setPermissions(body){
     const [group,key]=sel.dataset.perm.split(/:(.+)/).filter(Boolean);
     if(sel.value)p[group][key]=sel.value;else delete p[group][key];
     await put("/api/permissions",{permissions:p});toast("權限已儲存")});
+  $$("#setBody [data-revokegrant2]").forEach(b=>b.onclick=async()=>{
+    if(await confirmDialog("撤銷 Always allow？","之後同範圍動作會再跳核准卡。","撤銷")){
+      await post("/api/approvals/always-allow/revoke",{id:b.dataset.revokegrant2});
+      toast("已撤銷授權");guard(renderSetPane())}});
   $$("#setBody [data-revoke]").forEach(b=>b.onclick=async()=>{
     await put("/api/browser/permissions",{host:b.dataset.revoke,permission:null});
     guard(renderSetPane())});
@@ -2122,7 +2403,7 @@ async function updatePalette(q){
   palItems=items;palSel=0;renderPalette();
 }
 function renderPalette(){
-  $("#paletteResults").innerHTML=palItems.length?palItems.map((it,i)=>
+  $("#paletteResults").innerHTML=palItems.length?palItems.slice(0,50).map((it,i)=>
     `<button class="pal-item ${i===palSel?"sel":""}" data-pal="${i}">${icon(it.icon,18)}
      <span class="grow" style="min-width:0"><span style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.label)}</span>
      <span class="sub">${esc(it.sub||"")}</span></span></button>`).join("")
@@ -2235,6 +2516,7 @@ async function init(){
     if(q.get("view"))switchView(q.get("view"));
     if(q.get("panel"))openStatusPanel(q.get("panel"));
     if(q.get("settings"))openSettings(q.get("settings"));
+    if(q.get("sources"))setTimeout(()=>{const b=document.querySelector("[data-sources]");if(b)b.click()},450);
     if(location.hash==="#quick-chat"){switchView("chat");input.focus()}
   }catch(e){
     document.body.innerHTML=`<div class="empty" style="padding-top:18dvh">

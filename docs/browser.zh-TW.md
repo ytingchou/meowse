@@ -46,8 +46,8 @@ Chrome/Edge（--remote-debugging-port 隨機埠，只綁 127.0.0.1）
 | per-site deny | 直接擋，agent 不可繞 |
 | 背景排程/子代理遇到 ask | 直接擋（不能跳卡），誠實回報 |
 | `browser_evaluate` | 預設 ask（每次跳卡看 expression）；可設 off 停用或 allow。含 `cookie`/`localStorage`/`sessionStorage`/`indexedDB` 的 expression 一律擋，結果不回傳這些內容 |
-| 上傳檔案 | 每次都要核准 |
-| 下載 | 自動進 `workspace/library/downloads/` 並告知（通知＋activity） |
+| 上傳檔案 | 預設 Ask 每次核准；設 Allow 才不跳卡，Deny 一律擋 |
+| 下載 | 進 `workspace/library/downloads/`；下載權限 Ask 為**事後放行**（無法事前預判檔案）：前景跳卡核准保留、拒絕即移除；背景 Ask 直接移除＋Inbox 說明；Deny 一律移除；Allow/已核准保留並告知。核准卡可選 Always allow（範圍 download:主機） |
 
 權限可在「瀏覽器」分頁看清單、切換 allow/ask/deny、撤銷（回到預設 ask）。
 所有瀏覽器動作進 activity 紀錄（`browser-activity.jsonl`，UI 最近動作可看；

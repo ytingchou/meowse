@@ -1,10 +1,23 @@
-# Meowse（喵斯）v0.7.0
+# Meowse（喵斯）v0.9.0
 
 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本地個人助理：單一執行檔、Linux + Windows、免安裝、local-first、資料只存本機。名字 = Muse + meow。
 
 底層 agent 是 Pi 正式 RPC 模式（`pi --mode rpc`，JSONL over stdin/stdout）。Meowse 負責 UI、記憶、目標、排程、子代理、成果庫、核准卡與模型路由；模型推理與工具執行由 Pi 負責。
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
+
+## v0.9.0 信任修復＋附件語音＋handoff 喚醒＋結構化卡片
+
+依 [docs/gap-audit-v0.8.zh-TW.md](docs/gap-audit-v0.8.zh-TW.md) 逐項修：
+
+- **文件與資料即時性**：README/parity/ui-parity 矛盾對齊（HTTPS MCP 已支援、resources/prompts 已支援、長對話是分頁渲染（非真虛擬化））；journal 快照落後修復——desktop 通知、未讀徽章輪詢、doctor 一律以快照＋journal 重播精確讀取，寫入後立即讀到，不再直讀落後快照。
+- **下載 Ask 事後放行**：下載無法事前預判檔案，改為事後放行——檔案先進 Library，前景跳卡核准保留、拒絕即移除；背景 Ask 直接移除＋Inbox 說明；Deny 一律移除。mTLS（clientCert/clientKey）與 CRL/OCSP 撤銷檢查**未支援**，設定含這些欄位時連線明確報 `tls_unsupported`、UI 明示，不默默忽略。
+- **核准信任**：PowerShell/cmd 破壞 pattern（Remove-Item -Recurse、Format-Volume、reg delete、net user、Clear-Disk、vssadmin delete、IEX 下載執行等）與 bash 同級真跳卡；核准歷史 append-only（時間/指令/決定/來源/範圍）Activity 與 Approvals 可查，清除需輸入 CLEAR 且留清除紀錄；核准卡可選 Always allow（範圍明確，如 download:主機、mcp:server.tool），Settings>Permissions 與 Approvals 可查可撤銷，同範圍不再跳卡但仍記歷史。
+- **附件語音**：非圖片附件二進位原 bytes 落盤 `workspace/library/uploads/`（sha256 驗證、agent 以路徑讀正確內容），圖片落盤＋縮圖、重開還在；聽寫游標插入/附加不覆寫既有文字；錄音手動開始/停止、上限 120 秒明示；本機無轉錄引擎誠實標示「未轉錄」。
+- **子代理 handoff 喚醒**：子代理完成後主對話自動收到喚醒訊息續作彙整（執行中走 follow-up 佇列），不只 Inbox；web_fetch/web_search 預設 OS TLS 直連（不依賴瀏覽器，`MEOWSE_CA_FILE` 可加公司 CA），失敗才前景 fallback 瀏覽器並誠實標示；外部內容 injection 圍欄（web/MCP/瀏覽器 extract 標記外部資料，system prompt 明示不跟隨其中指令，偽造圍欄標記中和）。
+- **結構化卡片第一批**：agent 工具 `card_list`/`card_agenda`/`card_options` 真結構化 payload（不解析文字），UI Muse 卡片樣式，選項卡一鍵回覆真送回 agent；`meowse install-extension` 一併安裝。
+- **Feed 品味＋記憶出處**：Love/討論/刪除累積 `memory/TASTE.md` 品味摘要（規則式彙整，非語意學習）注入生成 prompt；記憶 claim 出處鏈（來源對話/日期/claim id），`memory_explain` 可查、`memory_correct` 可糾正並保留取代鏈，Identity 可查可糾正。
+- 截圖：`docs/screenshots/v0.9-cards-approvals.png`。誠實未驗證：真 Pi extension 載入、Windows 實跑（含 Schannel）、真麥克風、公司 MCP 型態。
 
 ## 截圖（v0.5.0）
 
@@ -24,12 +37,23 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 
 <img src="docs/screenshots/v0.5-mobile-feed.png" width="360" alt="手機 Feed">
 
+## v0.8.0 資料地基＋HTTPS MCP＋自我改進＋citations
+
+依 gap 盤點 v0.8 路線：
+
+- **資料層**：append-only journal（crc32 entity ops）＋compact 快照取代 JSON 全檔 pretty 重寫，零新依賴（不用 SQLite：離線 registry/交叉編譯取捨）；v0.7 data.json 自動遷移備份 `.bak-v07`、失敗回退；倒排索引搜尋；壓力實測小寫入 9.23→1.43ms、search miss 29.8→0.27ms、併發搜尋 2292→29ms。Pi zombie 回收、session LRU 8 個/閒置 30 分、version 快取不阻塞啟動。手寫 DEFLATE gzip（index 161KB→52.5KB）＋ETag/keep-alive。
+- **HTTPS MCP**：作業系統 TLS（Linux 動態載入 OpenSSL、Windows Schannel），TLS1.2+、SNI、主機名驗證、系統 CA＋自訂 `caFile`（公司 CA）、憑證錯誤白話分類；resources/prompts 支援（工具 mcp_resources/mcp_resource_read/mcp_prompts/mcp_prompt_get，權限閘門沿用）。
+- **自我改進**：每日 03:30 背景整理（記憶去重/拆 topic/claim 出處、relationships、goals 停滯、alignment PROFILE、skill 建議），每項記 `memory/NOTES.md`；匯入其他 AI 記憶真萃取。
+- **搜尋/citations**：web_search/web_fetch 工具（per-site 權限）、來源引用存訊息、UI inline [n]＋View sources；browser_screenshot 圖片回傳 Pi。
+- **排程強化**：blocked 狀態與解除、中斷補跑、hook 程序結束/網路可達/時間窗/去抖動。前端長對話分頁渲染（最近 200 則＋「顯示更早訊息」分頁，非真虛擬化）。
+- 截圖：`docs/screenshots/v0.8-citations.png`。誠實未驗證：Windows Schannel 實機、真公司 HTTPS MCP/自簽 CA、真 Pi 多模態截圖、多日自我改進。
+
 ## v0.7.0 信任修復＋工具二波＋桌面常駐
 
 依 [docs/gap-audit-v0.6.zh-TW.md](docs/gap-audit-v0.6.zh-TW.md) 修 v0.7 批次：把「以為有其實沒有」清掉、補 agent 工具閉環第二波、讓主動層真的常駐。
 
-- **Agent 工具第二波**：`goal_create/list/update/log/complete`、`tracking_create/list/update/complete`（獨立期限追蹤，逾期標示）、`subagent_spawn`（附 context 派工、真 Stop kill Pi 子程序、結果 handoff 回主對話卡；誠實限制：handoff 不喚醒主 agent 自動彙整）、`feed_prompt_get/set`＋`feed_unit_create`、`ideas_list/act`。對話內渲染目標/追蹤/子代理/排程/語音卡（子代理卡 Stop 鈕、追蹤卡完成鈕）。
-- **假設定清零續**：Permissions Spaces/Schedules/connector Ask 真生效（Spaces Ask 讀放行、寫跳卡；Schedules Ask 進 Inbox 等手動核准、手動即核准；connector Ask 最嚴格者勝）；Settings>Browser 四權限（造訪/下載/上傳/填憑證）接真 API（下載 Ask 無法預判檔案，背景擋、前景跳卡；填憑證永不自動填）；Feed Why 填值＋刪除/Discuss 記 taste；Identity 記憶搜尋未定義變數 bug 修復；晚間巡邏 cap 矛盾修復。
+- **Agent 工具第二波**：`goal_create/list/update/log/complete`、`tracking_create/list/update/complete`（獨立期限追蹤，逾期標示）、`subagent_spawn`（附 context 派工、真 Stop kill Pi 子程序、結果 handoff 回主對話卡；v0.9 起 handoff 喚醒主 agent 自動彙整）、`feed_prompt_get/set`＋`feed_unit_create`、`ideas_list/act`。對話內渲染目標/追蹤/子代理/排程/語音卡（子代理卡 Stop 鈕、追蹤卡完成鈕）。
+- **假設定清零續**：Permissions Spaces/Schedules/connector Ask 真生效（Spaces Ask 讀放行、寫跳卡；Schedules Ask 進 Inbox 等手動核准、手動即核准；connector Ask 最嚴格者勝）；Settings>Browser 四權限（造訪/下載/上傳/填憑證）接真 API（下載 Ask 改事後放行：檔案先進 Library，前景跳卡核准保留/拒絕移除，背景移除＋Inbox；填憑證永不自動填）；Feed Why 填值＋刪除/Discuss 記 taste；Identity 記憶搜尋未定義變數 bug 修復；晚間巡邏 cap 矛盾修復。
 - **桌面常駐雙平台**：系統匣＋開機啟動＋Quick chat 全域快捷鍵＋原生通知（核准卡建立/排程結果/巡邏變化觸發；被抑制或不可用落 Inbox）；匣「暫停主動」真 gate 巡邏/Feed/Ideas/萃取；Settings>General 桌面開關（autostart/tray/nativeNotifications/hotkey/proactivePaused）＋降級狀態明示。CLI：`meowse autostart on|off|status`、`meowse quick-chat [--start]`、`meowse notify`。差異表見下。
 - **語音訊息真存音檔**：錄音上傳存 `workspace/library/voice/`、對話內 audio 播放；本機無轉錄引擎，誠實標示「未轉錄」，不假裝聽懂。
 - **Space 狀態 bridge**：sandbox iframe 內以 `parent.postMessage({meowse:"space-state",id,op:"get"|"set",state},"*")` 讀寫自己的狀態；parent 驗證來源 iframe 後以該 space 路徑轉發 `/api/spaces/state`，space 不能自報路徑讀寫別的 space。
@@ -89,13 +113,13 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 ## v0.3.0 公司內 MCP
 
 
-MCP 只連**公司內網／本機** server（內網 GitLab、Jira Data Center、檔案系統、資料庫唯讀等），不做外部雲端 connectors／OAuth 目錄。支援 stdio 本機程序與 streamable HTTP 內網 endpoint，`protocolVersion 2025-03-26` 握手，只做 tools（resources／prompts 未支援）。
+MCP 只連**公司內網／本機** server（內網 GitLab、Jira Data Center、檔案系統、資料庫唯讀等），不做外部雲端 connectors／OAuth 目錄。支援 stdio 本機程序與 streamable HTTP 內網 endpoint，`protocolVersion 2025-03-26` 握手，tools 為主；resources/prompts 已於 v0.8 支援。
 
 - **UI**：「Skills/MCP」頁管理 server 卡片（狀態、啟用、背景排程可用、測試連線、刪除）、編輯表單、範本（只填形狀、預設停用，placeholder 須改成公司實際位址）、工具清單（唯讀／可寫徽章、權限 select、inputSchema、試呼叫）。
 - **設定檔**：`~/.meowse/mcp.json`（Windows `%APPDATA%\Meowse\mcp.json`），`mcpServers` 格式；密鑰用 `$VAR` 引用環境變數，不寫明文、不進匯出備份。
 - **權限**：唯讀工具預設 `allow`、可寫預設 `ask`（跳「需要你幫忙」卡）、可設 `deny`；背景排程預設不可用（`allowBackground` 逐台開），`ask` 在背景直接擋下。
 - **Agent／CLI**：`meowse install-extension` 後 Pi 多了 `mcp_list`／`mcp_call` 工具；CLI 有 `meowse mcp list|test|tools|call`，`meowse doctor` 含 MCP 狀態段。
-- ⚠️ **HTTPS 限制**：v0.3 手寫 HTTP client 不支援 TLS，只能連 `http://` 內網；`https://` endpoint 請用 stdio 包裝或等後續版本。詳見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)。
+- HTTPS 已於 v0.8 支援（作業系統 TLS：Linux OpenSSL、Windows Schannel，SNI/主機名驗證/系統 CA＋`caFile` 公司 CA）；**mTLS（clientCert/clientKey）與 CRL/OCSP 撤銷檢查未支援**，設定含這些欄位連線會明確報 `tls_unsupported`。詳見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)。
 
 ## v0.4.0 本機瀏覽器自動化
 
@@ -136,7 +160,7 @@ meowse-windows-x86_64.exe doctor
 | `meowse doctor` | 檢查 Pi 路徑/版本/可用模型/路由結果/資料目錄/埠/extension |
 | `meowse ask "問題" [--deep\|--fast]` | 一次性 prompt，輸出到終端 |
 | `meowse export [路徑]` / `meowse import <路徑>` | 備份匯出/還原（含記憶、目標、排程、對話） |
-| `meowse install-extension` | 安裝核准閘門＋MCP（`mcp_list`／`mcp_call`）＋瀏覽器（`browser_*`）＋排程/記憶工具（`schedule_*`／`memory_*`）extension 到 `~/.pi/agent/extensions/` |
+| `meowse install-extension` | 安裝核准閘門（bash/PowerShell/cmd）＋MCP＋瀏覽器＋排程/記憶/目標/追蹤/子代理/Feed/Ideas＋結構化卡片（`card_list`/`card_agenda`/`card_options`）extension 到 `~/.pi/agent/extensions/` |
 | `meowse browser status` / `open <url> [--headless]` / `extract` / `screenshot` / `close` | 本機瀏覽器自動化（CDP 直連 Chrome/Edge，獨立 profile） |
 | `meowse mcp list` / `test <name>` / `tools <name>` / `call <name> <tool> '<json>'` | 公司內 MCP 管理與呼叫（遵守 allow/ask/deny 權限） |
 | `meowse --version` | 版本 |
@@ -157,7 +181,7 @@ Meowse 不發明 provider model ID。啟動時用 Pi RPC `get_available_models` 
 ## 資料目錄
 
 - Linux：`~/.meowse`；Windows：`%APPDATA%\Meowse`（`MEOWSE_HOME` 可覆寫）
-- `data.json`：對話/目標/排程/Feed/Ideas/Inbox/子代理/用量（原子寫入）
+- `data.json`＋`data.journal.jsonl`：對話/目標/排程/Feed/Ideas/Inbox/子代理/用量/核准歷史/Always allow/claims；寫入 append journal、定期 compact 快照（快照可能落後 journal，讀取一律快照＋journal 重播精確讀取）
 - `SOUL.md` / `USER.md` / `MEMORY.md` / `AGENTS.md` + `memory/`（每日筆記、people/、groups/）：啟動 session 時以 `--append-system-prompt` 注入；UI 可看/編輯/搜尋
 - `workspace/spaces/`、`workspace/library/`：agent 交付物（HTML/Markdown/檔案），UI 內預覽/下載
 - `skills/`：內建 5 個 skill 範本（晨報、週報、檔案整理、網頁研究、記憶整理），可自行修改/新增
@@ -177,9 +201,9 @@ Meowse 不發明 provider model ID。啟動時用 Pi RPC `get_available_models` 
 | 子代理 | 背景 spawn 獨立 Pi session、平行執行、狀態板、結果回主對話 + Inbox | ✅ 已實作，fake-pi 驗證路徑 |
 | Spaces/成果庫 | workspace/spaces + library，UI 列表/iframe sandbox 預覽/下載 | ✅ 已實作 |
 | Feed 與 Ideas | Feed 單位手動/排程產生；Ideas 執行（變子代理任務）/略過 | ✅ 已實作 |
-| Skills／公司內 MCP | 掃描 Pi skills 目錄 + `~/.meowse/skills` 列表、5 個內建範本；MCP 真連公司內網／本機 server（stdio＋streamable HTTP、tools/list+call、allow/ask/deny 權限、背景開關、UI 管理＋範本＋試呼叫、CLI＋doctor） | ✅ v0.3 公司內 MCP 真連；外部雲端 connectors／OAuth 目錄刻意不做；HTTPS（TLS）與 resources/prompts 未支援，見 docs/mcp.zh-TW.md |
+| Skills／公司內 MCP | 掃描 Pi skills 目錄 + `~/.meowse/skills` 列表、5 個內建範本；MCP 真連公司內網／本機 server（stdio＋streamable HTTP、tools/list+call、allow/ask/deny 權限、背景開關、UI 管理＋範本＋試呼叫、CLI＋doctor） | ✅ v0.3 公司內 MCP 真連；外部雲端 connectors／OAuth 目錄刻意不做；HTTPS（OS TLS）與 resources/prompts 已支援；mTLS/CRL/OCSP 未支援明確報錯，見 docs/mcp.zh-TW.md |
 | 本機瀏覽器 | CDP 直連 Chrome/Edge（手寫 WebSocket、獨立 profile、headed 接管、per-site allow/ask/deny、password/結帳停下跳卡、evaluate 擋 cookie/storage、上傳核准、下載進 Library、UI 分頁＋CLI＋doctor） | ✅ v0.4 headless Chrome 真測 E2E；無 CAPTCHA 代解/雲端同步，見 docs/browser.zh-TW.md |
-| 核准與安全 | Pi extension 攔截危險 bash/敏感寫檔 → extension UI confirm 核准卡；localhost + 隨機 token；密鑰欄位遮罩、不進記憶/日誌 | ⚠️ extension 已附、核准卡流程 fake-pi 驗證；真 Pi 上 extension 攔截未實機驗證 |
+| 核准與安全 | Pi extension 攔截危險 bash/PowerShell/cmd/敏感寫檔；核准歷史 append-only 可查、Always allow 範圍授權可撤銷 → extension UI confirm 核准卡；localhost + 隨機 token；密鑰欄位遮罩、不進記憶/日誌 | ⚠️ extension 已附、核准卡流程 fake-pi 驗證；真 Pi 上 extension 攔截未實機驗證 |
 | 成本與 token | Pi usage 累計每對話/每日 token 與成本（無 cost 欄位標示未知）、context 用量條、compact 按鈕、路由紀錄；步驟摺疊 masking | ✅ 已實作 |
 | 語音 | Web Speech API STT 輸入 + TTS 朗讀，不支援時隱藏/標示 | ⚠️ 已實作，依瀏覽器支援，未實機驗證 |
 | Onboarding/Doctor | 首次精靈（偵測 Pi、模型、選 pattern）；`meowse doctor`；找不到 Pi 明確橫幅 + 修法 + 標示清楚的 DEMO | ✅ 已實作並實測 |
@@ -193,7 +217,7 @@ Meowse 不發明 provider model ID。啟動時用 Pi RPC `get_available_models` 
    │  HTTP + SSE（127.0.0.1 + token）
 Meowse（Rust 單一執行檔，僅 serde/serde_json 依賴，手寫 HTTP server）
    ├─ 對話 session 管理、模型路由、記憶注入、排程器、子代理
-   ├─ data.json（原子寫入）+ 記憶 Markdown 檔 + workspace/
+   ├─ data.json 快照＋data.journal.jsonl（append-only）+ 記憶 Markdown 檔 + workspace/
    │  JSONL over stdin/stdout（LF 分隔，U+2028 不誤切）
 Pi Coding Agent（pi --mode rpc）
    └─ 模型（你的 LiteLLM/provider：Opus 5.5 deep / Sonnet 5.5 fast）、工具、skills、extensions
@@ -238,7 +262,7 @@ v0.2.0 已驗證（本機）：`cargo test` 全過（新增反應 toggle、跨�
 
 未做（含原因）：
 - 外部雲端 connectors／OAuth 目錄：刻意不做，MCP 只連公司內網／本機（v0.3 已真連，見上）
-- MCP resources／prompts、HTTPS（TLS）transport：v0.3 未支援，https 內網請用 stdio 包裝
+- MCP mTLS（clientCert/clientKey）、CRL/OCSP 撤銷檢查、OAuth、sampling/roots/elicitation：未支援，含相關欄位明確報錯不默默忽略
 - 手機 app / 雲端同步 / Meta 帳號整合：本地架構做不到，見對照表
 - Linux binary 為 glibc 動態連結（需相對新的 glibc）；musl 靜態版可由 CI 或 `cargo build --target x86_64-unknown-linux-musl` 產出
 

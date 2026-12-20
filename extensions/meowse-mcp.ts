@@ -1,9 +1,17 @@
 /**
  * meowse-mcp.ts -- Pi extension: company-internal MCP tools via Meowse.
  *
- * Registers two tools for the agent:
+ * Registers tools for the agent:
  *   - mcp_list: list enabled MCP servers and their tools (with permissions)
  *   - mcp_call: call one MCP tool through Meowse's local API
+ *   - mcp_resources / mcp_resource_read: MCP resources (list/read)
+ *   - mcp_prompts / mcp_prompt_get: MCP prompts (list/get)
+ *
+ * Resources/prompts are read-only by default (allow); the user can set
+ * ask/deny per operation via toolPermissions keys "resources/list",
+ * "resources/read", "prompts/list", "prompts/get" in mcp.json. Servers
+ * that do not offer these capabilities return an honest "unsupported"
+ * error. HTTPS servers are handled by Meowse (system CA + ca_file).
  *
  * All execution goes through Meowse (http://127.0.0.1:<port>/api/mcp/...),
  * so Meowse's permission gate applies: read tools default allow, write
@@ -100,7 +108,7 @@ export default function (pi: any): void {
     name: "mcp_list",
     label: "列出公司內 MCP 工具",
     description:
-      "列出 Meowse 已啟用的公司內 MCP server 與其工具（含每個工具的權限 allow/ask/deny 與 inputSchema）。要用公司內系統（GitLab/Jira/資料庫等）前先呼叫這個確認有哪些工具，不要捏造工具名。",
+      "列出 Meowse 已啟用的公司內 MCP server 與其工具（含每個工具的權限 allow/ask/deny 與 inputSchema），以及是否支援 resources/prompts（resourcesSupported/promptsSupported）。要用公司內系統（GitLab/Jira/資料庫等）前先呼叫這個確認有哪些工具，不要捏造工具名。",
     parameters: params({ server: "string?" }),
     async execute(_id: string, p: any) {
       const data = await callMeowse(
@@ -157,6 +165,95 @@ export default function (pi: any): void {
           details: data,
         };
       }
+      return textResult(JSON.stringify(result, null, 2), data);
+    },
+  });
+
+  pi.registerTool({
+    name: "mcp_resources",
+    label: "列出公司內 MCP resources",
+    description:
+      "列出指定 MCP server 的 resources（uri/名稱/說明）與 resourceTemplates。server 不支援 resources 時會誠實回 unsupported，不要捏造 uri；先用 mcp_list 看 resourcesSupported。",
+    parameters: params({ server: "string" }),
+    async execute(_id: string, p: any) {
+      const data = await callMeowse("/api/mcp/resources", {
+        server: p.server,
+        chatId: process.env.MEOWSE_CHAT_ID || "",
+        background: process.env.MEOWSE_BACKGROUND === "1",
+      });
+      return textResult(JSON.stringify(data, null, 2), data);
+    },
+  });
+
+  pi.registerTool({
+    name: "mcp_resource_read",
+    label: "讀取公司內 MCP resource",
+    description:
+      "讀取指定 MCP server 的一個 resource（uri 來自 mcp_resources 清單）。唯讀預設 allow；使用者若設 ask 會跳核准卡、deny 直接擋，被拒絕不要重試。",
+    parameters: params({ server: "string", uri: "string" }),
+    async execute(_id: string, p: any) {
+      const data = await callMeowse("/api/mcp/resource-read", {
+        server: p.server,
+        uri: p.uri,
+        chatId: process.env.MEOWSE_CHAT_ID || "",
+        background: process.env.MEOWSE_BACKGROUND === "1",
+      });
+      const result = data?.result ?? data;
+      return textResult(JSON.stringify(result, null, 2), data);
+    },
+  });
+
+  pi.registerTool({
+    name: "mcp_prompts",
+    label: "列出公司內 MCP prompts",
+    description:
+      "列出指定 MCP server 的 prompt 範本（名稱/說明/參數）。server 不支援 prompts 時會誠實回 unsupported；先用 mcp_list 看 promptsSupported。",
+    parameters: params({ server: "string" }),
+    async execute(_id: string, p: any) {
+      const data = await callMeowse("/api/mcp/prompts", {
+        server: p.server,
+        chatId: process.env.MEOWSE_CHAT_ID || "",
+        background: process.env.MEOWSE_BACKGROUND === "1",
+      });
+      return textResult(JSON.stringify(data, null, 2), data);
+    },
+  });
+
+  pi.registerTool({
+    name: "mcp_prompt_get",
+    label: "取得公司內 MCP prompt",
+    description:
+      "取得指定 MCP server 的 prompt 範本內容（name 來自 mcp_prompts，arguments 依其參數定義填）。唯讀預設 allow；ask 跳核准卡、deny 直接擋。",
+    parameters: params({
+      server: "string",
+      prompt: "string",
+      arguments: "object?",
+      argumentsJson: "string?",
+    }),
+    async execute(_id: string, p: any) {
+      let args: any = p?.arguments ?? {};
+      if (typeof args === "string") {
+        try {
+          args = JSON.parse(args);
+        } catch {
+          throw new Error("arguments 不是合法 JSON 物件");
+        }
+      }
+      if (p?.argumentsJson) {
+        try {
+          args = JSON.parse(p.argumentsJson);
+        } catch {
+          throw new Error("argumentsJson 不是合法 JSON");
+        }
+      }
+      const data = await callMeowse("/api/mcp/prompt-get", {
+        server: p.server,
+        prompt: p.prompt,
+        arguments: args,
+        chatId: process.env.MEOWSE_CHAT_ID || "",
+        background: process.env.MEOWSE_BACKGROUND === "1",
+      });
+      const result = data?.result ?? data;
       return textResult(JSON.stringify(result, null, 2), data);
     },
   });

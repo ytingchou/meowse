@@ -84,11 +84,17 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
         f.write_all(data)?;
         f.sync_all().ok();
     }
-    fs::rename(&tmp, path).or_else(|_| {
+    let r = fs::rename(&tmp, path).or_else(|_| {
         // Windows 上 rename 不能覆寫既有檔案，先移除再 rename
         let _ = fs::remove_file(path);
         fs::rename(&tmp, path)
-    })
+    });
+    if r.is_ok() {
+        if let Some(parent) = path.parent() {
+            sync_dir(parent);
+        }
+    }
+    r
 }
 
 // ---------- 時間（無外部 crate；以固定時區偏移計算，預設 UTC+8，可在設定改） ----------
@@ -384,6 +390,252 @@ pub fn classify(text: &str) -> (bool, String) {
     } else {
         (false, "fast：一般任務".to_string())
     }
+}
+
+// ---------- v0.8：CRC32 / FNV-1a / 手寫 DEFLATE gzip（零新依賴） ----------
+// 選型：rusqlite/flate2 需下載 crate（公司離線、registry 只快取 serde），
+// 且 SQLite C 交叉編譯 Windows 風險高；journal+gzip 手寫可控、binary 增量小。
+
+/// CRC-32 (IEEE 802.3，多項式 0xEDB88320)，journal 紀錄與 gzip 尾共用。
+pub fn crc32(data: &[u8]) -> u32 {
+    static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mut t = [0u32; 256];
+        for (i, e) in t.iter_mut().enumerate() {
+            let mut c = i as u32;
+            for _ in 0..8 {
+                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            }
+            *e = c;
+        }
+        t
+    });
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc = table[((crc ^ b as u32) & 0xff) as usize] ^ (crc >> 8);
+    }
+    crc ^ 0xFFFF_FFFF
+}
+
+/// FNV-1a 64：entity 變更偵測與 ETag 用（非密碼學用途）。
+pub fn fnv1a64(data: &[u8]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &b in data {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// fsync 目錄（讓 rename/create 本身落盤）；Windows 無此概念，忽略錯誤。
+pub fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    {
+        if let Ok(f) = fs::File::open(dir) {
+            let _ = f.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+    }
+}
+
+struct BitWriter {
+    out: Vec<u8>,
+    acc: u32,
+    nbits: u32,
+}
+impl BitWriter {
+    fn new(cap: usize) -> Self {
+        BitWriter { out: Vec::with_capacity(cap), acc: 0, nbits: 0 }
+    }
+    /// DEFLATE 位元序：一般欄位 LSB-first。
+    fn bits(&mut self, val: u32, n: u32) {
+        self.acc |= val << self.nbits;
+        self.nbits += n;
+        while self.nbits >= 8 {
+            self.out.push((self.acc & 0xff) as u8);
+            self.acc >>= 8;
+            self.nbits -= 8;
+        }
+    }
+    /// Huffman 碼在 DEFLATE 中以 MSB-first 寫入（位元反轉後走 LSB 通道）。
+    fn huff(&mut self, code: u32, n: u32) {
+        let rev = code.reverse_bits() >> (32 - n);
+        self.bits(rev, n);
+    }
+    fn finish(mut self) -> Vec<u8> {
+        if self.nbits > 0 {
+            self.out.push((self.acc & 0xff) as u8);
+        }
+        self.out
+    }
+}
+
+/// 固定 Huffman literal/length 碼（RFC 1951 §3.2.6）。
+fn fixed_lit_code(sym: u16) -> (u32, u32) {
+    match sym {
+        0..=143 => (0x30 + sym as u32, 8),
+        144..=255 => (0x190 + (sym as u32 - 144), 9),
+        256..=279 => (sym as u32 - 256, 7),
+        _ => (0xC0 + (sym as u32 - 280), 8),
+    }
+}
+const LEN_BASE: [u16; 29] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
+    131, 163, 195, 227, 258,
+];
+const LEN_EXTRA: [u32; 29] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+];
+const DIST_BASE: [u16; 30] = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+    2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+];
+const DIST_EXTRA: [u32; 30] = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12,
+    13, 13,
+];
+
+/// DEFLATE 壓縮（單一固定 Huffman block + LZ77 hash-chain + lazy matching）。
+/// 153KB index.html 實測壓縮率見 tests/v08a；不做動態 Huffman（複雜度/收益比差，
+/// 固定碼對 HTML/JSON 已接近 gzip -6 的九成效果）。
+pub fn deflate_fixed(data: &[u8]) -> Vec<u8> {
+    let mut w = BitWriter::new(data.len() / 3 + 64);
+    w.bits(1, 1); // BFINAL
+    w.bits(0b01, 2); // BTYPE=fixed
+    if data.is_empty() {
+        let (c, n) = fixed_lit_code(256);
+        w.huff(c, n);
+        return w.finish();
+    }
+    const HASH_BITS: u32 = 15;
+    const HASH_SIZE: usize = 1 << HASH_BITS;
+    let hash3 = |d: &[u8], i: usize| -> usize {
+        let v = (d[i] as u32) << 16 | (d[i + 1] as u32) << 8 | d[i + 2] as u32;
+        ((v.wrapping_mul(0x9E37_79B1)) >> (32 - HASH_BITS)) as usize
+    };
+    let mut head = vec![-1i32; HASH_SIZE];
+    let mut prev = vec![-1i32; data.len()];
+    let find_match = |head: &[i32], prev: &[i32], pos: usize| -> (usize, usize) {
+        // 回傳 (len, dist)；len<3 表示無可用匹配
+        if pos + 3 > data.len() {
+            return (0, 0);
+        }
+        let max_len = (data.len() - pos).min(258);
+        let mut best_len = 2usize;
+        let mut best_dist = 0usize;
+        let mut cand = head[hash3(data, pos)];
+        let mut chain = 0;
+        while cand >= 0 && chain < 128 {
+            let c = cand as usize;
+            let dist = pos - c;
+            if dist > 32768 {
+                break;
+            }
+            // 先比尾端快速淘汰
+            if data[c + best_len] == data[pos + best_len] && data[c] == data[pos] {
+                let mut len = 0;
+                while len < max_len && data[c + len] == data[pos + len] {
+                    len += 1;
+                }
+                if len > best_len {
+                    best_len = len;
+                    best_dist = dist;
+                    if len >= max_len || len >= 128 {
+                        break;
+                    }
+                }
+            }
+            cand = prev[c];
+            chain += 1;
+        }
+        if best_len >= 3 {
+            (best_len, best_dist)
+        } else {
+            (0, 0)
+        }
+    };
+    let insert = |head: &mut [i32], prev: &mut [i32], pos: usize| {
+        if pos + 3 <= data.len() {
+            let h = hash3(data, pos);
+            prev[pos] = head[h];
+            head[h] = pos as i32;
+        }
+    };
+    let emit_match = |w: &mut BitWriter, len: usize, dist: usize| {
+        let li = (0..29).rev().find(|&i| LEN_BASE[i] as usize <= len).unwrap();
+        let (c, n) = fixed_lit_code(257 + li as u16);
+        w.huff(c, n);
+        if LEN_EXTRA[li] > 0 {
+            w.bits((len - LEN_BASE[li] as usize) as u32, LEN_EXTRA[li]);
+        }
+        let di = (0..30).rev().find(|&i| DIST_BASE[i] as usize <= dist).unwrap();
+        w.huff(di as u32, 5);
+        if DIST_EXTRA[di] > 0 {
+            w.bits((dist - DIST_BASE[di] as usize) as u32, DIST_EXTRA[di]);
+        }
+    };
+    let mut pos = 0usize;
+    while pos < data.len() {
+        let (len, dist) = find_match(&head, &prev, pos);
+        if len >= 3 {
+            // lazy：下一個位置有更長匹配就先吐 literal
+            insert(&mut head, &mut prev, pos);
+            if pos + 1 < data.len() {
+                let (len2, _) = find_match(&head, &prev, pos + 1);
+                if len2 > len + 1 {
+                    let (c, n) = fixed_lit_code(data[pos] as u16);
+                    w.huff(c, n);
+                    pos += 1;
+                    continue;
+                }
+            }
+            emit_match(&mut w, len, dist);
+            for p in pos + 1..(pos + len).min(data.len()) {
+                insert(&mut head, &mut prev, p);
+            }
+            pos += len;
+        } else {
+            insert(&mut head, &mut prev, pos);
+            let (c, n) = fixed_lit_code(data[pos] as u16);
+            w.huff(c, n);
+            pos += 1;
+        }
+    }
+    let (c, n) = fixed_lit_code(256);
+    w.huff(c, n);
+    w.finish()
+}
+
+/// gzip 包裝（RFC 1952）：header + DEFLATE + CRC32 + ISIZE。
+/// 壓不動（隨機資料）時改 stored block，保證不比原文大太多。
+pub fn gzip_compress(data: &[u8]) -> Vec<u8> {
+    let deflated = deflate_fixed(data);
+    let body = if deflated.len() < data.len() + data.len() / 100 + 64 {
+        deflated
+    } else {
+        // stored blocks（每塊 ≤65535）
+        let mut out = Vec::with_capacity(data.len() + data.len() / 65535 * 5 + 5);
+        let mut chunks = data.chunks(65535).peekable();
+        if data.is_empty() {
+            out.extend_from_slice(&[1, 0, 0, 0xff, 0xff]);
+        }
+        while let Some(chunk) = chunks.next() {
+            out.push(if chunks.peek().is_none() { 1 } else { 0 });
+            out.extend_from_slice(&(chunk.len() as u16).to_le_bytes());
+            out.extend_from_slice(&(!(chunk.len() as u16)).to_le_bytes());
+            out.extend_from_slice(chunk);
+        }
+        out
+    };
+    let mut out = Vec::with_capacity(body.len() + 18);
+    out.extend_from_slice(&[0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]); // ID1 ID2 CM FLG MTIME XFL OS
+    out.extend_from_slice(&body);
+    out.extend_from_slice(&crc32(data).to_le_bytes());
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out
 }
 
 pub fn escape_html(s: &str) -> String {

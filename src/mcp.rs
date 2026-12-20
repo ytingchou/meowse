@@ -6,9 +6,13 @@
 //! Streamable HTTP（POST JSON-RPC，application/json 或 text/event-stream 回應，
 //! Mcp-Session-Id / MCP-Protocol-Version header）。
 //!
-//! 誠實限制：手寫 HTTP client 只支援 http://（內網明文）；https:// 需要 TLS
-//! 函式庫，v0.3 不引入（交叉編譯與離線部署成本），會明確報錯並給替代路徑。
-//! 只支援 tools；resources/prompts 未支援。
+//! v0.8：streamable HTTP 支援 https://（TLS 1.2+、SNI、系統 CA＋自訂
+//! ca_file、主機名驗證；Linux 動態載入系統 OpenSSL、Windows 用 Schannel，
+//! 都不新增 crate 依賴、離線可建置）。resources/prompts 已支援
+//! （list/read、list/get）；sampling/roots 等反向請求仍誠實回不支援。
+//! v0.9 明示未支援：mTLS（client 憑證）、CRL/OCSP 吊銷檢查、OAuth。
+//! 設定出現 clientCert/clientKey/mtls/crl/ocsp 等欄位時連線直接報
+//! tls_unsupported 明確錯誤，不默默忽略假裝有做（UI/文件同步明示）。
 
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -44,7 +48,23 @@ pub struct ServerCfg {
     pub timeout_secs: u64,
     pub result_limit_chars: usize,
     pub tool_permissions: BTreeMap<String, String>, // allow | ask | deny
+    /// 自訂 CA 憑證檔（PEM；公司內部 CA／自簽 server 用）。空 = 只用系統 CA。
+    /// 設定檔欄位名 caFile（也接受 ca_file）。相對路徑以資料目錄為基準。
+    pub ca_file: String,
+    /// 跳過 TLS 憑證驗證。預設 false；開啟等於放棄身分驗證，只供除錯，
+    /// UI 必須強警告（見 docs/mcp.zh-TW.md）。欄位名 tlsInsecureSkipVerify。
+    pub tls_insecure_skip_verify: bool,
+    /// v0.9：設定中出現但未支援的 TLS 欄位（mTLS/CRL/OCSP），連線時明確報錯
+    pub unsupported_tls: Vec<String>,
 }
+
+/// 未支援 TLS 欄位名（mTLS client 憑證 / 吊銷檢查）
+pub const UNSUPPORTED_TLS_FIELDS: &[&str] = &[
+    "clientCert", "clientCertificate", "clientKey", "client_key", "client_cert",
+    "mtls", "mTLS", "crl", "crlFile", "ocsp", "ocspStapling", "revocation",
+];
+pub const TLS_UNSUPPORTED_NOTE: &str =
+    "未支援 mTLS（client 憑證）與 CRL/OCSP 吊銷檢查：server 若要求 client 憑證或吊銷檢查，Meowse 目前連不上，請改用 stdio 包裝或請 IT 提供不需 mTLS 的入口。";
 
 impl ServerCfg {
     pub fn transport(&self) -> &'static str {
@@ -86,6 +106,20 @@ impl ServerCfg {
                 .map(|n| (n as usize).clamp(500, 200_000))
                 .unwrap_or(DEFAULT_RESULT_LIMIT),
             tool_permissions: str_map("toolPermissions"),
+            ca_file: v["caFile"]
+                .as_str()
+                .or_else(|| v["ca_file"].as_str())
+                .unwrap_or("")
+                .into(),
+            tls_insecure_skip_verify: v["tlsInsecureSkipVerify"]
+                .as_bool()
+                .or_else(|| v["insecureSkipVerify"].as_bool())
+                .unwrap_or(false),
+            unsupported_tls: UNSUPPORTED_TLS_FIELDS.iter()
+                .filter(|k| v.get(**k).map(|x| !x.is_null()
+                    && x.as_str().map(|t| !t.trim().is_empty()).unwrap_or(true))
+                    .unwrap_or(false))
+                .map(|k| k.to_string()).collect(),
         }
     }
     fn to_value(&self) -> Value {
@@ -99,6 +133,12 @@ impl ServerCfg {
             v["url"] = json!(self.url);
             if !self.headers.is_empty() {
                 v["headers"] = json!(self.headers);
+            }
+            if !self.ca_file.trim().is_empty() {
+                v["caFile"] = json!(self.ca_file);
+            }
+            if self.tls_insecure_skip_verify {
+                v["tlsInsecureSkipVerify"] = json!(true);
             }
         } else {
             v["command"] = json!(self.command);
@@ -136,6 +176,10 @@ impl ServerCfg {
             "timeoutSecs": self.timeout_secs,
             "resultLimitChars": self.result_limit_chars,
             "toolPermissions": self.tool_permissions,
+            "caFile": self.ca_file,
+            "tlsInsecureSkipVerify": self.tls_insecure_skip_verify,
+            "tlsUnsupported": self.unsupported_tls,
+            "tlsUnsupportedNote": TLS_UNSUPPORTED_NOTE,
         })
     }
 }
@@ -271,6 +315,20 @@ pub fn servers_from_ui(list: &[Value], old: &[ServerCfg]) -> Vec<ServerCfg> {
             }
             let mut cfg = ServerCfg::from_value(&name, v);
             if let Some(prev) = old.iter().find(|o| o.name == name) {
+                // UI 尚未提供 caFile/tlsInsecureSkipVerify 欄位時保留舊值，不洗掉
+                if v.get("caFile").is_none() && v.get("ca_file").is_none() {
+                    cfg.ca_file = prev.ca_file.clone();
+                }
+                if v.get("tlsInsecureSkipVerify").is_none()
+                    && v.get("insecureSkipVerify").is_none()
+                {
+                    cfg.tls_insecure_skip_verify = prev.tls_insecure_skip_verify;
+                }
+                // 未支援 TLS 欄位（mTLS/CRL/OCSP）UI 無欄位，保留舊值
+                // 讓連線持續明確報 tls_unsupported，不默默洗掉假裝支援
+                if cfg.unsupported_tls.is_empty() {
+                    cfg.unsupported_tls = prev.unsupported_tls.clone();
+                }
                 for (k, val) in cfg.env.iter_mut() {
                     if val == MASK {
                         if let Some(orig) = prev.env.get(k) {
@@ -407,6 +465,54 @@ pub fn truncate_result(mut result: Value, limit: usize) -> (Value, bool) {
         }
     }
     (result, truncated)
+}
+
+/// 遞迴截斷 resources/prompts 結果中的長文字與 blob，避免爆 context。
+pub fn truncate_deep(mut value: Value, limit: usize) -> (Value, bool) {
+    fn walk(v: &mut Value, limit: usize, truncated: &mut bool) {
+        match v {
+            Value::Object(map) => {
+                let mut note: Option<String> = None;
+                for (k, val) in map.iter_mut() {
+                    if (k == "text" || k == "blob") && val.is_string() {
+                        let text = val.as_str().unwrap().to_string();
+                        if text.chars().count() > limit {
+                            if k == "blob" {
+                                *val = json!("");
+                                note = Some(format!(
+                                    "blob 過大已省略（{} 字元）",
+                                    text.chars().count()
+                                ));
+                            } else {
+                                let cut: String = text.chars().take(limit).collect();
+                                *val = json!(format!(
+                                    "{}\n…（結果過長已截斷，共 {} 字，只顯示前 {} 字）",
+                                    cut,
+                                    text.chars().count(),
+                                    limit
+                                ));
+                            }
+                            *truncated = true;
+                            continue;
+                        }
+                    }
+                    walk(val, limit, truncated);
+                }
+                if let Some(note) = note {
+                    map.insert("note".into(), json!(note));
+                }
+            }
+            Value::Array(arr) => {
+                for item in arr.iter_mut() {
+                    walk(item, limit, truncated);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut truncated = false;
+    walk(&mut value, limit, &mut truncated);
+    (value, truncated)
 }
 
 // ---------------------------------------------------------------------------
@@ -616,6 +722,13 @@ fn rpc_result(v: Value) -> Result<Value, McpError> {
     if let Some(err) = v.get("error") {
         let msg = err["message"].as_str().unwrap_or("未知 RPC 錯誤");
         let code = err["code"].as_i64().unwrap_or(0);
+        if code == -32601 {
+            return Err(McpError::new(
+                "unsupported",
+                format!("MCP server 不支援此方法（code -32601）：{}", msg),
+                "此 server 未提供這項能力（例如 resources/prompts）；改用它有提供的 tools，或確認 server 版本。",
+            ));
+        }
         return Err(McpError::new(
             "rpc",
             format!("MCP server 回傳錯誤（code {}）：{}", code, msg),
@@ -625,57 +738,1290 @@ fn rpc_result(v: Value) -> Result<Value, McpError> {
     Ok(v.get("result").cloned().unwrap_or(json!(null)))
 }
 
+// ---- TLS（https:// MCP transport）----
+//
+// 選型（v0.8）：不新增 crate（serde 之外 registry 無快取、公司離線建置），
+// 改用作業系統內建 TLS：Linux 動態載入系統 OpenSSL（dlopen libssl.so.3 /
+// 1.1，不硬連結，缺庫時誠實報錯），Windows 用 Schannel（secur32 FFI，
+// 系統憑證存放區驗證）。兩邊都做 SNI、主機名驗證、TLS 1.2+；
+// ca_file 為額外信任的公司 CA（PEM），與系統 CA 併用。
+// tlsInsecureSkipVerify 預設關，開啟才跳過驗證（強警告見文件）。
+
+#[derive(Clone, Debug)]
+pub struct TlsOptions {
+    pub host: String,
+    pub ca_file: Option<PathBuf>,
+    pub insecure_skip_verify: bool,
+}
+
+pub fn tls_backend_name() -> &'static str {
+    #[cfg(target_os = "linux")]
+    {
+        "OpenSSL（dlopen 系統 libssl）"
+    }
+    #[cfg(windows)]
+    {
+        "Schannel（Windows 系統 TLS）"
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        "不支援（此平台無 TLS 後端）"
+    }
+}
+
+fn untrusted_hint(ca_configured: bool) -> String {
+    if ca_configured {
+        "ca_file 已設定但仍驗不過：確認 ca_file 指向簽發此 server 憑證的公司 CA（PEM 格式、含完整鏈），或請 IT 確認 server 憑證是否換發。不要改開 tlsInsecureSkipVerify 繞過。".into()
+    } else {
+        "server 用的是自簽或公司內部 CA 憑證，系統不信任。修法：向 IT 取得公司 CA 憑證檔（PEM），在該 server 設定 ca_file 指向它（相對路徑以資料目錄為基準）。不要改開 tlsInsecureSkipVerify 繞過。".into()
+    }
+}
+
+/// OpenSSL X509 verify code -> 白話錯誤分類（0 = 通過回 None）。
+/// 公開供測試與 coordinator UI 對照 errorKind。
+pub fn classify_openssl_verify_code(
+    code: i64,
+    host: &str,
+    ca_configured: bool,
+) -> Option<McpError> {
+    let err = match code {
+        0 => return None,
+        10 => McpError::new(
+            "tls_expired",
+            format!("MCP server {} 的 TLS 憑證已過期", host),
+            "請 IT／server 管理員換發憑證；本機時間若不準也會誤判，先確認系統時間正確。",
+        ),
+        9 => McpError::new(
+            "tls_not_yet_valid",
+            format!("MCP server {} 的 TLS 憑證尚未生效", host),
+            "確認本機系統時間正確；若時間無誤，請 IT 確認憑證生效日期。",
+        ),
+        62 | 64 => McpError::new(
+            "tls_hostname_mismatch",
+            format!("MCP server 憑證的主機名與 URL 的 {} 不符", host),
+            "確認 URL 主機名寫的是憑證上的名稱（不要用 IP 連只簽給主機名的憑證）；若主機名正確，請 IT 重簽含正確 SAN 的憑證。",
+        ),
+        // 18/19 自簽、20/21 找不到發行者、2/3/27/30/32 鏈不完整或用途不符
+        2 | 3 | 18 | 19 | 20 | 21 | 27 | 30 | 32 => McpError::new(
+            "tls_untrusted",
+            format!("MCP server {} 的 TLS 憑證不受信任（自簽或未知 CA，verify code {}）", host, code),
+            &untrusted_hint(ca_configured),
+        ),
+        _ => McpError::new(
+            "tls_handshake",
+            format!("MCP server {} 的 TLS 憑證驗證失敗（verify code {}）", host, code),
+            "把此訊息給 IT 確認憑證鏈；自簽／公司 CA 情境請設定 ca_file，不要跳過驗證。",
+        ),
+    };
+    Some(err)
+}
+
+/// Windows Schannel SECURITY_STATUS / CERT_E_* -> 白話錯誤分類。
+/// 在非 Windows 也編譯，供邏輯測試覆蓋（Windows 無法在此實機驗證）。
+pub fn classify_windows_tls_status(status: u32, host: &str, ca_configured: bool) -> McpError {
+    match status {
+        // CERT_E_EXPIRED / SEC_E_CERT_EXPIRED
+        0x800B_0101 | 0x8009_0328 => McpError::new(
+            "tls_expired",
+            format!("MCP server {} 的 TLS 憑證已過期或尚未生效", host),
+            "請 IT／server 管理員換發憑證；也確認本機系統時間正確。",
+        ),
+        // CERT_E_CN_NO_MATCH / SEC_E_WRONG_PRINCIPAL
+        0x800B_010F | 0x8009_0322 => McpError::new(
+            "tls_hostname_mismatch",
+            format!("MCP server 憑證的主機名與 URL 的 {} 不符", host),
+            "確認 URL 主機名寫的是憑證上的名稱（不要用 IP 連只簽給主機名的憑證）；若主機名正確，請 IT 重簽含正確 SAN 的憑證。",
+        ),
+        // CERT_E_UNTRUSTEDROOT / SEC_E_UNTRUSTED_ROOT / CERT_E_CHAINING / CERT_E_UNTRUSTEDTESTROOT
+        0x800B_0109 | 0x8009_0325 | 0x800B_010A | 0x800B_010D => McpError::new(
+            "tls_untrusted",
+            format!("MCP server {} 的 TLS 憑證不受信任（自簽或未知 CA）", host),
+            &untrusted_hint(ca_configured),
+        ),
+        // SEC_E_ILLEGAL_MESSAGE / SEC_E_ALGORITHM_MISMATCH / SEC_E_PROTOCOL... 握手層
+        _ => McpError::new(
+            "tls_handshake",
+            format!(
+                "與 MCP server {} 的 TLS 握手失敗（Schannel status 0x{:08X}）",
+                host, status
+            ),
+            "確認對方真的是 HTTPS 服務、支援 TLS 1.2+，且埠正確；若公司代理／防火牆攔截 TLS，請 IT 確認。",
+        ),
+    }
+}
+
+fn tls_handshake_error(host: &str, detail: &str) -> McpError {
+    McpError::new(
+        "tls_handshake",
+        format!("與 MCP server {} 的 TLS 握手失敗：{}", host, detail),
+        "確認對方真的是 HTTPS 服務、支援 TLS 1.2+，且埠正確；若是憑證問題訊息會另外分類，自簽／公司 CA 請設定 ca_file。",
+    )
+}
+
+fn ca_file_missing(path: &Path) -> McpError {
+    McpError::new(
+        "config",
+        format!("ca_file 指向的檔案不存在：{}", path.display()),
+        "確認路徑正確（相對路徑以 Meowse 資料目錄為基準），檔案為公司 CA 的 PEM 憑證。",
+    )
+}
+
+/// 解析 PEM 內所有憑證區塊為 DER（Windows Schannel 自訂 CA 用；公開供測試）。
+pub fn parse_pem_certificates(text: &str) -> Vec<Vec<u8>> {
+    let begin = "-----BEGIN CERTIFICATE-----";
+    let end = "-----END CERTIFICATE-----";
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(begin) {
+        let after = &rest[i + begin.len()..];
+        let Some(j) = after.find(end) else { break };
+        let b64: String = after[..j].chars().filter(|c| !c.is_whitespace()).collect();
+        if let Some(der) = base64_decode(&b64) {
+            if !der.is_empty() {
+                out.push(der);
+            }
+        }
+        rest = &after[j + end.len()..];
+    }
+    out
+}
+
+fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    fn val(c: u8) -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let bytes = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let chunk = &bytes[i..(i + 4).min(bytes.len())];
+        if chunk.len() < 2 {
+            return None;
+        }
+        let mut acc: u32 = 0;
+        let mut n = 0;
+        for &c in chunk {
+            if c == b'=' {
+                break;
+            }
+            acc = (acc << 6) | val(c)?;
+            n += 1;
+        }
+        if n < 2 {
+            return None;
+        }
+        acc <<= 6 * (4 - n);
+        out.push((acc >> 16) as u8);
+        if n > 2 {
+            out.push((acc >> 8) as u8);
+        }
+        if n > 3 {
+            out.push(acc as u8);
+        }
+        i += 4;
+    }
+    Some(out)
+}
+
+pub struct TlsStream {
+    inner: TlsInner,
+}
+
+enum TlsInner {
+    #[cfg(target_os = "linux")]
+    OpenSsl(linux_tls::LinuxTls),
+    #[cfg(windows)]
+    Schannel(windows_tls::SchannelTls),
+    #[cfg(not(any(target_os = "linux", windows)))]
+    Never(#[allow(dead_code)] TcpStream),
+}
+
+impl Read for TlsStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match &mut self.inner {
+            #[cfg(target_os = "linux")]
+            TlsInner::OpenSsl(t) => t.read(buf),
+            #[cfg(windows)]
+            TlsInner::Schannel(t) => t.read(buf),
+            #[cfg(not(any(target_os = "linux", windows)))]
+            TlsInner::Never(_) => Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "此平台無 TLS 後端",
+            )),
+        }
+    }
+}
+
+impl Write for TlsStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match &mut self.inner {
+            #[cfg(target_os = "linux")]
+            TlsInner::OpenSsl(t) => t.write(buf),
+            #[cfg(windows)]
+            TlsInner::Schannel(t) => t.write(buf),
+            #[cfg(not(any(target_os = "linux", windows)))]
+            TlsInner::Never(_) => Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "此平台無 TLS 後端",
+            )),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match &mut self.inner {
+            #[cfg(target_os = "linux")]
+            TlsInner::OpenSsl(t) => t.flush(),
+            #[cfg(windows)]
+            TlsInner::Schannel(t) => t.flush(),
+            #[cfg(not(any(target_os = "linux", windows)))]
+            TlsInner::Never(_) => Ok(()),
+        }
+    }
+}
+
+/// 在已連上的 TCP 上做 TLS 握手（含驗證）。失敗依原因分類，不默默降級明文。
+pub fn connect_tls(tcp: TcpStream, opts: &TlsOptions) -> Result<TlsStream, McpError> {
+    if let Some(ca) = &opts.ca_file {
+        if !ca.exists() {
+            return Err(ca_file_missing(ca));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Ok(TlsStream { inner: TlsInner::OpenSsl(linux_tls::connect(tcp, opts)?) })
+    }
+    #[cfg(windows)]
+    {
+        Ok(TlsStream { inner: TlsInner::Schannel(windows_tls::connect(tcp, opts)?) })
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = tcp;
+        Err(McpError::new(
+            "tls_unavailable",
+            format!("此平台沒有可用的 TLS 後端，無法連 https://{}", opts.host),
+            "改用 stdio 包裝本機 MCP server，或在 Linux/Windows 上執行 Meowse。",
+        ))
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux_tls {
+    use super::*;
+    use std::ffi::{c_char, c_int, c_long, c_void, CString};
+    use std::os::unix::io::AsRawFd;
+    use std::sync::OnceLock;
+
+    extern "C" {
+        fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+
+    type Ptr = *mut c_void;
+    #[derive(Clone, Copy)]
+    struct Api {
+        tls_client_method: unsafe extern "C" fn() -> Ptr,
+        ctx_new: unsafe extern "C" fn(Ptr) -> Ptr,
+        ctx_free: unsafe extern "C" fn(Ptr),
+        ctx_set_default_verify_paths: unsafe extern "C" fn(Ptr) -> c_int,
+        ctx_load_verify_locations: unsafe extern "C" fn(Ptr, *const c_char, *const c_char) -> c_int,
+        ctx_set_verify: unsafe extern "C" fn(Ptr, c_int, Ptr),
+        ctx_ctrl: unsafe extern "C" fn(Ptr, c_int, c_long, Ptr) -> c_long,
+        ssl_new: unsafe extern "C" fn(Ptr) -> Ptr,
+        ssl_free: unsafe extern "C" fn(Ptr),
+        ssl_set_fd: unsafe extern "C" fn(Ptr, c_int) -> c_int,
+        ssl_ctrl: unsafe extern "C" fn(Ptr, c_int, c_long, Ptr) -> c_long,
+        ssl_set1_host: unsafe extern "C" fn(Ptr, *const c_char) -> c_int,
+        ssl_set1_ip_asc: Option<unsafe extern "C" fn(Ptr, *const c_char) -> c_int>,
+        ssl_set_hostflags: unsafe extern "C" fn(Ptr, u32),
+        ssl_connect: unsafe extern "C" fn(Ptr) -> c_int,
+        ssl_read: unsafe extern "C" fn(Ptr, *mut c_void, c_int) -> c_int,
+        ssl_write: unsafe extern "C" fn(Ptr, *const c_void, c_int) -> c_int,
+        ssl_shutdown: unsafe extern "C" fn(Ptr) -> c_int,
+        ssl_get_error: unsafe extern "C" fn(Ptr, c_int) -> c_int,
+        ssl_get_verify_result: unsafe extern "C" fn(Ptr) -> c_long,
+        err_get_error: unsafe extern "C" fn() -> std::ffi::c_ulong,
+        err_error_string_n: unsafe extern "C" fn(std::ffi::c_ulong, *mut c_char, usize),
+    }
+
+    fn load() -> Result<Api, String> {
+        unsafe {
+            let mut lib: Ptr = std::ptr::null_mut();
+            for name in ["libssl.so.3", "libssl.so.1.1", "libssl.so"] {
+                let cname = CString::new(name).unwrap();
+                lib = dlopen(cname.as_ptr(), 1); // RTLD_LAZY
+                if !lib.is_null() {
+                    break;
+                }
+            }
+            if lib.is_null() {
+                return Err("找不到系統 OpenSSL（libssl.so.3 / libssl.so.1.1）".into());
+            }
+            // ERR_* 在 libcrypto；dlsym 對 libssl handle 會搜其相依，找不到再開 libcrypto
+            let mut crypto: Ptr = std::ptr::null_mut();
+            macro_rules! sym {
+                ($name:literal, $ty:ty) => {{
+                    let cname = CString::new($name).unwrap();
+                    let mut p = dlsym(lib, cname.as_ptr());
+                    if p.is_null() {
+                        if crypto.is_null() {
+                            for n in ["libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.so"] {
+                                let cn = CString::new(n).unwrap();
+                                crypto = dlopen(cn.as_ptr(), 1);
+                                if !crypto.is_null() {
+                                    break;
+                                }
+                            }
+                        }
+                        if !crypto.is_null() {
+                            p = dlsym(crypto, cname.as_ptr());
+                        }
+                    }
+                    if p.is_null() {
+                        return Err(format!("系統 OpenSSL 缺少符號 {}", $name));
+                    }
+                    std::mem::transmute::<Ptr, $ty>(p)
+                }};
+            }
+            macro_rules! sym_opt {
+                ($name:literal, $ty:ty) => {{
+                    let cname = CString::new($name).unwrap();
+                    let p = dlsym(lib, cname.as_ptr());
+                    if p.is_null() {
+                        None
+                    } else {
+                        Some(std::mem::transmute::<Ptr, $ty>(p))
+                    }
+                }};
+            }
+            Ok(Api {
+                tls_client_method: sym!("TLS_client_method", unsafe extern "C" fn() -> Ptr),
+                ctx_new: sym!("SSL_CTX_new", unsafe extern "C" fn(Ptr) -> Ptr),
+                ctx_free: sym!("SSL_CTX_free", unsafe extern "C" fn(Ptr)),
+                ctx_set_default_verify_paths: sym!(
+                    "SSL_CTX_set_default_verify_paths",
+                    unsafe extern "C" fn(Ptr) -> c_int
+                ),
+                ctx_load_verify_locations: sym!(
+                    "SSL_CTX_load_verify_locations",
+                    unsafe extern "C" fn(Ptr, *const c_char, *const c_char) -> c_int
+                ),
+                ctx_set_verify: sym!(
+                    "SSL_CTX_set_verify",
+                    unsafe extern "C" fn(Ptr, c_int, Ptr)
+                ),
+                ctx_ctrl: sym!(
+                    "SSL_CTX_ctrl",
+                    unsafe extern "C" fn(Ptr, c_int, c_long, Ptr) -> c_long
+                ),
+                ssl_new: sym!("SSL_new", unsafe extern "C" fn(Ptr) -> Ptr),
+                ssl_free: sym!("SSL_free", unsafe extern "C" fn(Ptr)),
+                ssl_set_fd: sym!("SSL_set_fd", unsafe extern "C" fn(Ptr, c_int) -> c_int),
+                ssl_ctrl: sym!(
+                    "SSL_ctrl",
+                    unsafe extern "C" fn(Ptr, c_int, c_long, Ptr) -> c_long
+                ),
+                ssl_set1_host: sym!(
+                    "SSL_set1_host",
+                    unsafe extern "C" fn(Ptr, *const c_char) -> c_int
+                ),
+                ssl_set1_ip_asc: sym_opt!(
+                    "SSL_set1_ip_asc",
+                    unsafe extern "C" fn(Ptr, *const c_char) -> c_int
+                ),
+                ssl_set_hostflags: sym!(
+                    "SSL_set_hostflags",
+                    unsafe extern "C" fn(Ptr, u32)
+                ),
+                ssl_connect: sym!("SSL_connect", unsafe extern "C" fn(Ptr) -> c_int),
+                ssl_read: sym!(
+                    "SSL_read",
+                    unsafe extern "C" fn(Ptr, *mut c_void, c_int) -> c_int
+                ),
+                ssl_write: sym!(
+                    "SSL_write",
+                    unsafe extern "C" fn(Ptr, *const c_void, c_int) -> c_int
+                ),
+                ssl_shutdown: sym!("SSL_shutdown", unsafe extern "C" fn(Ptr) -> c_int),
+                ssl_get_error: sym!(
+                    "SSL_get_error",
+                    unsafe extern "C" fn(Ptr, c_int) -> c_int
+                ),
+                ssl_get_verify_result: sym!(
+                    "SSL_get_verify_result",
+                    unsafe extern "C" fn(Ptr) -> c_long
+                ),
+                err_get_error: sym!("ERR_get_error", unsafe extern "C" fn() -> std::ffi::c_ulong),
+                err_error_string_n: sym!(
+                    "ERR_error_string_n",
+                    unsafe extern "C" fn(std::ffi::c_ulong, *mut c_char, usize)
+                ),
+            })
+        }
+    }
+
+    fn api() -> Result<&'static Api, McpError> {
+        static API: OnceLock<Result<Api, String>> = OnceLock::new();
+        match API.get_or_init(load) {
+            Ok(a) => Ok(a),
+            Err(e) => Err(McpError::new(
+                "tls_unavailable",
+                format!("無法載入系統 TLS 函式庫：{}", e),
+                "安裝系統 OpenSSL 3（例如 openssl / libssl3 套件）後重試；或改用 stdio 包裝。在此之前 https:// MCP 不可用，不會降級明文。",
+            )),
+        }
+    }
+
+    fn err_detail(api: &Api) -> String {
+        unsafe {
+            let code = (api.err_get_error)();
+            if code == 0 {
+                return "無 OpenSSL 錯誤細節".into();
+            }
+            let mut buf = [0u8; 256];
+            (api.err_error_string_n)(code, buf.as_mut_ptr() as *mut c_char, buf.len());
+            let s = String::from_utf8_lossy(&buf);
+            s.trim_end_matches('\0').trim().to_string()
+        }
+    }
+
+    pub struct LinuxTls {
+        api: &'static Api,
+        ssl: Ptr,
+        ctx: Ptr,
+        _tcp: TcpStream,
+    }
+    // SSL 物件只在單一連線內使用，不跨執行緒共享（HttpConn 每次 post 新連線）
+    unsafe impl Send for LinuxTls {}
+
+    impl Drop for LinuxTls {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = (self.api.ssl_shutdown)(self.ssl);
+                (self.api.ssl_free)(self.ssl);
+                (self.api.ctx_free)(self.ctx);
+            }
+        }
+    }
+
+    impl Read for LinuxTls {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            let n = unsafe {
+                (self.api.ssl_read)(
+                    self.ssl,
+                    buf.as_mut_ptr() as *mut c_void,
+                    buf.len().min(i32::MAX as usize) as c_int,
+                )
+            };
+            if n > 0 {
+                return Ok(n as usize);
+            }
+            let e = unsafe { (self.api.ssl_get_error)(self.ssl, n) };
+            match e {
+                6 => Ok(0), // SSL_ERROR_ZERO_RETURN：對方正常關閉
+                // 對方直接關 TCP 未送 close_notify（常見於簡單 server）視為 EOF
+                5 if n == 0 => Ok(0),
+                1 if err_detail(self.api).contains("unexpected eof") => Ok(0),
+                2 | 3 => Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "TLS 讀取逾時（socket read timeout）",
+                )),
+                _ => Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionAborted,
+                    format!("TLS 讀取失敗：{}", err_detail(self.api)),
+                )),
+            }
+        }
+    }
+
+    impl Write for LinuxTls {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            let n = unsafe {
+                (self.api.ssl_write)(
+                    self.ssl,
+                    buf.as_ptr() as *const c_void,
+                    buf.len().min(i32::MAX as usize) as c_int,
+                )
+            };
+            if n > 0 {
+                Ok(n as usize)
+            } else {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionAborted,
+                    format!("TLS 寫入失敗：{}", err_detail(self.api)),
+                ))
+            }
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self._tcp.flush()
+        }
+    }
+
+    pub fn connect(tcp: TcpStream, opts: &TlsOptions) -> Result<LinuxTls, McpError> {
+        let api = api()?;
+        let ca_configured = opts.ca_file.is_some();
+        unsafe {
+            let ctx = (api.ctx_new)((api.tls_client_method)());
+            if ctx.is_null() {
+                return Err(tls_handshake_error(&opts.host, "SSL_CTX_new 失敗"));
+            }
+            // TLS 1.2 以上（SSL_CTRL_SET_MIN_PROTO_VERSION=123, TLS1_2=0x0303）
+            let _ = (api.ctx_ctrl)(ctx, 123, 0x0303, std::ptr::null_mut());
+            let cleanup = |ssl: Ptr| {
+                if !ssl.is_null() {
+                    (api.ssl_free)(ssl);
+                }
+                (api.ctx_free)(ctx);
+            };
+            if opts.insecure_skip_verify {
+                (api.ctx_set_verify)(ctx, 0, std::ptr::null_mut()); // SSL_VERIFY_NONE
+            } else {
+                (api.ctx_set_verify)(ctx, 0x01, std::ptr::null_mut()); // SSL_VERIFY_PEER
+                let sys_ok = (api.ctx_set_default_verify_paths)(ctx) == 1;
+                if !sys_ok && !ca_configured {
+                    cleanup(std::ptr::null_mut());
+                    return Err(McpError::new(
+                        "tls_unavailable",
+                        "找不到系統 CA 憑證庫，無法驗證 server 憑證".into(),
+                        "安裝 ca-certificates 套件，或在設定 ca_file 指向公司 CA。",
+                    ));
+                }
+                if let Some(ca) = &opts.ca_file {
+                    let cpath = CString::new(ca.to_string_lossy().as_bytes()).map_err(|_| {
+                        McpError::config(format!("ca_file 路徑含不合法字元：{}", ca.display()))
+                    })?;
+                    if (api.ctx_load_verify_locations)(ctx, cpath.as_ptr(), std::ptr::null())
+                        != 1
+                    {
+                        let detail = err_detail(api);
+                        cleanup(std::ptr::null_mut());
+                        return Err(McpError::new(
+                            "config",
+                            format!("ca_file 載入失敗（{}）：{}", ca.display(), detail),
+                            "確認檔案是 PEM 格式的 CA 憑證（可含多張鏈），不是 server 憑證或私鑰。",
+                        ));
+                    }
+                }
+            }
+            let ssl = (api.ssl_new)(ctx);
+            if ssl.is_null() {
+                cleanup(std::ptr::null_mut());
+                return Err(tls_handshake_error(&opts.host, "SSL_new 失敗"));
+            }
+            if (api.ssl_set_fd)(ssl, tcp.as_raw_fd()) != 1 {
+                cleanup(ssl);
+                return Err(tls_handshake_error(&opts.host, "SSL_set_fd 失敗"));
+            }
+            let is_ip = opts.host.parse::<std::net::IpAddr>().is_ok();
+            if let Ok(chost) = CString::new(opts.host.as_str()) {
+                if !is_ip {
+                    // SNI：SSL_CTRL_SET_TLSEXT_HOSTNAME=55, TLSEXT_NAMETYPE_host_name=0
+                    let _ = (api.ssl_ctrl)(ssl, 55, 0, chost.as_ptr() as Ptr);
+                }
+                if !opts.insecure_skip_verify {
+                    let _ = (api.ssl_set_hostflags)(ssl, 0x04); // NO_PARTIAL_WILDCARDS
+                    if is_ip {
+                        if let Some(set_ip) = api.ssl_set1_ip_asc {
+                            let _ = set_ip(ssl, chost.as_ptr());
+                        } else {
+                            let _ = (api.ssl_set1_host)(ssl, chost.as_ptr());
+                        }
+                    } else {
+                        let _ = (api.ssl_set1_host)(ssl, chost.as_ptr());
+                    }
+                }
+            }
+            if (api.ssl_connect)(ssl) != 1 {
+                let verify = (api.ssl_get_verify_result)(ssl);
+                let detail = err_detail(api);
+                cleanup(ssl);
+                if !opts.insecure_skip_verify {
+                    if let Some(e) =
+                        classify_openssl_verify_code(verify, &opts.host, ca_configured)
+                    {
+                        return Err(e);
+                    }
+                }
+                return Err(tls_handshake_error(&opts.host, &detail));
+            }
+            if !opts.insecure_skip_verify {
+                let verify = (api.ssl_get_verify_result)(ssl);
+                if let Some(e) = classify_openssl_verify_code(verify, &opts.host, ca_configured)
+                {
+                    cleanup(ssl);
+                    return Err(e);
+                }
+            }
+            Ok(LinuxTls { api, ssl, ctx, _tcp: tcp })
+        }
+    }
+}
+
+#[cfg(windows)]
+mod windows_tls {
+    //! Schannel client（secur32/crypt32 FFI）。系統憑證存放區自動驗證
+    //! （SCH_CRED_AUTO_CRED_VALIDATION，含主機名）；ca_file 的 PEM 憑證
+    //! 載入記憶體 root store 併用。未在 Windows 實機驗證（交叉編譯＋
+    //! 分類邏輯測試覆蓋），見 docs/mcp.zh-TW.md 誠實標示。
+    use super::*;
+    use std::ffi::c_void;
+
+    type SecStatus = i32;
+    const SEC_E_OK: SecStatus = 0;
+    const SEC_I_CONTINUE_NEEDED: SecStatus = 0x0009_0312;
+    const SEC_E_INCOMPLETE_MESSAGE: SecStatus = 0x8009_0318u32 as i32;
+    const SEC_I_CONTEXT_EXPIRED: SecStatus = 0x0009_0317;
+    const SEC_I_RENEGOTIATE: SecStatus = 0x0009_0321;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct SecHandle {
+        lower: usize,
+        upper: usize,
+    }
+    #[repr(C)]
+    struct SecBuffer {
+        cb: u32,
+        buffer_type: u32,
+        pv: *mut c_void,
+    }
+    #[repr(C)]
+    struct SecBufferDesc {
+        version: u32,
+        count: u32,
+        buffers: *mut SecBuffer,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct StreamSizes {
+        header: u32,
+        trailer: u32,
+        max_message: u32,
+        buffers: u32,
+        block: u32,
+    }
+    /// SCHANNEL_CRED（dwVersion=4）版面，依 schannel.h 欄位順序。
+    #[repr(C)]
+    struct SchannelCred {
+        version: u32,
+        creds_count: u32,
+        creds: *mut c_void,
+        root_store: *mut c_void,
+        mappers_count: u32,
+        mappers: *mut c_void,
+        supported_algs_count: u32,
+        supported_algs: *mut u32,
+        enabled_protocols: u32,
+        min_cipher_strength: u32,
+        max_cipher_strength: u32,
+        session_lifespan: u32,
+        flags: u32,
+    }
+
+    #[link(name = "secur32")]
+    extern "system" {
+        fn AcquireCredentialsHandleW(
+            principal: *const u16,
+            package: *const u16,
+            credential_use: u32,
+            logon_id: *mut c_void,
+            auth_data: *mut c_void,
+            get_key_fn: *mut c_void,
+            get_key_arg: *mut c_void,
+            credential: *mut SecHandle,
+            expiry: *mut i64,
+        ) -> SecStatus;
+        fn InitializeSecurityContextW(
+            credential: *const SecHandle,
+            context: *const SecHandle,
+            target_name: *const u16,
+            context_req: u32,
+            reserved1: u32,
+            target_data_rep: u32,
+            input: *const SecBufferDesc,
+            reserved2: u32,
+            new_context: *mut SecHandle,
+            output: *mut SecBufferDesc,
+            context_attr: *mut u32,
+            expiry: *mut i64,
+        ) -> SecStatus;
+        fn QueryContextAttributesW(
+            context: *const SecHandle,
+            attribute: u32,
+            buffer: *mut c_void,
+        ) -> SecStatus;
+        fn EncryptMessage(
+            context: *const SecHandle,
+            qop: u32,
+            message: *mut SecBufferDesc,
+            sequence: u32,
+        ) -> SecStatus;
+        fn DecryptMessage(
+            context: *const SecHandle,
+            message: *mut SecBufferDesc,
+            sequence: u32,
+            qop: *mut u32,
+        ) -> SecStatus;
+        fn DeleteSecurityContext(context: *const SecHandle) -> SecStatus;
+        fn FreeCredentialsHandle(credential: *const SecHandle) -> SecStatus;
+        fn FreeContextBuffer(buffer: *mut c_void) -> SecStatus;
+    }
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CertOpenStore(
+            provider: *const u8,
+            encoding: u32,
+            crypt_prov: usize,
+            flags: u32,
+            para: *const c_void,
+        ) -> *mut c_void;
+        fn CertAddEncodedCertificateToStore(
+            store: *mut c_void,
+            encoding: u32,
+            cert: *const u8,
+            len: u32,
+            disposition: u32,
+            context: *mut c_void,
+        ) -> i32;
+        fn CertCloseStore(store: *mut c_void, flags: u32) -> i32;
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn load_ca_store(path: &Path) -> Result<*mut c_void, McpError> {
+        let text = std::fs::read_to_string(path).map_err(|e| {
+            McpError::new(
+                "config",
+                format!("ca_file 讀不到（{}）：{}", path.display(), e),
+                "確認檔案存在且為公司 CA 的 PEM 憑證。",
+            )
+        })?;
+        let certs = parse_pem_certificates(&text);
+        if certs.is_empty() {
+            return Err(McpError::new(
+                "config",
+                format!("ca_file 內找不到 PEM 憑證區塊：{}", path.display()),
+                "確認檔案是 PEM 格式的 CA 憑證（可含多張鏈），不是 DER 或私鑰。",
+            ));
+        }
+        unsafe {
+            // CERT_STORE_PROV_MEMORY = (LPCSTR)2
+            let store = CertOpenStore(2usize as *const u8, 0, 0, 0, std::ptr::null());
+            if store.is_null() {
+                return Err(tls_handshake_error("", "CertOpenStore 失敗"));
+            }
+            for der in &certs {
+                // X509_ASN_ENCODING|PKCS_7_ASN_ENCODING, CERT_STORE_ADD_ALWAYS=4
+                let ok = CertAddEncodedCertificateToStore(
+                    store,
+                    0x0001_0001,
+                    der.as_ptr(),
+                    der.len() as u32,
+                    4,
+                    std::ptr::null_mut(),
+                );
+                if ok == 0 {
+                    CertCloseStore(store, 0);
+                    return Err(McpError::new(
+                        "config",
+                        format!("ca_file 憑證載入 Windows 存放區失敗：{}", path.display()),
+                        "確認 PEM 內容完整未截斷；或請 IT 把公司 CA 裝進 Windows 受信任根憑證存放區後移除 ca_file。",
+                    ));
+                }
+            }
+            Ok(store)
+        }
+    }
+
+    pub struct SchannelTls {
+        tcp: TcpStream,
+        cred: SecHandle,
+        ctxt: SecHandle,
+        sizes: StreamSizes,
+        root_store: *mut c_void,
+        enc_leftover: Vec<u8>,
+        plain: Vec<u8>,
+        plain_pos: usize,
+        eof: bool,
+    }
+    unsafe impl Send for SchannelTls {}
+
+    impl Drop for SchannelTls {
+        fn drop(&mut self) {
+            unsafe {
+                DeleteSecurityContext(&self.ctxt);
+                FreeCredentialsHandle(&self.cred);
+                if !self.root_store.is_null() {
+                    CertCloseStore(self.root_store, 0);
+                }
+            }
+        }
+    }
+
+    impl SchannelTls {
+        fn fill_plain(&mut self) -> std::io::Result<()> {
+            loop {
+                if !self.enc_leftover.is_empty() {
+                    let mut buffers = [
+                        SecBuffer { cb: self.enc_leftover.len() as u32, buffer_type: 1, pv: self.enc_leftover.as_mut_ptr() as *mut c_void },
+                        SecBuffer { cb: 0, buffer_type: 0, pv: std::ptr::null_mut() },
+                        SecBuffer { cb: 0, buffer_type: 0, pv: std::ptr::null_mut() },
+                        SecBuffer { cb: 0, buffer_type: 0, pv: std::ptr::null_mut() },
+                    ];
+                    let mut desc = SecBufferDesc { version: 0, count: 4, buffers: buffers.as_mut_ptr() };
+                    let status = unsafe { DecryptMessage(&self.ctxt, &mut desc, 0, std::ptr::null_mut()) };
+                    if status == SEC_E_OK {
+                        let base = self.enc_leftover.as_ptr() as usize;
+                        let mut plain = Vec::new();
+                        let mut extra: Vec<u8> = Vec::new();
+                        for b in &buffers {
+                            if b.cb == 0 || b.pv.is_null() {
+                                continue;
+                            }
+                            let off = (b.pv as usize).saturating_sub(base);
+                            let slice = &self.enc_leftover[off..(off + b.cb as usize).min(self.enc_leftover.len())];
+                            if b.buffer_type == 1 {
+                                plain.extend_from_slice(slice);
+                            } else if b.buffer_type == 5 {
+                                extra.extend_from_slice(slice);
+                            }
+                        }
+                        self.plain = plain;
+                        self.plain_pos = 0;
+                        self.enc_leftover = extra;
+                        if !self.plain.is_empty() {
+                            return Ok(());
+                        }
+                        continue;
+                    }
+                    if status == SEC_I_CONTEXT_EXPIRED {
+                        self.eof = true;
+                        return Ok(());
+                    }
+                    if status == SEC_I_RENEGOTIATE {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::Unsupported,
+                            "server 要求 TLS 重新協商（renegotiation），Schannel 路徑未支援；請改用 stdio 包裝或回報此 server",
+                        ));
+                    }
+                    if status != SEC_E_INCOMPLETE_MESSAGE {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::ConnectionAborted,
+                            format!("TLS 解密失敗（Schannel status 0x{:08X}）", status as u32),
+                        ));
+                    }
+                    // INCOMPLETE：往下讀更多
+                }
+                let mut chunk = [0u8; 16384];
+                match self.tcp.read(&mut chunk) {
+                    Ok(0) => {
+                        self.eof = true;
+                        return Ok(());
+                    }
+                    Ok(n) => self.enc_leftover.extend_from_slice(&chunk[..n]),
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+    }
+
+    impl Read for SchannelTls {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            while self.plain_pos >= self.plain.len() {
+                if self.eof {
+                    return Ok(0);
+                }
+                self.fill_plain()?;
+                if self.plain_pos >= self.plain.len() && self.eof {
+                    return Ok(0);
+                }
+            }
+            let n = (self.plain.len() - self.plain_pos).min(buf.len());
+            buf[..n].copy_from_slice(&self.plain[self.plain_pos..self.plain_pos + n]);
+            self.plain_pos += n;
+            Ok(n)
+        }
+    }
+
+    impl Write for SchannelTls {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            let max = (self.sizes.max_message as usize).max(1);
+            let n = buf.len().min(max);
+            let total = self.sizes.header as usize + n + self.sizes.trailer as usize;
+            let mut data = vec![0u8; total];
+            data[self.sizes.header as usize..self.sizes.header as usize + n]
+                .copy_from_slice(&buf[..n]);
+            let mut buffers = [
+                SecBuffer { cb: self.sizes.header, buffer_type: 7, pv: data.as_mut_ptr() as *mut c_void },
+                SecBuffer { cb: n as u32, buffer_type: 1, pv: unsafe { data.as_mut_ptr().add(self.sizes.header as usize) } as *mut c_void },
+                SecBuffer { cb: self.sizes.trailer, buffer_type: 8, pv: unsafe { data.as_mut_ptr().add(self.sizes.header as usize + n) } as *mut c_void },
+                SecBuffer { cb: 0, buffer_type: 0, pv: std::ptr::null_mut() },
+            ];
+            let mut desc = SecBufferDesc { version: 0, count: 4, buffers: buffers.as_mut_ptr() };
+            let status = unsafe { EncryptMessage(&self.ctxt, 0, &mut desc, 0) };
+            if status != SEC_E_OK {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionAborted,
+                    format!("TLS 加密失敗（Schannel status 0x{:08X}）", status as u32),
+                ));
+            }
+            let out_len: usize = buffers.iter().map(|b| b.cb as usize).sum();
+            self.tcp.write_all(&data[..out_len.min(data.len())])?;
+            Ok(n)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.tcp.flush()
+        }
+    }
+
+    pub fn connect(mut tcp: TcpStream, opts: &TlsOptions) -> Result<SchannelTls, McpError> {
+        let ca_configured = opts.ca_file.is_some();
+        let root_store = match &opts.ca_file {
+            Some(p) => load_ca_store(p)?,
+            None => std::ptr::null_mut(),
+        };
+        let cleanup_store = |store: *mut c_void| unsafe {
+            if !store.is_null() {
+                CertCloseStore(store, 0);
+            }
+        };
+        // SCH_CRED_* flags
+        let cred_flags: u32 = if opts.insecure_skip_verify {
+            0x0000_0008 | 0x0000_0004 // MANUAL_CRED_VALIDATION | NO_SERVERNAME_CHECK
+        } else {
+            0x0000_0020 // AUTO_CRED_VALIDATION（系統存放區＋root store、含主機名）
+        };
+        let package = wide("Microsoft Unified Security Protocol Provider");
+        let target = wide(&opts.host);
+        // 先試 TLS1.2+1.3，舊 Windows 不認 1.3 位元時退回只 1.2
+        let mut cred_handle = SecHandle::default();
+        let mut acquired: Option<SecStatus> = None;
+        for protocols in [0x0000_0800u32 | 0x0000_2000, 0x0000_0800] {
+            let mut cred = SchannelCred {
+                version: 4, // SCHANNEL_CRED_VERSION
+                creds_count: 0,
+                creds: std::ptr::null_mut(),
+                root_store,
+                mappers_count: 0,
+                mappers: std::ptr::null_mut(),
+                supported_algs_count: 0,
+                supported_algs: std::ptr::null_mut(),
+                enabled_protocols: protocols,
+                min_cipher_strength: 0,
+                max_cipher_strength: 0,
+                session_lifespan: 0,
+                flags: cred_flags,
+            };
+            let mut expiry: i64 = 0;
+            let status = unsafe {
+                AcquireCredentialsHandleW(
+                    std::ptr::null(),
+                    package.as_ptr(),
+                    2, // SECPKG_CRED_OUTBOUND
+                    std::ptr::null_mut(),
+                    &mut cred as *mut SchannelCred as *mut c_void,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    &mut cred_handle,
+                    &mut expiry,
+                )
+            };
+            acquired = Some(status);
+            if status == SEC_E_OK {
+                break;
+            }
+        }
+        if acquired != Some(SEC_E_OK) {
+            cleanup_store(root_store);
+            return Err(classify_windows_tls_status(
+                acquired.unwrap_or(-1) as u32,
+                &opts.host,
+                ca_configured,
+            ));
+        }
+        // ISC_REQ_STREAM|CONFIDENTIALITY|REPLAY|SEQUENCE|ALLOCATE_MEMORY|EXTENDED_ERROR
+        let mut isc_flags: u32 = 0x8000 | 0x10 | 0x04 | 0x08 | 0x100 | 0x4000;
+        if opts.insecure_skip_verify {
+            isc_flags |= 0x0008_0000; // ISC_REQ_MANUAL_CRED_VALIDATION
+        }
+        let mut ctxt = SecHandle::default();
+        let mut first = true;
+        let mut in_buf: Vec<u8> = Vec::new();
+        let handshake = |tcp: &mut TcpStream,
+                         ctxt: &mut SecHandle,
+                         first: &mut bool,
+                         in_buf: &mut Vec<u8>|
+         -> Result<(), McpError> {
+            loop {
+                let mut out_buf = SecBuffer { cb: 0, buffer_type: 2, pv: std::ptr::null_mut() };
+                let mut out_desc = SecBufferDesc { version: 0, count: 1, buffers: &mut out_buf };
+                let mut in_sec = SecBuffer {
+                    cb: in_buf.len() as u32,
+                    buffer_type: 2,
+                    pv: if in_buf.is_empty() { std::ptr::null_mut() } else { in_buf.as_mut_ptr() as *mut c_void },
+                };
+                let in_desc = SecBufferDesc { version: 0, count: 1, buffers: &mut in_sec };
+                let mut attrs: u32 = 0;
+                let mut expiry: i64 = 0;
+                let status = unsafe {
+                    InitializeSecurityContextW(
+                        &cred_handle,
+                        if *first { std::ptr::null() } else { &*ctxt },
+                        target.as_ptr(),
+                        isc_flags,
+                        0,
+                        0x10, // SECURITY_NATIVE_DREP
+                        if *first { std::ptr::null() } else { &in_desc },
+                        0,
+                        ctxt,
+                        &mut out_desc,
+                        &mut attrs,
+                        &mut expiry,
+                    )
+                };
+                *first = false;
+                if out_buf.cb > 0 && !out_buf.pv.is_null() {
+                    let token = unsafe {
+                        std::slice::from_raw_parts(out_buf.pv as *const u8, out_buf.cb as usize)
+                    }
+                    .to_vec();
+                    unsafe { FreeContextBuffer(out_buf.pv) };
+                    tcp.write_all(&token).map_err(|e| {
+                        McpError::new("connect", format!("送出 TLS 握手資料失敗：{}", e), "確認網路與 server 狀態後重試。")
+                    })?;
+                }
+                match status {
+                    SEC_E_OK => return Ok(()),
+                    SEC_I_CONTINUE_NEEDED => {
+                        in_buf.clear();
+                        let mut chunk = [0u8; 16384];
+                        match tcp.read(&mut chunk) {
+                            Ok(0) => {
+                                return Err(tls_handshake_error(
+                                    &opts.host,
+                                    "server 在握手完成前中斷連線",
+                                ))
+                            }
+                            Ok(n) => in_buf.extend_from_slice(&chunk[..n]),
+                            Err(e) => {
+                                return Err(McpError::new(
+                                    "connect",
+                                    format!("讀取 TLS 握手資料失敗：{}", e),
+                                    "確認網路與 server 狀態；逾時可調高 timeoutSecs。",
+                                ))
+                            }
+                        }
+                    }
+                    SEC_E_INCOMPLETE_MESSAGE => {
+                        let mut chunk = [0u8; 16384];
+                        match tcp.read(&mut chunk) {
+                            Ok(0) => {
+                                return Err(tls_handshake_error(
+                                    &opts.host,
+                                    "server 在握手完成前中斷連線",
+                                ))
+                            }
+                            Ok(n) => in_buf.extend_from_slice(&chunk[..n]),
+                            Err(e) => {
+                                return Err(McpError::new(
+                                    "connect",
+                                    format!("讀取 TLS 握手資料失敗：{}", e),
+                                    "確認網路與 server 狀態；逾時可調高 timeoutSecs。",
+                                ))
+                            }
+                        }
+                    }
+                    other => {
+                        return Err(classify_windows_tls_status(
+                            other as u32,
+                            &opts.host,
+                            ca_configured,
+                        ))
+                    }
+                }
+            }
+        };
+        if let Err(e) = handshake(&mut tcp, &mut ctxt, &mut first, &mut in_buf) {
+            unsafe {
+                if !first {
+                    DeleteSecurityContext(&ctxt);
+                }
+                FreeCredentialsHandle(&cred_handle);
+            }
+            cleanup_store(root_store);
+            return Err(e);
+        }
+        let mut sizes = StreamSizes::default();
+        let status = unsafe {
+            QueryContextAttributesW(&ctxt, 4, &mut sizes as *mut StreamSizes as *mut c_void)
+        };
+        if status != SEC_E_OK {
+            unsafe {
+                DeleteSecurityContext(&ctxt);
+                FreeCredentialsHandle(&cred_handle);
+            }
+            cleanup_store(root_store);
+            return Err(classify_windows_tls_status(status as u32, &opts.host, ca_configured));
+        }
+        Ok(SchannelTls {
+            tcp,
+            cred: cred_handle,
+            ctxt,
+            sizes,
+            root_store,
+            enc_leftover: Vec::new(),
+            plain: Vec::new(),
+            plain_pos: 0,
+            eof: false,
+        })
+    }
+}
+
 // ---- Streamable HTTP ----
 
 struct HttpConn {
     host: String,
     port: u16,
     path: String,
+    tls: bool,
+    ca_file: Option<PathBuf>,
+    tls_insecure_skip_verify: bool,
     headers: Vec<(String, String)>,
     session_id: Mutex<Option<String>>,
     protocol_version: Mutex<String>,
     next_id: AtomicI64,
 }
 
-fn parse_http_url(url: &str) -> Result<(String, u16, String), McpError> {
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedUrl {
+    pub tls: bool,
+    pub host: String,
+    pub port: u16,
+    pub path: String,
+}
+
+/// 解析 MCP http/https URL（支援 IPv6 [::1]:port；不支援 userinfo）。
+pub fn parse_mcp_url(url: &str) -> Result<ParsedUrl, McpError> {
     let url = expand_vars(url)?;
-    if url.starts_with("https://") {
-        return Err(McpError::new(
-            "https_unsupported",
-            format!("v0.3 的手寫 HTTP client 不支援 HTTPS：{}", url),
-            "公司內網若只有 HTTPS：先用 stdio 方式在本機跑 MCP server，或請內網管理員開 http 埠；TLS 支援在後續版本評估。",
-        ));
-    }
-    let rest = url.strip_prefix("http://").ok_or_else(|| {
-        McpError::config(format!("MCP URL 必須以 http:// 開頭：{}", url))
-    })?;
+    let (tls, rest) = if let Some(r) = url.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = url.strip_prefix("http://") {
+        (false, r)
+    } else {
+        return Err(McpError::config(format!(
+            "MCP URL 必須以 http:// 或 https:// 開頭：{}",
+            url
+        )));
+    };
     let (authority, path) = match rest.find('/') {
         Some(i) => (&rest[..i], rest[i..].to_string()),
         None => (rest, "/mcp".to_string()),
     };
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) => {
-            (h.to_string(), p.parse::<u16>().unwrap_or(80))
+    if authority.contains('@') {
+        return Err(McpError::config(
+            "MCP URL 不支援 userinfo（user:pass@）；認證請放 headers 並用 $VAR 引用。".into(),
+        ));
+    }
+    let default_port = if tls { 443 } else { 80 };
+    let (host, port) = if let Some(stripped) = authority.strip_prefix('[') {
+        // IPv6 literal
+        let Some(close) = stripped.find(']') else {
+            return Err(McpError::config(format!("MCP URL IPv6 格式錯誤：{}", url)));
+        };
+        let host = stripped[..close].to_string();
+        let tail = &stripped[close + 1..];
+        let port = if let Some(p) = tail.strip_prefix(':') {
+            p.parse::<u16>().map_err(|_| McpError::config(format!("MCP URL 埠錯誤：{}", url)))?
+        } else if tail.is_empty() {
+            default_port
+        } else {
+            return Err(McpError::config(format!("MCP URL 格式錯誤：{}", url)));
+        };
+        (host, port)
+    } else {
+        match authority.rsplit_once(':') {
+            Some((h, p)) if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => (
+                h.to_string(),
+                p.parse::<u16>()
+                    .map_err(|_| McpError::config(format!("MCP URL 埠錯誤：{}", url)))?,
+            ),
+            _ => (authority.to_string(), default_port),
         }
-        _ => (authority.to_string(), 80),
     };
     if host.is_empty() {
         return Err(McpError::config(format!("MCP URL 缺少主機：{}", url)));
     }
-    Ok((host, port, path))
+    Ok(ParsedUrl { tls, host, port, path })
+}
+
+enum AnyStream {
+    Plain(TcpStream),
+    Tls(Box<TlsStream>),
+}
+impl Read for AnyStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            AnyStream::Plain(s) => s.read(buf),
+            AnyStream::Tls(s) => s.read(buf),
+        }
+    }
+}
+impl Write for AnyStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            AnyStream::Plain(s) => s.write(buf),
+            AnyStream::Tls(s) => s.write(buf),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            AnyStream::Plain(s) => s.flush(),
+            AnyStream::Tls(s) => s.flush(),
+        }
+    }
 }
 
 impl HttpConn {
-    fn new(cfg: &ServerCfg) -> Result<HttpConn, McpError> {
-        let (host, port, path) = parse_http_url(&cfg.url)?;
+    fn new(cfg: &ServerCfg, home: &Path) -> Result<HttpConn, McpError> {
+        let parsed = parse_mcp_url(&cfg.url)?;
         let mut headers = Vec::new();
         for (k, v) in &cfg.headers {
             headers.push((k.clone(), expand_vars(v)?));
         }
+        let ca_file = if cfg.ca_file.trim().is_empty() {
+            None
+        } else {
+            let raw = expand_vars(cfg.ca_file.trim())?;
+            let path = PathBuf::from(&raw);
+            Some(if path.is_absolute() { path } else { home.join(path) })
+        };
         Ok(HttpConn {
-            host,
-            port,
-            path,
+            host: parsed.host,
+            port: parsed.port,
+            path: parsed.path,
+            tls: parsed.tls,
+            ca_file,
+            tls_insecure_skip_verify: cfg.tls_insecure_skip_verify,
             headers,
             session_id: Mutex::new(None),
             protocol_version: Mutex::new(PROTOCOL_VERSION.into()),
@@ -685,35 +2031,73 @@ impl HttpConn {
 
     /// POST 一則 JSON-RPC；通知回 Ok(None)
     fn post(&self, payload: &Value, timeout: Duration) -> Result<Option<Value>, McpError> {
-        let addr = format!("{}:{}", self.host, self.port);
-        let sock = addr
+        let host_header = if self.host.contains(':') {
+            format!("[{}]:{}", self.host, self.port)
+        } else {
+            format!("{}:{}", self.host, self.port)
+        };
+        let addrs: Vec<std::net::SocketAddr> = (self.host.as_str(), self.port)
             .to_socket_addrs()
             .map_err(|e| {
                 McpError::new(
                     "connect",
-                    format!("無法解析 MCP 主機 {}：{}", addr, e),
+                    format!("無法解析 MCP 主機 {}：{}", host_header, e),
                     "確認公司內網 DNS / 主機名稱正確，且這台機器在公司網路內。",
                 )
             })?
-            .next()
-            .ok_or_else(|| {
-                McpError::new("connect", format!("找不到 MCP 主機 {}", addr), "確認主機名稱與網路。")
-            })?;
-        let mut stream = TcpStream::connect_timeout(&sock, timeout).map_err(|e| {
-            let kind = if e.kind() == std::io::ErrorKind::TimedOut { "timeout" } else { "connect" };
-            McpError::new(
-                kind,
-                format!("連不上 MCP server {}：{}", addr, e),
-                "確認 server 有啟動、埠正確、防火牆/內網路由可達。",
-            )
-        })?;
-        let _ = stream.set_read_timeout(Some(timeout));
-        let _ = stream.set_write_timeout(Some(timeout));
+            .collect();
+        if addrs.is_empty() {
+            return Err(McpError::new(
+                "connect",
+                format!("找不到 MCP 主機 {}", host_header),
+                "確認主機名稱與網路。",
+            ));
+        }
+        // 逐一試所有解析位址（例如 localhost 同時有 ::1 與 127.0.0.1）
+        let mut last_err: Option<std::io::Error> = None;
+        let mut tcp: Option<TcpStream> = None;
+        for sock in &addrs {
+            match TcpStream::connect_timeout(sock, timeout) {
+                Ok(s) => {
+                    tcp = Some(s);
+                    break;
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+        let tcp = match tcp {
+            Some(s) => s,
+            None => {
+                let e = last_err.unwrap();
+                let kind = if e.kind() == std::io::ErrorKind::TimedOut {
+                    "timeout"
+                } else {
+                    "connect"
+                };
+                return Err(McpError::new(
+                    kind,
+                    format!("連不上 MCP server {}：{}", host_header, e),
+                    "確認 server 有啟動、埠正確、防火牆/內網路由可達。HTTPS 連不上時先確認埠是 TLS 埠（不是把 https 指到 http 埠）。",
+                ));
+            }
+        };
+        let _ = tcp.set_read_timeout(Some(timeout));
+        let _ = tcp.set_write_timeout(Some(timeout));
+        let mut stream: AnyStream = if self.tls {
+            let opts = TlsOptions {
+                host: self.host.clone(),
+                ca_file: self.ca_file.clone(),
+                insecure_skip_verify: self.tls_insecure_skip_verify,
+            };
+            AnyStream::Tls(Box::new(connect_tls(tcp, &opts)?))
+        } else {
+            AnyStream::Plain(tcp)
+        };
         let body = payload.to_string();
         let mut req = format!(
             "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n",
             self.path,
-            addr,
+            host_header,
             body.len()
         );
         if let Some(sid) = self.session_id.lock().unwrap().clone() {
@@ -929,6 +2313,20 @@ impl Conn {
     }
 }
 
+/// TLS 狀態摘要（UI/doctor 用；不含任何密鑰）
+pub fn tls_status_json(cfg: &ServerCfg) -> Value {
+    let https = cfg.url.trim().starts_with("https://");
+    json!({
+        "https": https,
+        "backend": if https { tls_backend_name() } else { "" },
+        "caFile": cfg.ca_file,
+        "insecureSkipVerify": cfg.tls_insecure_skip_verify,
+        "warning": if https && cfg.tls_insecure_skip_verify {
+            "⚠ TLS 憑證驗證已跳過：無法確認連到的是真 server，中間人可竊聽/竄改。只供除錯，請改設 ca_file。"
+        } else { "" },
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Manager：連線池 + 狀態 + 工具清單快取
 // ---------------------------------------------------------------------------
@@ -939,6 +2337,7 @@ pub struct ServerStatus {
     pub detail: String,
     pub tools: Vec<Value>,
     pub server_info: Value,
+    pub capabilities: Value,
     pub protocol_version: String,
     pub stderr_tail: String,
 }
@@ -976,6 +2375,14 @@ impl McpManager {
     }
 
     fn connect(&self, cfg: &ServerCfg, force: bool) -> Result<Arc<Conn>, McpError> {
+        if !cfg.unsupported_tls.is_empty() {
+            return Err(McpError::new(
+                "tls_unsupported",
+                format!("MCP server「{}」設定含未支援的 TLS 欄位：{}",
+                    cfg.name, cfg.unsupported_tls.join("、")),
+                TLS_UNSUPPORTED_NOTE,
+            ));
+        }
         if !force {
             if let Some(c) = self.conns.lock().unwrap().get(&cfg.name).cloned() {
                 if c.alive() {
@@ -987,7 +2394,7 @@ impl McpManager {
             old.kill();
         }
         let conn = if cfg.transport() == "http" {
-            Conn::Http(HttpConn::new(cfg)?)
+            Conn::Http(HttpConn::new(cfg, &self.home)?)
         } else {
             Conn::Stdio(StdioConn::spawn(cfg)?)
         };
@@ -1008,6 +2415,7 @@ impl McpManager {
             let mut st = self.status.lock().unwrap();
             let entry = st.entry(cfg.name.clone()).or_default();
             entry.server_info = init.get("serverInfo").cloned().unwrap_or(json!(null));
+            entry.capabilities = init.get("capabilities").cloned().unwrap_or(json!({}));
             entry.protocol_version = negotiated;
         }
         let conn = Arc::new(conn);
@@ -1074,17 +2482,28 @@ impl McpManager {
         }) {
             Ok((conn, tools)) => {
                 let decorated = self.decorate_tools(&cfg, &tools);
-                let (server_info, pv) = {
+                let (server_info, pv, capabilities) = {
                     let mut st = self.status.lock().unwrap();
                     let entry = st.entry(cfg.name.clone()).or_default();
                     entry.state = "connected".into();
                     entry.detail = format!("已連接，{} 個工具", tools.len());
+                    if cfg.tls_insecure_skip_verify && cfg.url.trim().starts_with("https://") {
+                        entry.detail.push_str("；⚠ TLS 憑證驗證已跳過（tlsInsecureSkipVerify），連線身分未驗證");
+                    }
                     entry.tools = tools;
                     entry.stderr_tail = conn.stderr_tail();
-                    (entry.server_info.clone(), entry.protocol_version.clone())
+                    (
+                        entry.server_info.clone(),
+                        entry.protocol_version.clone(),
+                        entry.capabilities.clone(),
+                    )
                 };
                 json!({"ok": true, "server": cfg.name, "serverInfo": server_info,
-                       "protocolVersion": pv, "tools": decorated})
+                       "protocolVersion": pv, "tools": decorated,
+                       "capabilities": capabilities,
+                       "resourcesSupported": capabilities.get("resources").is_some(),
+                       "promptsSupported": capabilities.get("prompts").is_some(),
+                       "tls": tls_status_json(&cfg)})
             }
             Err(e) => {
                 let tail = self
@@ -1176,6 +2595,158 @@ impl McpManager {
         }
     }
 
+
+    /// resources/prompts 操作權限：預設 allow（唯讀），可用 toolPermissions
+    /// 以操作名覆寫（"resources/list"、"resources/read"、"prompts/list"、
+    /// "prompts/get"，或群組鍵 "resources"/"prompts"）設 ask/deny。
+    pub fn capability_permission(cfg: &ServerCfg, op: &str) -> String {
+        let group = op.split('/').next().unwrap_or(op);
+        for key in [op, group] {
+            if let Some(p) = cfg.tool_permissions.get(key) {
+                let p = p.to_lowercase();
+                if ["allow", "ask", "deny"].contains(&p.as_str()) {
+                    return p;
+                }
+            }
+        }
+        "allow".into()
+    }
+
+    /// 權限閘門前置檢查（app 層 ask 卡用）：deny 與背景 ask/未開放背景
+    /// 直接 Err；回傳 "allow" 或 "ask"（ask 時 app 須跳核准卡後才呼叫 raw）。
+    pub fn check_capability(
+        &self,
+        cfg: &ServerCfg,
+        op: &str,
+        background: bool,
+    ) -> Result<String, McpError> {
+        if background && !cfg.allow_background {
+            return Err(McpError::new(
+                "background_denied",
+                format!("MCP server「{}」未開放背景排程使用", cfg.name),
+                "在 MCP 管理頁開啟「背景排程可用」才允許排程/子代理呼叫。",
+            ));
+        }
+        let perm = Self::capability_permission(cfg, op);
+        match perm.as_str() {
+            "deny" => Err(McpError::new(
+                "denied",
+                format!("{}.{} 權限為 deny，已阻擋", cfg.name, op),
+                "到 MCP 管理頁調整 toolPermissions 後再試。",
+            )),
+            "ask" if background => Err(McpError::new(
+                "background_denied",
+                format!("{}.{} 需要核准，背景任務不能跳核准卡，已阻擋", cfg.name, op),
+                "在主對話手動執行，或把該操作權限改為 allow（請評估風險）。",
+            )),
+            _ => Ok(perm),
+        }
+    }
+
+    fn unsupported_rewrite(&self, cfg: &ServerCfg, op: &str, e: McpError) -> McpError {
+        if e.kind == "unsupported" {
+            McpError::new(
+                "unsupported",
+                format!("MCP server「{}」不支援 {}（未提供此能力）", cfg.name, op),
+                "此 server 只提供部分能力（常見只有 tools）；改用它有提供的功能，或確認 server 版本/設定有開啟此能力。",
+            )
+        } else {
+            e
+        }
+    }
+
+    fn paged_list(
+        &self,
+        cfg: &ServerCfg,
+        method: &str,
+        key: &str,
+    ) -> Result<Vec<Value>, McpError> {
+        let conn = self.connect(cfg, false)?;
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let params = match &cursor {
+                Some(c) => json!({"cursor": c}),
+                None => json!({}),
+            };
+            let result = conn
+                .request(method, params, cfg.timeout())
+                .map_err(|e| self.unsupported_rewrite(cfg, method, e))?;
+            if let Some(arr) = result[key].as_array() {
+                out.extend(arr.iter().cloned());
+            }
+            cursor = result["nextCursor"].as_str().map(|s| s.to_string());
+            if cursor.is_none() || out.len() > 1000 {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// resources/list（+ templates 最佳努力附帶）。deny 權限直接擋。
+    pub fn resources(&self, name: &str) -> Result<Value, McpError> {
+        let cfg = self.find(name)?;
+        self.check_capability(&cfg, "resources/list", false)?;
+        let resources = self.paged_list(&cfg, "resources/list", "resources")?;
+        // templates 不支援不算錯誤（誠實附空清單＋標示）
+        let (templates, templates_supported) =
+            match self.paged_list(&cfg, "resources/templates/list", "resourceTemplates") {
+                Ok(t) => (t, true),
+                Err(e) if e.kind == "unsupported" => (vec![], false),
+                Err(e) => return Err(e),
+            };
+        Ok(json!({"ok": true, "server": cfg.name, "resources": resources,
+                  "resourceTemplates": templates,
+                  "resourceTemplatesSupported": templates_supported}))
+    }
+
+    /// resources/read 原始呼叫（deny 擋；ask/背景由 app 先 check_capability）。
+    pub fn resource_read_raw(&self, cfg: &ServerCfg, uri: &str) -> Result<Value, McpError> {
+        self.check_capability(cfg, "resources/read", false)?;
+        if uri.trim().is_empty() {
+            return Err(McpError::config("resources/read 需要 uri".into()));
+        }
+        let conn = self.connect(cfg, false)?;
+        let result = conn
+            .request("resources/read", json!({"uri": uri}), cfg.timeout())
+            .map_err(|e| self.unsupported_rewrite(cfg, "resources/read", e))?;
+        let (result, truncated) = truncate_deep(result, cfg.result_limit_chars);
+        Ok(json!({"ok": true, "server": cfg.name, "uri": uri,
+                  "result": result, "truncated": truncated}))
+    }
+
+    /// prompts/list。deny 權限直接擋。
+    pub fn prompts(&self, name: &str) -> Result<Value, McpError> {
+        let cfg = self.find(name)?;
+        self.check_capability(&cfg, "prompts/list", false)?;
+        let prompts = self.paged_list(&cfg, "prompts/list", "prompts")?;
+        Ok(json!({"ok": true, "server": cfg.name, "prompts": prompts}))
+    }
+
+    /// prompts/get 原始呼叫（deny 擋；ask/背景由 app 先 check_capability）。
+    pub fn prompt_get_raw(
+        &self,
+        cfg: &ServerCfg,
+        prompt: &str,
+        arguments: Value,
+    ) -> Result<Value, McpError> {
+        self.check_capability(cfg, "prompts/get", false)?;
+        if prompt.trim().is_empty() {
+            return Err(McpError::config("prompts/get 需要 prompt 名稱".into()));
+        }
+        let conn = self.connect(cfg, false)?;
+        let result = conn
+            .request(
+                "prompts/get",
+                json!({"name": prompt, "arguments": arguments}),
+                cfg.timeout(),
+            )
+            .map_err(|e| self.unsupported_rewrite(cfg, "prompts/get", e))?;
+        let (result, truncated) = truncate_deep(result, cfg.result_limit_chars);
+        Ok(json!({"ok": true, "server": cfg.name, "prompt": prompt,
+                  "result": result, "truncated": truncated}))
+    }
+
     /// UI 列表 JSON（含狀態與快取工具）
     pub fn list_json(&self) -> Value {
         let path = config_path(&self.home);
@@ -1204,6 +2775,11 @@ impl McpManager {
                         v["tools"] = json!(tools);
                         v["serverInfo"] =
                             s.map(|x| x.server_info.clone()).unwrap_or(json!(null));
+                        let caps = s.map(|x| x.capabilities.clone()).unwrap_or(json!({}));
+                        v["resourcesSupported"] = json!(caps.get("resources").is_some());
+                        v["promptsSupported"] = json!(caps.get("prompts").is_some());
+                        v["capabilities"] = caps;
+                        v["tls"] = tls_status_json(cfg);
                         v["protocolVersion"] =
                             json!(s.map(|x| x.protocol_version.clone()).unwrap_or_default());
                         v["stderrTail"] =
@@ -1236,10 +2812,13 @@ impl McpManager {
                           else { s.map(|x| x.state.as_str()).filter(|x| !x.is_empty()).unwrap_or("unknown") },
                 "toolCount": s.map(|x| x.tools.len()).unwrap_or(0),
                 "detail": s.map(|x| x.detail.clone()).unwrap_or_default(),
+                "resourcesSupported": s.map(|x| x.capabilities.get("resources").is_some()).unwrap_or(false),
+                "promptsSupported": s.map(|x| x.capabilities.get("prompts").is_some()).unwrap_or(false),
+                "tls": tls_status_json(cfg),
             }));
         }
         json!({"configPath": config_path(&self.home).display().to_string(),
-               "exists": exists, "servers": rows})
+               "exists": exists, "tlsBackend": tls_backend_name(), "servers": rows})
     }
 }
 
@@ -1396,9 +2975,16 @@ mod tests {
     }
 
     #[test]
-    fn https_rejected_honestly() {
-        let err = parse_http_url("https://gitlab-mcp.intra/mcp").unwrap_err();
-        assert_eq!(err.kind, "https_unsupported");
+    fn https_url_parsed() {
+        let u = parse_mcp_url("https://gitlab-mcp.intra/mcp").unwrap();
+        assert!(u.tls);
+        assert_eq!(u.port, 443);
+        assert_eq!(u.host, "gitlab-mcp.intra");
+        let u2 = parse_mcp_url("http://[::1]:8080/mcp").unwrap();
+        assert!(!u2.tls);
+        assert_eq!(u2.host, "::1");
+        assert_eq!(u2.port, 8080);
+        assert!(parse_mcp_url("ftp://x/mcp").is_err());
     }
 
     #[test]

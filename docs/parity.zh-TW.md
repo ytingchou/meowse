@@ -1,5 +1,7 @@
 # Meowse 功能盤點：與 Muse bot 的對齊對照
 
+> **v0.9 更新（2026-12-20）**：依 gap-audit-v0.8 逐項修——journal 快照落後（desktop/徽章/doctor 精確讀取）、下載 Ask 事後放行、mTLS/CRL/OCSP 未支援明確報錯、PowerShell/cmd 破壞 pattern 跳卡、核准歷史 append-only＋Always allow 範圍授權可撤銷、附件二進位落盤 Library（checksum）、圖片落盤、聽寫游標插入不覆寫、錄音手動開始/停止 120 秒上限（未轉錄誠實標示）、子代理 handoff 喚醒主 agent、web_fetch/web_search OS TLS 直連、外部內容 injection 圍欄、結構化卡片第一批（card_list/card_agenda/card_options，選項一鍵回覆送回 agent）、Feed 品味摘要 memory/TASTE.md 注入、記憶 claim 出處鏈可查可糾正。長對話為分頁渲染（非真虛擬化）。未修：HTML widget/Letter/地圖卡、語音轉錄引擎、mTLS/CRL/OCSP、MCP OAuth/sampling。未驗證：真 Pi、Windows 實跑、真麥克風、公司 MCP。
+
 > **v0.7 更新（2026-12-21）**：信任修復＋工具二波＋常駐。已修：agent goal/tracking/subagent/feed/ideas 工具＋對話三型卡、子代理真 Stop、Feed Why/taste、Permissions Spaces Ask（讀放行/寫跳卡）/Schedules Ask（Inbox 等手動核准）/connector Ask、Browser 四權限接真 API（下載 Ask 不可預判：背景擋、前景跳卡）、Identity 搜尋 bug、語音真存音檔（未轉錄誠實標示）、space postMessage bridge（parent 驗證來源、路徑不自報）、備份含 workspace＋checksum 完整性驗證、桌面常駐雙平台（匣/autostart/quick-chat/原生通知落 Inbox、暫停主動 gate）、密鑰掃描進 cargo test。誠實限制：handoff 不喚醒主 agent、Wayland 無全域快捷鍵（綁 `meowse quick-chat` 替代）、Windows 未實機、資料層仍 JSON 全檔重寫、HTTPS MCP 未支援。
 
 > **v0.6 更新（2026-12-20）**：主動層通電＋假設定/假宣稱清零（依 audit 盤點 P0 四組）：proactive/免打擾/mute 真生效、巡邏/Feed/Ideas/每日萃取預設啟用＋變化偵測、agent 排程/記憶工具閉環（extension＋排程卡）、真 TF-IDF、forget 擴掃真刪、注入配額保尾段＋people/groups INDEX＋session 刷新、失敗重試誠實通知、once 遲到補跑、未讀徽章。P1 未修：資料層 SQLite/journal、Pi 程序生命週期（zombie/LRU）、常駐化（開機自啟/系統匣）、hook 強化、前端虛擬化、HTTP gzip/keep-alive。真 Pi 工具呼叫/Windows/長巡邏未驗證。
@@ -221,7 +223,7 @@ Top 10 之外但同樣明顯：語音只有瀏覽器 STT/TTS（無即時語音�
 | Muse 功能 | Meowse 現況 | v0.2 補齊方式 | 做不到的原因與替代方案 |
 |---|---|---|---|
 | Connector 目錄：分類瀏覽、搜尋、Connect／View、已連接狀態即時檢查 | **v0.3 改形狀**：不做雲端目錄；「Skills/MCP」頁是公司內 MCP 管理（server 卡片、狀態、範本、測試連線、工具清單與權限） | 維持公司內 MCP 管理形狀，不加外部雲端目錄 | Meta 帳號一鍵 OAuth（Facebook／IG／Messenger／Threads）☁️ 且刻意不做；本地只連公司內網／本機 MCP server |
-| 真連接執行：Gmail／Calendar／Drive／Spotify／GitHub 等讀寫指令 | **v0.3 公司內真連**：MCP client 支援 stdio／streamable HTTP，`protocolVersion 2025-03-26` 握手，tools/list+call 經 Pi extension `mcp_list`／`mcp_call` 注入 agent；範本為內網 GitLab／Jira Data Center／檔案系統／資料庫唯讀（只填形狀、預設停用） | 補 HTTPS（TLS）transport 與 resources/prompts（v0.3 未支援） | 外部雲端服務授權刻意不做；公司環境離線、內網優先，doctor 檢查 MCP 連通 |
+| 真連接執行：Gmail／Calendar／Drive／Spotify／GitHub 等讀寫指令 | **v0.3 公司內真連**：MCP client 支援 stdio／streamable HTTP，`protocolVersion 2025-03-26` 握手，tools/list+call 經 Pi extension `mcp_list`／`mcp_call` 注入 agent；範本為內網 GitLab／Jira Data Center／檔案系統／資料庫唯讀（只填形狀、預設停用） | HTTPS（TLS）transport 與 resources/prompts 已於 v0.8 支援；mTLS/CRL/OCSP 未支援明確報錯 | 外部雲端服務授權刻意不做；公司環境離線、內網優先，doctor 檢查 MCP 連通 |
 | Per-action 權限：讀／寫分開 Allow/Ask/Deny、背景同步開關、recipient 許可管理 | **v0.3 已有**：逐工具 allow/ask/deny（唯讀預設 allow、可寫預設 ask 跳核准卡）、`allowBackground` 背景開關預設關、ask 在背景直接擋 | recipient 許可管理不適用（無寄送類雲端 connector）；維持逐工具權限 | — |
 | 重新授權流程（reauthorization_required 明確指引） | **v0.3 部分**：無 OAuth 重新授權；連線錯誤分類呈現（連不上／401／403／404／逾時／協定錯誤／程序死亡）並附修法，見 mcp.zh-TW.md 疑難排解表 | 維持錯誤分類與修法指引 | token 由使用者以 `$VAR` 環境變數自備，過期自行更新 |
 | Skills：技能包列表、啟用、依任務載入 | 部分：掃描 Pi skills＋`~/.meowse/skills` 列表，5 個內建範本（晨報、週報、檔案整理、網頁研究、記憶整理） | Skills 移入設定（對齊 Muse 無 Skills 分頁）；補啟用／停用、檢視內容、新增 skill 表單；範本擴充（Feed 產生、Ideas 策展、目標簡報） | Muse 系統 skills 目錄 ☁️；本地 skill 由使用者與 agent 共寫 |
@@ -324,3 +326,6 @@ Top 10 之外但同樣明顯：語音只有瀏覽器 STT/TTS（無即時語音�
 | 真 Pi／Windows 實機／extension 攔截等驗證狀態 | 開發環境限制（非架構限制） | 部分功能「已實作未實機驗證」，可能有環境差異 | README 誠實清單持續維護；doctor 自檢；fake-pi 迴歸測試 |
 
 **結論**：v0.2 把 Meowse 做成「殼層與日常節奏像 Muse、能力在本地做真」的版本；v0.3 補上公司內 MCP 真連（stdio＋streamable HTTP、tools、權限模型），外部雲端 connectors／OAuth 目錄刻意不做。做不到或不做的是雲端那一整層：Meta 帳號、原生 app 與 push、裝置配對、雲端常駐與同步、Wallet、電話簡訊、官方通道。這些缺口應在產品內明說，讓使用者清楚自己用的是「本地版 Muse 形狀＋公司內 MCP」，而不是被假裝的功能誤導。
+
+
+> v0.8.0 已修：資料層 journal+索引、Pi 生命週期、gzip、HTTPS MCP+resources/prompts、自我改進每日工作+NOTES、匯入萃取、web_search/web_fetch+citations、截圖回傳、排程 blocked/中斷補跑/hook 強化、前端分頁渲染（非真虛擬化）。未驗證：Windows Schannel 實機、真公司 HTTPS MCP、真 Pi 多模態。

@@ -18,6 +18,14 @@
  *   - `bash` tool calls whose command matches a dangerous pattern
  *     (rm -rf, sudo, mkfs, dd if=, shutdown/reboot, git push --force,
  *     curl|sh, ...) prompt for confirmation.
+ *   - v0.9: PowerShell/cmd destructive patterns too (Windows company
+ *     machines often run PowerShell through the bash tool):
+ *     Remove-Item -Recurse/-Force, Format-Volume/Clear-Disk, format,
+ *     diskpart, reg delete, net user /add|/delete, sc delete,
+ *     Stop-Computer, vssadmin/wbadmin delete, bcdedit, cipher /w,
+ *     Clear-EventLog, del /s /q, rd /s, Set-ExecutionPolicy Bypass,
+ *     IEX download cradle, Start-Process -Verb RunAs, firewall off,
+ *     schtasks /create, takeown/icacls everyone, local user changes.
  *   - `write` / `edit` tool calls targeting sensitive paths (.env,
  *     credentials, *.pem, *.key, ~/.ssh/, ...) prompt for confirmation.
  *   - Declining (or having no UI to confirm with) blocks the tool call:
@@ -61,6 +69,49 @@ const DANGEROUS_BASH: Array<[string, RegExp]> = [
   ["fork bomb", /:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/],
   ["刪除 git 歷史/強制重置 (git reset --hard)", /\bgit\s+reset\b[^\n;|&]*\s--hard\b/],
   ["清除未追蹤檔案 (git clean -fd)", /\bgit\s+clean\b[^\n;|&]*\s-\w*f\w*\b/],
+  // ---- v0.9 PowerShell / cmd 破壞性（Windows 公司機）----
+  ["PowerShell 遞迴/強制刪除 (Remove-Item -Recurse/-Force)",
+    /\bremove-item\b[^\n;|&]*\s-(?:recurse|force|r|fo)\b/i],
+  ["PowerShell 別名遞迴刪除 (-Recurse)",
+    /\b(?:ri|rm|del|erase)\b[^\n;|&]*\s-recurse\b/i],
+  ["PowerShell 磁碟格式化/清除 (Format-Volume/Clear-Disk 等)",
+    /\b(?:format-volume|clear-disk|initialize-disk|remove-partition|clear-recyclebin)\b/i],
+  ["cmd 格式化磁碟 (format)", /\bformat(?:\.com)?\s+(?:[a-z]:|\/fs:|\/q|\/x)/i],
+  ["diskpart 磁碟分割工具", /\bdiskpart(?:\.exe)?\b/i],
+  ["刪除登錄檔 (reg delete)",
+    /\breg(?:\.exe)?\s+delete\b|\bremove-item\b[^\n;|&]*(?:hklm:|hkcu:)|\bremove-itemproperty\b[^\n;|&]*hklm/i],
+  ["建立/刪除本機帳號 (net user)",
+    /\bnet(?:\.exe)?\s+user\b[^\n;|&]*\/(?:add|delete|del)\b/i],
+  ["變更本機群組 (net localgroup)",
+    /\bnet(?:\.exe)?\s+localgroup\b[^\n;|&]*\/(?:add|delete)\b/i],
+  ["PowerShell 本機帳號/群組變更",
+    /\b(?:new-localuser|remove-localuser|add-localgroupmember|remove-localgroupmember)\b/i],
+  ["刪除 Windows 服務 (sc delete)", /\bsc(?:\.exe)?\s+delete\b|\bremove-service\b/i],
+  ["關機/重開機 (Stop-Computer/shutdown)",
+    /\b(?:stop-computer|restart-computer)\b|\bshutdown(?:\.exe)?\s+\//i],
+  ["刪除磁碟陰影複製 (vssadmin delete)", /\bvssadmin(?:\.exe)?\b[^\n;|&]*\bdelete\b/i],
+  ["刪除備份 (wbadmin delete)", /\bwbadmin(?:\.exe)?\b[^\n;|&]*\bdelete\b/i],
+  ["修改開機設定 (bcdedit)", /\bbcdedit(?:\.exe)?\b/i],
+  ["cipher /w 覆寫已刪空間", /\bcipher(?:\.exe)?\s+\/w\b/i],
+  ["清除事件記錄 (Clear-EventLog)", /\bclear-eventlog\b|\bwevtutil(?:\.exe)?\b[^\n;|&]*\scl\b/i],
+  ["cmd 遞迴/安靜刪除 (del /s /q、rd /s)",
+    /\b(?:del|erase|rd|rmdir)\b[^\n;|&]*\s\/[sq]\b/i],
+  ["放寬 PowerShell 執行原則 (Set-ExecutionPolicy Bypass)",
+    /\bset-executionpolicy\b[^\n;|&]*\b(?:bypass|unrestricted)\b/i],
+  ["下載後直接執行 (IEX + 下載)",
+    /\b(?:invoke-expression|iex)\b[^\n]*(?:downloadstring|invoke-webrequest|iwr|https?:)/i],
+  ["下載後執行 (DownloadString/DownloadFile)",
+    /downloadstring|downloadfile[^\n;|&]*start-process/i],
+  ["以系統管理員身分啟動 (Start-Process -Verb RunAs)",
+    /\bstart-process\b[^\n;|&]*-verb\s+runas\b/i],
+  ["關閉防火牆 (netsh advfirewall state off)",
+    /\bnetsh(?:\.exe)?\b[^\n;|&]*firewall[^\n;|&]*state\s+off\b/i],
+  ["移除 Windows 功能",
+    /\b(?:disable-windowsoptionalfeature|uninstall-windowsfeature|remove-windowscapability)\b/i],
+  ["建立排程工作 (schtasks /create，持久化)",
+    /\bschtasks(?:\.exe)?\b[^\n;|&]*\/create\b/i],
+  ["奪取檔案擁有權/放寬權限 (takeown/icacls)",
+    /\btakeown(?:\.exe)?\b|\bicacls(?:\.exe)?\b[^\n;|&]*\beveryone\b/i],
 ];
 
 // ---------------------------------------------------------------------------
@@ -133,7 +184,7 @@ export default function (pi: any): void {
     let title: string | null = null;
     let message = "";
 
-    if (toolName === "bash") {
+    if (["bash", "powershell", "pwsh", "cmd", "shell"].includes(toolName)) {
       const command = firstString(input.command, input.cmd, input.script);
       if (!command) return undefined;
       for (const [label, pattern] of DANGEROUS_BASH) {

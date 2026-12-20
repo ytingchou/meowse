@@ -17,8 +17,8 @@
 //! 與 app 層的鉤子（coordinator 接）：
 //! - `notify(home, title, body, kind)`：核准/排程結果/巡邏變化觸發點呼叫；
 //!   回 Unavailable/Suppressed 時呼叫端應落 Inbox（本模組不碰 store）。
-//! - `DesktopShared.unread/pending`：main 目前以 data.json mtime 輪詢未讀數，
-//!   pending 恆 0；coordinator 可改由 app 直接寫入兩個 AtomicUsize。
+//! - `DesktopShared.unread/pending`：v0.9 main 以 load_db_readonly
+//!   （快照+journal 重播）輪詢未讀數，寫入後立即正確；pending 由 app 寫入。
 //! - 暫停主動：匣選單切換 desktop.json proactivePaused + on_pause callback；
 //!   scheduler gate 需讀此旗標（或由 coordinator 接 app 設定）。
 //! - 設定開關：desktop.json（autostart/trayEnabled/nativeNotifications/hotkey/
@@ -394,14 +394,13 @@ pub fn notify_suppression(
     None
 }
 
-/// 送原生通知。讀 data.json config（notifications/quietHours/時區/proactive）
+/// 送原生通知。v0.9 經 load_db_readonly（快照+journal 重播）讀 config
+/// （notifications/quietHours/時區/proactive），不讀落後快照；
 /// + desktop.json；不碰 store 本體，app 層在核准/排程/巡邏觸發點呼叫。
 pub fn notify(home: &Path, title: &str, body: &str, kind: NotifyKind) -> NotifyOutcome {
     let settings = load_settings(home);
-    let cfg = std::fs::read_to_string(home.join("data.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .map(|v| v["config"].clone())
+    let cfg = crate::store::load_db_readonly(home)
+        .and_then(|db| serde_json::to_value(&db.config).ok())
         .unwrap_or(serde_json::Value::Null);
     let get_bool = |k: &str, d: bool| cfg.get(k).and_then(|v| v.as_bool()).unwrap_or(d);
     if let Some(reason) = notify_suppression(

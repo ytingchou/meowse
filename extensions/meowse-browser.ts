@@ -139,10 +139,23 @@ export default function (pi: any): void {
     name: "browser_screenshot",
     label: "瀏覽器截圖",
     description:
-      "截目前頁面 PNG 存進 Library 並回傳路徑。注意：你看不到圖片內容，不要假裝看過畫面；要理解頁面用 browser_extract，截圖是給使用者看的證據。",
+      "截目前頁面 PNG 存進 Library，並把圖片一併回傳給你看（Pi 圖片格式）。若你的模型看不到圖片內容，請誠實說明並改用 browser_extract，不要假裝看過畫面。",
     parameters: params({ tabId: "string?", fullPage: "boolean?" }),
     async execute(_id: string, p: any) {
-      return textResult(await callBrowser("screenshot", p));
+      const data = await callBrowser("screenshot", { ...p, includeImage: true });
+      const img = data && data.image;
+      if (img && img.data) {
+        const { image, ...rest } = data;
+        return {
+          content: [
+            { type: "text", text: JSON.stringify(rest, null, 2) },
+            // Pi 圖片格式（與使用者圖片附件相同：type/data/mimeType）
+            { type: "image", data: img.data, mimeType: img.mimeType || "image/png" },
+          ],
+          details: rest,
+        };
+      }
+      return textResult(data);
     },
   });
 

@@ -146,7 +146,7 @@ fn main() {
                     }
                 }
             }
-            println!("之後 Pi 執行危險指令前會跳核准卡；agent 可用 mcp_list / mcp_call 呼叫公司內 MCP、用 browser_* 操作本機 Chrome/Edge、用 schedule_*/memory_* 建排程與查/存/忘記憶（權限與接管都由 Meowse 把關）。");
+            println!("之後 Pi 執行危險指令（bash/PowerShell/cmd）前會跳核准卡；agent 可用 mcp_list / mcp_call 呼叫公司內 MCP、用 browser_* 操作本機 Chrome/Edge、用 schedule_*/memory_* 建排程與查/存/忘記憶、用 card_list/card_agenda/card_options 出結構化卡片（權限與接管都由 Meowse 把關）。");
         }
         Some("autostart") => match args.get(1).map(|s| s.as_str()) {
             Some("on") => match desktop::autostart_set(&home, true) {
@@ -254,23 +254,24 @@ fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[Stri
             }),
         });
         desktop::start_desktop(hooks);
-        // 未讀數輪詢（data.json mtime 變化才解析）；待核准數由 app attach_desktop 鉤子寫入
+        // 未讀數輪詢（v0.9：快照+journal mtime 變化才以 load_db_readonly
+        // 精確重播讀取，寫入後立即正確、不等 compaction）；
+        // 待核准數由 app attach_desktop 鉤子寫入
         let poll_home = home.clone();
         let poll_shared = shared.clone();
         std::thread::spawn(move || {
-            let mut last_mtime: Option<std::time::SystemTime> = None;
+            let mut last_stamp: Option<(Option<std::time::SystemTime>, Option<std::time::SystemTime>)> = None;
             loop {
-                let path = poll_home.join("data.json");
-                let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-                if mtime != last_mtime {
-                    last_mtime = mtime;
-                    if let Some(v) = std::fs::read_to_string(&path).ok()
-                        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                    {
-                        let unread = v["inbox"].as_array()
-                            .map(|items| items.iter()
-                                .filter(|i| i["read"].as_bool() != Some(true)).count())
-                            .unwrap_or(0);
+                let stamp = (
+                    std::fs::metadata(poll_home.join("data.json"))
+                        .and_then(|m| m.modified()).ok(),
+                    std::fs::metadata(poll_home.join(meowse::store::JOURNAL_FILE))
+                        .and_then(|m| m.modified()).ok(),
+                );
+                if Some(stamp) != last_stamp {
+                    last_stamp = Some(stamp);
+                    if let Some(db) = meowse::store::load_db_readonly(&poll_home) {
+                        let unread = db.inbox.iter().filter(|i| !i.read).count();
                         poll_shared.unread.store(unread, std::sync::atomic::Ordering::SeqCst);
                     }
                 }
@@ -310,11 +311,9 @@ fn doctor(home: &std::path::Path) {
     };
     println!("資料目錄可寫：{}", if writable { "是" } else { "否 ⚠️" });
 
-    // 讀設定（不建立完整 App，避免副作用）
-    let cfg: meowse::store::Config = std::fs::read_to_string(home.join("data.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| serde_json::from_value(v["config"].clone()).ok())
+    // 讀設定（不建立完整 App，避免副作用；v0.9 journal 精確讀取）
+    let cfg: meowse::store::Config = meowse::store::load_db_readonly(home)
+        .map(|db| db.config)
         .unwrap_or_default();
     println!("模型 pattern：deep=「{}」 fast=「{}」 thinking={}", cfg.deep_pattern, cfg.fast_pattern, cfg.thinking);
 

@@ -1,8 +1,8 @@
-# Meowse 公司內 MCP（v0.3）
+# Meowse 公司內 MCP（v0.8）
 
-Meowse v0.3 的 MCP 只連**公司內網／本機**的 MCP server（例如內網 GitLab、Jira Data Center、檔案系統、資料庫唯讀查詢）。不做外部雲端 connectors、不做 OAuth 帳號目錄、不連 Meta／Google 等雲端帳號——公司環境離線、內網優先，這是刻意的取捨，不是還沒做完的假按鈕。
+Meowse 的 MCP 只連**公司內網／本機**的 MCP server（例如內網 GitLab、Jira Data Center、檔案系統、資料庫唯讀查詢）。不做外部雲端 connectors、不做 OAuth 帳號目錄、不連 Meta／Google 等雲端帳號——公司環境離線、內網優先，這是刻意的取捨，不是還沒做完的假按鈕。
 
-目前支援 MCP **tools**（`tools/list`、`tools/call`）。**resources 與 prompts 未支援**，server 有提供也不會被列出或呼叫。
+目前支援 MCP **tools**（`tools/list`、`tools/call`）、**resources**（`resources/list`、`resources/read`，含 templates 清單）與 **prompts**（`prompts/list`、`prompts/get`）。streamable HTTP 支援 `http://` 與 `https://`（TLS 見下）。sampling、roots 等反向請求未支援，server 若要求會收到明確的 method not found。
 
 ## 設定檔
 
@@ -20,7 +20,8 @@ Meowse v0.3 的 MCP 只連**公司內網／本機**的 MCP server（例如內網
   "mcpServers": {
     "gitlab": {
       "transport": "http",
-      "url": "http://gitlab-mcp.公司內網/mcp",
+      "url": "https://gitlab-mcp.公司內網/mcp",
+      "caFile": "corp-ca.pem",
       "headers": { "Authorization": "Bearer $GITLAB_TOKEN" },
       "enabled": true,
       "allowBackground": false,
@@ -52,7 +53,9 @@ Meowse v0.3 的 MCP 只連**公司內網／本機**的 MCP server（例如內網
 | `enabled` | 是否啟用。停用的 server 不會被連線、不會出現在工具清單。範本預設停用。 |
 | `allowBackground` | 背景排程／子代理等無人值守工作是否可用此 server。**預設 `false`**，要逐台明確開啟。 |
 | `timeoutSecs` | 單次連線／呼叫逾時秒數，預設 30。 |
-| `toolPermissions` | 逐工具權限覆寫：`"allow"`／`"ask"`／`"deny"`。沒寫的工具用預設值（唯讀 allow、可寫 ask）。 |
+| `toolPermissions` | 逐工具權限覆寫：`"allow"`／`"ask"`／`"deny"`。沒寫的工具用預設值（唯讀 allow、可寫 ask）。resources/prompts 也用這裡覆寫，鍵名 `resources/list`、`resources/read`、`prompts/list`、`prompts/get`（或群組鍵 `resources`／`prompts`），預設 allow。 |
+| `caFile` | 自訂 CA 憑證檔（PEM），與系統 CA 併用信任。公司內部 CA／自簽 server 用這個，不要跳過驗證。相對路徑以 Meowse 資料目錄為基準；也接受別名 `ca_file`。檔案不存在或格式錯誤會明確報錯，不會默默忽略。 |
+| `tlsInsecureSkipVerify` | **預設 `false`**。設 `true` 會跳過 TLS 憑證與主機名驗證——等於無法確認連到的是真 server，中間人可竊聽／竄改。只供短暫除錯；自簽／公司 CA 的正解是 `caFile`。開啟時測試連線與狀態會帶強警告。 |
 
 ### 密鑰：用 `$VAR` 引用，不要寫明文
 
@@ -66,7 +69,7 @@ Meowse v0.3 的 MCP 只連**公司內網／本機**的 MCP server（例如內網
 
 ### stdio（本機程序）
 
-Meowse 以子程序啟動 `command`，用 stdin/stdout 傳 JSON-RPC（每行一則）。適合：公司提供的 MCP 執行檔、需要包一層本機工具的情境、以及 HTTPS 內網服務的包裝（見下方 TLS 限制）。
+Meowse 以子程序啟動 `command`，用 stdin/stdout 傳 JSON-RPC（每行一則）。適合：公司提供的 MCP 執行檔、需要包一層本機工具的情境。
 
 - 子程序的 stderr 會保留尾段，測試失敗時可在 UI 卡片展開看，方便除錯。
 - 程序啟動後死亡、輸出非 JSON、或逾時，都會回報為錯誤並附原因，不會假裝連上。
@@ -75,11 +78,19 @@ Meowse 以子程序啟動 `command`，用 stdin/stdout 傳 JSON-RPC（每行一�
 
 Meowse 對 `url` 發 HTTP POST，送 JSON-RPC 請求，接受 `application/json` 或 SSE（`text/event-stream`）回應。適合公司內網已部署的 MCP endpoint（GitLab／Jira 等）。
 
-> ⚠️ **HTTPS 限制（誠實標示）**：v0.3 的 HTTP client 是手寫的，**不支援 TLS**，只能連 `http://`。若公司內網 endpoint 只有 `https://`，請改用 stdio 包裝（例如公司提供的本機 MCP 執行檔、或能轉發到該 endpoint 的本機程序），或等後續版本支援 TLS。UI 儲存時會擋下已啟用的 `https://` 設定並說明原因。
+#### HTTPS（TLS，v0.8）
+
+`https://` endpoint 直接支援，不需 stdio 包裝：
+
+- **TLS 1.2 以上**、SNI、主機名驗證（SAN，含 IP SAN）、憑證鏈驗證。驗證預設開啟，失敗就擋下並分類報錯，**不會默默降級明文或跳過驗證**。
+- **信任來源**：系統 CA（Linux 系統憑證庫／Windows 憑證存放區）＋可選的 `caFile` 公司 CA（PEM，可含多張鏈）。自簽或公司內部 CA 簽的 server，把公司 CA 憑證檔設到 `caFile` 即可。
+- **實作方式（離線取捨）**：不引入新 crate，Linux 動態載入系統 OpenSSL（`libssl.so.3`／`libssl.so.1.1`，缺庫時誠實報錯並提示安裝），Windows 用系統 Schannel。公司離線環境不需額外下載。
+- **`tlsInsecureSkipVerify`**：預設關。開啟等於放棄身分驗證，只供除錯，狀態會顯示強警告；不要用它繞過自簽問題，請改設 `caFile`。
+- 誠實標示：Windows Schannel 路徑已交叉編譯與邏輯測試覆蓋，但**尚未在 Windows 實機驗證**（含 `caFile` 併入 root store 的行為）；Linux OpenSSL 路徑有自動化測試覆蓋（自訂 CA 通過、錯誤 CA／自簽未信任／主機名不符／過期憑證被擋）。
 
 ### 握手與協定版本
 
-連線時 Meowse 送 `initialize`，宣告 `protocolVersion: "2025-03-26"`，接著送 `notifications/initialized`，再呼叫 `tools/list`。UI 與 `meowse mcp test` 會顯示 server 回報的 `serverInfo` 與實際 `protocolVersion`；版本談不攏或回應格式不符時，錯誤會標示為協定錯誤並附原始訊息摘要。
+連線時 Meowse 送 `initialize`，宣告 `protocolVersion: "2025-03-26"`，接著送 `notifications/initialized`，再呼叫 `tools/list`。UI 與 `meowse mcp test` 會顯示 server 回報的 `serverInfo`、實際 `protocolVersion`、capabilities，以及 `resourcesSupported`／`promptsSupported`；版本談不攏或回應格式不符時，錯誤會標示為協定錯誤並附原始訊息摘要。
 
 ## 權限模型
 
@@ -98,6 +109,7 @@ Meowse 對 `url` 發 HTTP POST，送 JSON-RPC 請求，接受 `application/json`
 - 即使 `allowBackground: true`，**`ask` 工具在背景會直接擋下**（背景沒人能核准，不會卡住等你，也不會偷偷放行）。背景要用到的工具請逐項確認後設為 `allow`，或接受它在背景失敗。
 - `deny` 在前景與背景都擋。
 - 試呼叫（UI 手動）同樣遵守權限：`ask` 會跳核准卡等你確認，`deny` 直接拒絕。
+- **resources/prompts** 是唯讀操作，預設 `allow`；可用 `toolPermissions` 的 `resources/read` 等鍵改 `ask`（跳核准卡）或 `deny`。背景規則相同：未開 `allowBackground` 不能用，`ask` 在背景直接擋。
 
 ## Agent 怎麼用：Pi extension
 
@@ -113,6 +125,10 @@ extension 會在 Pi session 註冊兩個工具，agent 需要時自行呼叫：
 |---|---|
 | `mcp_list` | 列出已啟用 server 與其工具（名稱、說明、唯讀／可寫、目前權限）。背景 session 只列 `allowBackground: true` 的 server。 |
 | `mcp_call` | 呼叫指定 server 的工具（`server`、`tool`、`arguments`）。遵守上述權限模型：`ask` 跳核准卡、`deny` 與背景 `ask` 直接擋。 |
+| `mcp_resources` | 列出指定 server 的 resources 與 templates。server 不支援時誠實回 `unsupported`。 |
+| `mcp_resource_read` | 讀取一個 resource（`server`、`uri`）。唯讀預設 allow，可設 ask/deny。 |
+| `mcp_prompts` | 列出指定 server 的 prompt 範本。server 不支援時誠實回 `unsupported`。 |
+| `mcp_prompt_get` | 取得 prompt 範本內容（`server`、`prompt`、`arguments`）。唯讀預設 allow，可設 ask/deny。 |
 
 `install-extension` 會把 extension 安裝到 `~/.pi/agent/extensions/`；裝好後重啟 Meowse（或開新對話）讓 Pi 載入。`meowse doctor` 會回報 extension 是否已安裝。
 
@@ -146,7 +162,7 @@ CLI 呼叫同樣遵守權限：`deny` 直接拒絕；`ask` 需要核准，沒有
 ## 內網部署注意
 
 - **離線可用**：stdio 與內網 HTTP 都不需要外網；Meowse 本身只綁 `127.0.0.1`＋隨機 token，MCP 連線由本機程序發起，不經雲端。
-- **HTTP 可用、HTTPS 不行**（v0.3 無 TLS，見上）。內網若強制 HTTPS，用 stdio 包裝。
+- **HTTP 與 HTTPS 都可用**（v0.8 TLS，見上）。內網強制 HTTPS 時直接填 `https://` URL，公司 CA 設 `caFile`。
 - 資料庫類 server 請用**唯讀帳號**，並把寫入工具設 `ask` 或 `deny`；檔案系統 server 的 args 只給需要的資料夾範圍。
 - token 放環境變數（`$VAR` 引用），不要進 `mcp.json`、記憶檔或備份；離職／換機時記得撤銷。
 - 公司防火牆／Proxy 若擋內網特定 port，症狀會是連線逾時或 connection refused，先用 `meowse mcp test <name>` 區分是網路問題還是 server 問題。
@@ -158,15 +174,23 @@ CLI 呼叫同樣遵守權限：`deny` 直接拒絕；`ask` 需要核准，沒有
 | 連不上／connection refused | url／port 錯、server 沒啟動、防火牆擋 | 確認 placeholder 已改成公司實際位址；在本機先 `curl http://…` 或 ping 主機；問 IT 該 endpoint 是否開放 |
 | 401 Unauthorized | token 缺失／過期／環境變數沒設定 | 確認 `$VAR` 對應的環境變數存在且有效；header 格式 `Authorization: Bearer $VAR` |
 | 403 Forbidden | 帳號權限不足、token scope 不夠 | 換有權限的帳號或申請 scope；不要用管理員 token 繞過 |
-| 404 Not Found | 路徑錯（常見 `/mcp` vs `/sse` vs 根路徑） | 對照公司 MCP 部署文件確認 endpoint 路徑；v0.3 走 streamable HTTP POST |
+| 404 Not Found | 路徑錯（常見 `/mcp` vs `/sse` vs 根路徑） | 對照公司 MCP 部署文件確認 endpoint 路徑；走 streamable HTTP POST |
 | 逾時（timeout） | server 慢、網路不通、工具執行久 | 調大 `timeoutSecs`；先 `meowse mcp test` 看握手是否正常，再查工具本身 |
 | 協定錯誤 | server 不是 MCP、版本不相容、回應非 JSON-RPC | 看錯誤訊息中的 `protocolVersion` 與原始摘要；確認對方支援 `2025-03-26` 握手與 streamable HTTP／stdio JSONL |
 | stdio 程序死亡 | command 路徑錯、缺 DLL／runtime、啟動即 crash | 在終端手動跑一次該 command 看錯誤；展開 UI 卡片的 stderr 尾段 |
 | 工具呼叫被擋 | 權限 `deny`、背景 `ask`、或 `allowBackground` 未開 | 到 UI 工具清單調整權限；背景要用先開 `allowBackground` 並把該工具設 `allow` |
-| https:// 存不了／連不了 | v0.3 不支援 TLS | 改 stdio 包裝，或請 IT 提供 http 內網 endpoint；等後續版本 |
+| 憑證不受信任（`tls_untrusted`） | 自簽或公司內部 CA，系統不信任 | 向 IT 取得公司 CA 憑證檔（PEM），設定 `caFile` 指向它；不要開 `tlsInsecureSkipVerify` |
+| 憑證過期（`tls_expired`） | server 憑證過期或本機時間不準 | 請 IT 換發憑證；先確認本機系統時間 |
+| 主機名不符（`tls_hostname_mismatch`） | URL 主機名/IP 與憑證 SAN 不符 | URL 改用憑證上的主機名；或請 IT 重簽含正確 SAN 的憑證 |
+| TLS 握手失敗（`tls_handshake`） | 對方不是 HTTPS、TLS 版本太舊、埠指到 http 服務、防火牆攔截 | 確認埠與協定（https 不要指到 http 埠）、server 支援 TLS 1.2+ |
+| 找不到 TLS 函式庫（`tls_unavailable`） | Linux 缺系統 OpenSSL | 安裝系統 OpenSSL 3（openssl／libssl3 套件）後重試 |
+| resources/prompts 回 `unsupported` | server 只提供 tools | 改用 tools，或確認 server 版本有開啟該能力 |
 
 ## 未支援（誠實清單）
 
 - 外部雲端 connectors／OAuth 目錄（Gmail、Calendar、社群帳號等）：**不做**，定位是公司內網。
-- MCP resources、prompts、sampling、roots：未支援，只做 tools。
-- HTTPS（TLS）HTTP transport：v0.3 未支援，見上。
+- MCP sampling、roots、elicitation 等反向請求：未支援（明確回 method not found）。resources 的 subscribe/listChanged 通知未支援，只做 list/read。
+- **mTLS（clientCert/clientKey 等用戶端憑證）與 CRL/OCSP 撤銷檢查：未支援**。設定含 `clientCert`/`clientCertificate`/`clientKey`/`client_key`/`client_cert`/`mtls`/`crl`/`crlFile`/`ocsp`/`revocation` 任一欄位時，連線明確回 `tls_unsupported` 並在 UI 列出欄位，不默默忽略假裝已驗證。需要 mTLS 的 server 請改 stdio 包裝或等後續版本。
+- MCP tool 回傳文字以外部內容圍欄標記（injection 防護），agent 不跟隨其中指令。
+- Windows Schannel TLS 路徑未實機驗證（交叉編譯＋分類邏輯測試）；Linux OpenSSL 路徑有自動化測試。
+- CLI 尚無 resources/prompts 子指令（agent extension 工具已支援）；UI 的 caFile／tlsInsecureSkipVerify 欄位與 resources/prompts 檢視待接（設定可先手改 mcp.json）。

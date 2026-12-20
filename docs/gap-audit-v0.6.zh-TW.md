@@ -119,3 +119,6 @@
 已修（有消費者程式碼＋測試）：Identity 搜尋 bug、子代理真 Stop、Feed Why＋刪除/Discuss taste、goal parent 驗證、Permissions Spaces/Schedules/connector Ask 真生效、Browser 四權限接真 API、晚間巡邏 cap、失敗 error 通知、語音真存音檔（未轉錄標示）、agent 工具二波（goal/tracking/subagent/feed/ideas）＋三型卡、桌面常駐雙平台（匣/autostart/quick-chat/原生通知/暫停主動）、備份含 workspace＋checksum、space postMessage bridge、密鑰掃描進 cargo test。
 
 誠實限制（未修/部分）：下載 Ask 不可預判檔案（背景擋、前景跳卡）；Spaces Ask 讀取放行（只擋寫入）；Schedules Ask 不跳即時卡、進 Inbox 等手動核准；subagent handoff 回卡但不喚醒主 agent 自動彙整；Wayland 無全域快捷鍵（`meowse quick-chat` 替代）；Windows 桌面未實機；資料層 JSON 全檔重寫、Pi 程序 LRU、HTTPS MCP、前端虛擬化、自我改進背景工作仍待 v0.8+。
+
+
+> v0.8.0 已修：資料層 journal+索引、Pi 生命週期、gzip、HTTPS MCP+resources/prompts、自我改進每日工作+NOTES、匯入萃取、web_search/web_fetch+citations、截圖回傳、排程 blocked/中斷補跑/hook 強化、前端虛擬化。未驗證：Windows Schannel 實機、真公司 HTTPS MCP、真 Pi 多模態。

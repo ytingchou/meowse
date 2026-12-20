@@ -4,6 +4,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Sender};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -237,6 +238,17 @@ fn common_dirs() -> Vec<PathBuf> {
 /// 找 Pi：MEOWSE_PI > 設定 piPath > PATH（Windows 依 PATHEXT）> 常見安裝路徑。
 /// 明確路徑若是裸名稱（無路徑分隔）也走 PATH 解析；無副檔名自動補 PATHEXT。
 pub fn find_pi(config_path: &str) -> PiInfo {
+    find_pi_mode(config_path, true)
+}
+
+/// v0.8：不阻塞啟動版——version 只讀快取，miss 時背景查詢填快取，
+/// version 欄位先回空字串（UI/doctor 下次讀取即有值）。
+/// app 啟動路徑改用此函式（見回報清單）；doctor 仍用 find_pi 取真值。
+pub fn find_pi_fast(config_path: &str) -> PiInfo {
+    find_pi_mode(config_path, false)
+}
+
+fn find_pi_mode(config_path: &str, wait_version: bool) -> PiInfo {
     let windows = cfg!(windows);
     let pathext = parse_pathext(std::env::var("PATHEXT").ok().as_deref());
     let names = candidate_names(windows, &pathext);
@@ -250,7 +262,17 @@ pub fn find_pi(config_path: &str) -> PiInfo {
             Some(PiInfo {
                 found: true,
                 path: cand.display().to_string(),
-                version: pi_version(cand),
+                version: if wait_version {
+                    pi_version(cand)
+                } else {
+                    match cached_pi_version(cand) {
+                        Some(v) => v,
+                        None => {
+                            refresh_pi_version_async(cand.to_path_buf());
+                            String::new()
+                        }
+                    }
+                },
                 error: String::new(),
                 hint: String::new(),
                 kind: pi_kind(cand).into(),
@@ -308,17 +330,104 @@ pub fn find_pi(config_path: &str) -> PiInfo {
     }
 }
 
+/// v0.8 version 快取：key=路徑，值含 (mtime_ms, size) 驗證，
+/// pi 升級後自動失效。避免每次啟動同步 spawn `pi --version`。
+fn version_cache() -> &'static Mutex<HashMap<PathBuf, (i64, u64, String)>> {
+    static CACHE: std::sync::OnceLock<Mutex<HashMap<PathBuf, (i64, u64, String)>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn file_sig(path: &Path) -> (i64, u64) {
+    let m = std::fs::metadata(path).ok();
+    (
+        m.as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0),
+        m.map(|m| m.len()).unwrap_or(0),
+    )
+}
+
+pub fn cached_pi_version(path: &Path) -> Option<String> {
+    let sig = file_sig(path);
+    let cache = version_cache().lock().unwrap();
+    cache
+        .get(path)
+        .filter(|(mtime, size, _)| *mtime == sig.0 && *size == sig.1)
+        .map(|(_, _, v)| v.clone())
+}
+
+pub fn refresh_pi_version_async(path: PathBuf) {
+    std::thread::spawn(move || {
+        let _ = pi_version(&path);
+    });
+}
+
+/// 執行 `pi --version`：3 秒逾時（逾時 kill+wait 回收，不留 zombie）、
+/// 結果進快取。舊版 output() 無逾時，pi 卡住會拖死啟動。
 pub fn pi_version(path: &Path) -> String {
-    match pi_command(&path.display().to_string(), &["--version"]).output() {
-        Ok(out) => {
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if s.is_empty() {
-                String::from_utf8_lossy(&out.stderr).trim().lines().next().unwrap_or("").to_string()
-            } else {
-                s.lines().next().unwrap_or("").to_string()
-            }
+    if let Some(v) = cached_pi_version(path) {
+        return v;
+    }
+    let version = run_version(path);
+    let sig = file_sig(path);
+    version_cache()
+        .lock()
+        .unwrap()
+        .insert(path.to_path_buf(), (sig.0, sig.1, version.clone()));
+    version
+}
+
+fn run_version(path: &Path) -> String {
+    let mut cmd = pi_command(&path.display().to_string(), &["--version"]);
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return format!("（--version 執行失敗：{}）", e),
+    };
+    let mut stdout = child.stdout.take();
+    let mut stderr = child.stderr.take();
+    let out_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut so) = stdout.take() {
+            let _ = so.read_to_end(&mut buf);
         }
-        Err(e) => format!("（--version 執行失敗：{}）", e),
+        buf
+    });
+    let err_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut se) = stderr.take() {
+            let _ = se.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait(); // 回收，不留 zombie
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => break None,
+        }
+    };
+    if status.is_none() {
+        return "（--version 逾時 3 秒，已終止）".to_string();
+    }
+    let out = out_thread.join().unwrap_or_default();
+    let err = err_thread.join().unwrap_or_default();
+    let s = String::from_utf8_lossy(&out).trim().to_string();
+    if s.is_empty() {
+        String::from_utf8_lossy(&err).trim().lines().next().unwrap_or("").to_string()
+    } else {
+        s.lines().next().unwrap_or("").to_string()
     }
 }
 
@@ -347,7 +456,9 @@ enum Backend {
 Pi {
 stdin: Mutex<ChildStdin>,
 pending: Arc<Mutex<HashMap<String, Sender<Value>>>>,
-child: Mutex<Child>,
+/// Option：kill 時取出所有權 wait 回收，避免 zombie（v0.8）。
+/// Arc 與 reader 執行緒共享：Pi 自行結束時 reader EOF 後 wait 回收。
+child: Arc<Mutex<Option<Child>>>,
 },
 Demo {
 waiters: HelpWaiters,
@@ -358,6 +469,11 @@ cb: EventCb,
 pub struct Session {
 backend: Backend,
 pub is_demo: bool,
+/// v0.8 生命週期：最後活動（prompt/事件）、目前模型（set_model 跳過）、存活旗標
+last_activity_ms: Arc<AtomicI64>,
+last_model: Mutex<Option<(String, String)>>,
+model_skips: AtomicU64,
+alive: Arc<AtomicBool>,
 }
 
 impl Session {
@@ -405,9 +521,15 @@ eprintln!("[pi stderr] {}", s.trim().chars().take(2000).collect::<String>());
 }
 });
 }
+let child = Arc::new(Mutex::new(Some(child)));
+let child_for_reader = child.clone();
 let pending: Arc<Mutex<HashMap<String, Sender<Value>>>> =
 Arc::new(Mutex::new(HashMap::new()));
 let pending2 = pending.clone();
+let last_activity_ms = Arc::new(AtomicI64::new(util::now_ms()));
+let activity2 = last_activity_ms.clone();
+let alive = Arc::new(AtomicBool::new(true));
+let alive2 = alive.clone();
 std::thread::spawn(move || {
 let mut reader = BufReader::new(stdout);
 loop {
@@ -435,17 +557,35 @@ continue;
 }
 }
 }
+activity2.store(util::now_ms(), Ordering::SeqCst);
 cb(v);
 }
+// EOF：排空 pending，等待中的 request 立刻得到錯誤而非等逾時
+alive2.store(false, Ordering::SeqCst);
+{
+let mut waiters = pending2.lock().unwrap();
+for (_, tx) in waiters.drain() {
+let _ = tx.send(json!({"type":"response","success":false,"error":"Pi session 已結束"}));
+}
+}
 cb(json!({"type":"_session_closed"}));
+// Pi 自行結束（或 stdin 關閉後退出）：wait 回收，不留 zombie。
+// kill() 路徑已先取出 child，這裡拿到 None 不重複 wait。
+if let Some(mut c) = child_for_reader.lock().unwrap().take() {
+let _ = c.wait();
+}
 });
 Ok(Session {
 backend: Backend::Pi {
 stdin: Mutex::new(stdin),
 pending,
-child: Mutex::new(child),
+child,
 },
 is_demo: false,
+last_activity_ms,
+last_model: Mutex::new(None),
+model_skips: AtomicU64::new(0),
+alive,
 })
 }
 
@@ -453,7 +593,58 @@ pub fn spawn_demo(cb: EventCb, waiters: HelpWaiters) -> Session {
 Session {
 backend: Backend::Demo { waiters, cb},
 is_demo: true,
+last_activity_ms: Arc::new(AtomicI64::new(util::now_ms())),
+last_model: Mutex::new(None),
+model_skips: AtomicU64::new(0),
+alive: Arc::new(AtomicBool::new(true)),
 }
+}
+
+/// v0.8：最後活動時間（epoch ms），LRU/閒置回收判斷用
+pub fn last_activity_ms(&self) -> i64 {
+self.last_activity_ms.load(Ordering::SeqCst)
+}
+pub fn idle_ms(&self, now_ms: i64) -> i64 {
+now_ms - self.last_activity_ms()
+}
+fn touch(&self) {
+self.last_activity_ms.store(util::now_ms(), Ordering::SeqCst);
+}
+/// 程序是否仍存活（demo 恆 true；kill 後或 Pi 自行結束為 false）
+pub fn is_alive(&self) -> bool {
+if self.is_demo {
+return self.alive.load(Ordering::SeqCst);
+}
+if !self.alive.load(Ordering::SeqCst) {
+return false;
+}
+if let Backend::Pi { child, .. } = &self.backend {
+let mut guard = child.lock().unwrap();
+match guard.as_mut() {
+Some(c) => match c.try_wait() {
+Ok(Some(_)) => {
+self.alive.store(false, Ordering::SeqCst);
+false
+}
+Ok(None) => true,
+Err(_) => false,
+},
+None => false,
+}
+} else {
+false
+}
+}
+pub fn child_pid(&self) -> Option<u32> {
+if let Backend::Pi { child, .. } = &self.backend {
+child.lock().unwrap().as_ref().map(|c| c.id())
+} else {
+None
+}
+}
+/// set_model 同模型跳過次數（診斷/測試用）
+pub fn model_skips(&self) -> u64 {
+self.model_skips.load(Ordering::SeqCst)
 }
 
 fn write_line(&self, v: &Value) -> Result<(), String> {
@@ -469,6 +660,7 @@ Backend::Demo {..} => Ok(()),
 
 /// 送指令並等 response（demo 直接回成功）
 pub fn request(&self, mut cmd: Value, timeout: Duration) -> Result<Value, String> {
+self.touch();
 match &self.backend {
 Backend::Demo {..} => Ok(json!({"type":"response","success":true,"data":{}})),
 Backend::Pi { pending,..} => {
@@ -493,10 +685,12 @@ timeout.as_secs()
 }
 
 pub fn fire(&self, cmd: Value) -> Result<(), String> {
+self.touch();
 self.write_line(&cmd)
 }
 
 pub fn prompt(&self, text: &str, images: &[Value], behavior: &str) -> Result<(), String> {
+self.touch();
 match &self.backend {
 Backend::Pi {..} => {
 let mut cmd = json!({"type":"prompt","message":text});
@@ -536,10 +730,28 @@ pub fn abort(&self) -> Result<(), String> {
 self.fire(json!({"type":"abort"}))
 }
 pub fn set_model(&self, provider: &str, model_id: &str) -> Result<Value, String> {
-self.request(
+// v0.8：同模型跳過 RPC（每則訊息少一次往返）；失敗時清除記錄下次重送
+{
+let last = self.last_model.lock().unwrap();
+if last.as_ref().map(|(p, m)| p == provider && m == model_id).unwrap_or(false) {
+self.model_skips.fetch_add(1, Ordering::SeqCst);
+return Ok(json!({"type":"response","success":true,"skipped":true,
+"data":{"provider":provider,"modelId":model_id}}));
+}
+}
+let resp = self.request(
 json!({"type":"set_model","provider":provider,"modelId":model_id}),
 Duration::from_secs(15),
-)
+);
+match &resp {
+Ok(v) if v.get("success").and_then(|s| s.as_bool()) != Some(false) => {
+*self.last_model.lock().unwrap() = Some((provider.to_string(), model_id.to_string()));
+}
+_ => {
+*self.last_model.lock().unwrap() = None;
+}
+}
+resp
 }
 pub fn set_thinking(&self, level: &str) -> Result<(), String> {
 self.fire(json!({"type":"set_thinking_level","level":level}))
@@ -553,10 +765,137 @@ self.request(json!({"type":"get_session_stats"}), Duration::from_secs(15))
 pub fn help_response(&self, resp: Value) -> Result<(), String> {
 self.write_line(&resp)
 }
+/// v0.8：kill 後 wait 回收（舊版只 kill 留 zombie，排程/子代理長期累積）。
+/// wait 交給背景 reaper 執行緒：呼叫端不阻塞——stop 路徑必須先標記
+/// stopped 再讓完成路徑看到，同步 wait 會讓完成路徑搶先覆寫狀態。
+/// 程序最終仍被回收（reaper 阻塞 wait）。可重複呼叫（冪等）。
 pub fn kill(&self) {
-if let Backend::Pi { child,..} = &self.backend {
-let _ = child.lock().unwrap().kill();
+self.alive.store(false, Ordering::SeqCst);
+if let Backend::Pi { child, .. } = &self.backend {
+let taken = child.lock().unwrap().take();
+if let Some(mut c) = taken {
+let _ = c.kill();
+std::thread::spawn(move || {
+let _ = c.wait();
+});
 }
+}
+}
+}
+
+// 注意：刻意不實作 Drop kill——app 的 _session_closed 以 chat_id 移除
+// sessions map，舊 session 的 EOF 可能晚於新 session 入 map，移除的其實
+// 是新 session；若 Drop 再 kill 會殺掉正在跑的新 session（v07 重放測試
+// 實測）。回收靠：顯式 kill()（stop/refresh/oneshot/probe 都有呼叫）
+// + reader EOF wait（stdin 關閉後 Pi 退出即回收）。
+
+/// v0.8 session LRU + 閒置回收池：上限與閒置門檻可設定，
+/// insert/get 更新使用時間，淘汰時真 kill（wait 回收）。
+/// app.rs 目前自管 HashMap，改用此池即得回收（見回報清單）。
+pub struct SessionPool {
+/// id -> (session, last_used_ms, 使用序號)；LRU 以序號判（ms 粒度會同分）
+map: HashMap<String, (Arc<Session>, i64, u64)>,
+max_sessions: usize,
+idle_limit_ms: i64,
+seq: u64,
+}
+
+impl SessionPool {
+pub fn new(max_sessions: usize, idle_limit_ms: i64) -> SessionPool {
+SessionPool {
+map: HashMap::new(),
+max_sessions: max_sessions.max(1),
+idle_limit_ms,
+seq: 0,
+}
+}
+/// 預設：最多 8 個常駐 session、閒置 30 分鐘回收
+pub fn default_limits() -> SessionPool {
+SessionPool::new(8, 30 * 60 * 1000)
+}
+pub fn len(&self) -> usize {
+self.map.len()
+}
+pub fn is_empty(&self) -> bool {
+self.map.is_empty()
+}
+pub fn contains(&self, id: &str) -> bool {
+self.map.contains_key(id)
+}
+pub fn get(&mut self, id: &str) -> Option<Arc<Session>> {
+let now = util::now_ms();
+self.seq += 1;
+let seq = self.seq;
+match self.map.get_mut(id) {
+Some((session, last_used, used_seq)) => {
+if !session.is_alive() {
+let dead = self.map.remove(id).map(|(s, _, _)| s);
+if let Some(s) = dead {
+s.kill();
+}
+return None;
+}
+*last_used = now;
+*used_seq = seq;
+Some(session.clone())
+}
+None => None,
+}
+}
+/// 放入 session；回傳被淘汰（已 kill）的 id 清單。
+/// 先回收閒置逾時，再依 LRU 淘汰至上限（不淘汰剛放入的）。
+pub fn insert(&mut self, id: String, session: Arc<Session>) -> Vec<String> {
+let now = util::now_ms();
+self.seq += 1;
+let seq = self.seq;
+if let Some((old, _, _)) = self.map.insert(id.clone(), (session, now, seq)) {
+old.kill();
+}
+let mut evicted = self.reap_idle_except(now, Some(&id));
+while self.map.len() > self.max_sessions {
+let lru = self
+.map
+.iter()
+.filter(|(k, _)| *k != &id)
+.min_by_key(|(_, (_, _, used_seq))| *used_seq)
+.map(|(k, _)| k.clone());
+match lru {
+Some(victim) => {
+if let Some((s, _, _)) = self.map.remove(&victim) {
+s.kill();
+evicted.push(victim);
+}
+}
+None => break,
+}
+}
+evicted
+}
+pub fn remove(&mut self, id: &str) -> Option<Arc<Session>> {
+self.map.remove(id).map(|(s, _, _)| s)
+}
+/// 回收閒置逾時或已死亡的 session；回傳被回收 id（已 kill）
+pub fn reap_idle(&mut self, now_ms: i64) -> Vec<String> {
+self.reap_idle_except(now_ms, None)
+}
+fn reap_idle_except(&mut self, now_ms: i64, except: Option<&str>) -> Vec<String> {
+let victims: Vec<String> = self
+.map
+.iter()
+.filter(|(k, (s, last_used, _))| {
+Some(k.as_str()) != except
+&& (now_ms - *last_used > self.idle_limit_ms
+|| s.idle_ms(now_ms) > self.idle_limit_ms
+|| !s.is_alive())
+})
+.map(|(k, _)| k.clone())
+.collect();
+for v in &victims {
+if let Some((s, _, _)) = self.map.remove(v) {
+s.kill();
+}
+}
+victims
 }
 }
 
@@ -575,13 +914,15 @@ let mut reply = format!(
 "[DEMO 模式] 這是 echo agent，不是真 Pi。\n\n你說：「{}」\n\n接上真 Pi 後，我會用 Opus 5.5（deep）/ Sonnet 5.5（fast）回答並操作檔案。修法見上方橫幅。",
 text.chars().take(300).collect::<String>()
 );
-if text.contains("危險") || text.to_lowercase().contains("danger") {
-emit(json!({"type":"tool_execution_start","toolCallId":"demo-2","toolName":"bash","args":{"command":"rm -rf /tmp/demo"}}));
+let demo_ps = text.to_lowercase().contains("powershell") || text.contains("Remove-Item");
+if text.contains("危險") || text.to_lowercase().contains("danger") || demo_ps {
+let demo_cmd = if demo_ps { "Remove-Item -Recurse -Force C:\\demo" } else { "rm -rf /tmp/demo" };
+emit(json!({"type":"tool_execution_start","toolCallId":"demo-2","toolName":"bash","args":{"command":demo_cmd}}));
 let help_id = util::new_id("help");
 let (tx, rx) = channel::<Value>();
 waiters.lock().unwrap().insert(help_id.clone(), tx);
 emit(json!({"type":"extension_ui_request","id":help_id,"method":"confirm",
-"title":"核准危險指令？","message":"bash: rm -rf /tmp/demo（DEMO 模擬核准卡）"}));
+"title":"核准危險指令？","message":format!("bash: {}（DEMO 模擬核准卡）", demo_cmd)}));
 let confirmed = rx
 .recv_timeout(Duration::from_secs(300))
 .ok()
