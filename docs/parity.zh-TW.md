@@ -1,5 +1,7 @@
 # Meowse 功能盤點：與 Muse bot 的對齊對照
 
+> **v0.6 更新（2026-12-20）**：主動層通電＋假設定/假宣稱清零（依 audit 盤點 P0 四組）：proactive/免打擾/mute 真生效、巡邏/Feed/Ideas/每日萃取預設啟用＋變化偵測、agent 排程/記憶工具閉環（extension＋排程卡）、真 TF-IDF、forget 擴掃真刪、注入配額保尾段＋people/groups INDEX＋session 刷新、失敗重試誠實通知、once 遲到補跑、未讀徽章。P1 未修：資料層 SQLite/journal、Pi 程序生命週期（zombie/LRU）、常駐化（開機自啟/系統匣）、hook 強化、前端虛擬化、HTTP gzip/keep-alive。真 Pi 工具呼叫/Windows/長巡邏未驗證。
+
 > **v0.5 更新（2026-12-20）**：依使用者定調「先 1:1 複製整個 Muse bot 功能、之後再客製化」，UI 全面重寫為 Muse 形狀（rail＋置中 chat＋狀態面板＋Settings 對話框＋手機五分頁），並補齊 Feed brief/intro/Love、Ideas 背景策展、Goals 子目標/簡報/check-in、排程 run history/hooks/回原對話、Library pin/trash/版本/space 狀態、記憶匯入/forget、Permissions 逐項管理等缺口。逐項對照、本地替代與雲端做不到原因見 [ui-parity.zh-TW.md](ui-parity.zh-TW.md)；Windows 匣/全域快捷鍵排 v0.5.1。以下為 v0.2 盤點原文（v0.3/v0.4 更新註記保留）。
 
 > **v0.4 更新（2026-12-20）**：本機瀏覽器自動化已實作——CDP 直連使用者自己的 Chrome/Edge（手寫 WebSocket、不用 Playwright、獨立 profile、headed 接管、per-site allow/ask/deny、password/結帳停下跳卡、evaluate 擋 cookie/storage、下載進 Library）。下方瀏覽器相關列已更新為 v0.4 狀態；細節見 [browser.zh-TW.md](browser.zh-TW.md)。

@@ -16,7 +16,7 @@ fn print_help() {
          meowse ask \"問題\" [--deep|--fast]        一次性 prompt，串流輸出到終端\n  \
          meowse export [路徑]                     匯出備份（記憶/目標/排程/對話）\n  \
          meowse import <路徑>                     從備份還原（會先備份現況）\n  \
-         meowse install-extension                 安裝核准閘門 + MCP + 瀏覽器 extension 到 ~/.pi/agent/extensions/\n  \
+         meowse install-extension                 安裝核准閘門 + MCP + 瀏覽器 + 排程/記憶工具 extension 到 ~/.pi/agent/extensions/\n  \
          meowse mcp list                          列出公司內 MCP server 與狀態\n  \
          meowse mcp test <name>                   測試連線並列工具\n  \
          meowse mcp tools <name>                  列某 server 工具與權限\n  \
@@ -125,10 +125,11 @@ fn main() {
         Some("install-extension") => {
             let dir = util::user_home().join(".pi/agent/extensions");
             let _ = std::fs::create_dir_all(&dir);
-            let files: [(&str, &str); 3] = [
+            let files: [(&str, &str); 4] = [
                 ("meowse-approval.ts", include_str!("../extensions/meowse-approval.ts")),
                 ("meowse-mcp.ts", include_str!("../extensions/meowse-mcp.ts")),
                 ("meowse-browser.ts", include_str!("../extensions/meowse-browser.ts")),
+                ("meowse-agent-tools.ts", include_str!("../extensions/meowse-agent-tools.ts")),
             ];
             for (name, content) in files {
                 let dest = dir.join(name);
@@ -140,7 +141,7 @@ fn main() {
                     }
                 }
             }
-            println!("之後 Pi 執行危險指令前會跳核准卡；agent 可用 mcp_list / mcp_call 呼叫公司內 MCP、用 browser_* 操作本機 Chrome/Edge（權限與接管都由 Meowse 把關）。");
+            println!("之後 Pi 執行危險指令前會跳核准卡；agent 可用 mcp_list / mcp_call 呼叫公司內 MCP、用 browser_* 操作本機 Chrome/Edge、用 schedule_*/memory_* 建排程與查/存/忘記憶（權限與接管都由 Meowse 把關）。");
         }
         Some("mcp") => mcp_cli(&home, &args[1..]),
         Some("browser") => browser_cli(&home, &args[1..]),
@@ -340,6 +341,11 @@ fn doctor(home: &std::path::Path) {
         if bdoc["attach"].as_str().unwrap_or("").is_empty() { "無（Meowse 自己啟動）" } else { bdoc["attach"].as_str().unwrap_or("") }
     );
     let browser_ext = util::user_home().join(".pi/agent/extensions/meowse-browser.ts");
+    let agent_ext = util::user_home().join(".pi/agent/extensions/meowse-agent-tools.ts");
+    println!(
+        "排程/記憶工具 extension：{}",
+        if agent_ext.exists() { "已安裝" } else { "未安裝（跑 `meowse install-extension`；未安裝時 agent 不能建排程/查記憶）" }
+    );
     println!(
         "瀏覽器 extension：{}",
         if browser_ext.exists() { "已安裝" } else { "未安裝（跑 `meowse install-extension`）" }

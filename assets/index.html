@@ -274,7 +274,7 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
 <input type="file" id="fileInput" multiple hidden>
 <script>
 "use strict";
-/* ============ Meowse v0.5 — Muse 1:1 UI ============ */
+/* ============ Meowse v0.6 — Muse 1:1 UI（主動層通電） ============ */
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const token=new URLSearchParams(location.search).get("token")||"";
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -394,11 +394,15 @@ function orderedTabs(){
   tabs.sort((a,b)=>(a[0]==="chat"?-1:b[0]==="chat"?1:0));
   return tabs;
 }
+function unreadBadge(){
+  const n=(state.status&&state.status.unreadInbox)||0;
+  return n?`<span class="badge" aria-label="未讀 ${n}">${n>99?"99+":n}</span>`:"";
+}
 function renderNav(){
   const tabs=orderedTabs();
   const pinned=state.spaces.filter(f=>f.pinned).slice(0,6);
   $("#rail").innerHTML=
-    `<button class="rail-btn ${state.view==="chat"?"active":""}" data-nav="chat" title="Chat">${icon("chat")}<span>Chat</span></button>
+    `<button class="rail-btn ${state.view==="chat"?"active":""}" data-nav="chat" title="Chat">${icon("chat")}<span>Chat</span>${unreadBadge()}</button>
      <button class="rail-btn" id="railSearch" title="Search (Cmd+K)">${icon("search")}<span>Search</span></button>`+
     tabs.filter(t=>t[0]!=="chat").map(t=>`<button class="rail-btn ${state.view===t[0]?"active":""}" data-nav="${t[0]}" title="${t[1]}">${icon(t[2])}<span>${t[1]}</span></button>`).join("")+
     `<div class="rail-sep"></div><div class="rail-spaces">
@@ -416,7 +420,7 @@ function renderNav(){
       {label:"Report an issue",icon:"chat",fn:()=>openSettings("help")},
     ])};
   $("#bottomBar").innerHTML=tabs.slice(0,5).map(t=>
-    `<button class="rail-btn ${state.view===t[0]?"active":""}" data-nav="${t[0]}">${icon(t[2])}<span>${t[1]}</span></button>`).join("")+
+    `<button class="rail-btn ${state.view===t[0]?"active":""}" data-nav="${t[0]}">${icon(t[2])}<span>${t[1]}</span>${t[0]==="chat"?unreadBadge():""}</button>`).join("")+
     `<button class="rail-btn" id="moreBtn">${icon("more")}<span>More</span></button>`;
   $$("#bottomBar [data-nav]").forEach(b=>b.onclick=()=>switchView(b.dataset.nav));
   $("#moreBtn").onclick=showMoreSheet;
@@ -525,6 +529,12 @@ function msgEl(m){
       ${m.replyQuote?`<div class="quote">${esc(m.replyQuote)}</div>`:""}
       ${stepsHtml(m.steps)}
       <div class="body">${md(m.text)}</div>
+      ${(m.card&&m.card.type==="schedule")?`<div class="card" style="margin:8px 0">
+        <div class="row"><strong class="grow">🕐 ${esc(m.card.name)}</strong>
+        <span class="pill">${esc(m.card.kind)} ${esc(m.card.expr)}</span></div>
+        <div class="muted small">下次執行：${m.card.nextRun?fmtTime(m.card.nextRun):"hook 觸發"} · 結果送到 ${esc(m.card.target||"chat")}</div>
+        <div style="margin-top:8px"><button class="btn" data-schedcard="${esc(m.card.id)}">在 Activity 管理</button></div>
+      </div>`:""}
       ${opts.length?`<div>${opts.map(o=>`<button class="chip" data-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`:""}
       ${(m.reactions&&m.reactions.length)?`<div class="reactions">${m.reactions.map(r=>`<span>${esc(r)}</span>`).join("")}</div>`:""}
       <div class="msg-meta">${fmtTime(m.ts)}${m.model?" · "+esc(m.model):""}</div>
@@ -561,6 +571,7 @@ function renderMessages(){
   bindMsgActions();scrollBottom();
 }
 function bindMsgActions(){
+  $$("#msgWrap [data-schedcard]").forEach(b=>b.onclick=()=>openStatusPanel("activity"));
   $$("#msgWrap [data-suggest]").forEach(b=>b.onclick=()=>guard(sendText(b.dataset.suggest)));
   $$("#msgWrap [data-opt]").forEach(b=>b.onclick=()=>guard(sendText(b.dataset.opt)));
   $$("#msgWrap .msg").forEach(el=>{
@@ -1334,7 +1345,8 @@ async function renderActivity(body,upcomingOnly){
   };
   $("#schedTemplates").onclick=()=>{
     const tpls=[["morning-brief","每日晨報"],["feed-daily","Feed 每日產生"],["ideas-daily","Ideas 每日策展"],
-      ["patrol-morning","主動巡視（早）"],["patrol-evening","主動巡視（晚）"],["weekly-review","每週回顧"],["memory-tidy","記憶整理"]];
+      ["patrol-morning","主動巡視（早）"],["patrol-noon","主動巡視（午）"],["patrol-evening","主動巡視（晚）"],
+      ["memory-extract","每日記憶萃取"],["weekly-review","每週回顧"],["memory-tidy","記憶整理"]];
     $("#schedBox").innerHTML="<h4>排程範本</h4>"+tpls.map(([v,l])=>
       `<div class="list-row"><span class="grow">${l}</span><button class="btn" data-tpl="${v}">啟用</button></div>`).join("");
     $$("#spBody [data-tpl]").forEach(b=>b.onclick=async()=>{
@@ -1373,7 +1385,7 @@ async function schedAction(s,act,e){
   showMenu(r.left-150,r.bottom+4,[
     {label:"Edit in chat（草稿修改）",icon:"chat",fn:()=>{
       switchView("chat");
-      input.value=`修改排程「${s.name}」：目前 ${s.kind} ${s.expr}，我想改成 `;
+      input.value=`修改排程「${s.name}」（id: ${s.id}，目前 ${s.kind} ${s.expr}）：請用 schedule_update 真的改成 `;
       autoGrow();input.focus();closeStatusPanel();}},
     {label:"執行歷史",icon:"clock",fn:()=>{
       modal(`<h2>${esc(s.name)} 執行歷史</h2>`+((s.runHistory&&s.runHistory.length)
@@ -1429,7 +1441,8 @@ async function renderIdentity(body){
     const q=$("#memQ").value.trim();if(!q)return;
     const hits=await get("/api/memory/search?q="+encodeURIComponent(q));
     $("#memResults").innerHTML=hits.length?hits.map(h=>
-      `<div class="list-row"><span class="grow"><span class="muted small">${esc(h.path)}:${h.line}</span><br>${esc(h.snippet)}</span></div>`).join("")
+      `<div class="list-row"><span class="grow"><span class="muted small">${esc(h.path)}:${h.line} · score ${h.score}</span><br>${esc(h.snippet)}</span></div>`).join("")
+        +(r.length&&r[0].truncated?`<p class="muted small">命中 ${r[0].totalMatches} 處，只顯示前 ${r.length}（TF-IDF 排序）</p>`:"")
       :'<p class="muted">沒有命中</p>';
   };
 }
@@ -1509,7 +1522,7 @@ async function setGeneral(body){
     </div>
     <h4>主動與通知</h4>
     <div class="set-row"><span class="grow"><label>主動訊息</label><br>
-      <span class="muted small">巡視目標/排程並在值得說時提醒（排程在 Activity 管理）</span></span>
+      <span class="muted small">巡邏早/午/晚、Feed/Ideas 每日、每日記憶萃取、安靜 4 小時後回顧（排程在 Activity 管理；巡邏無變化不通知）</span></span>
       <label class="switch"><input type="checkbox" id="cfgProactive" ${cfg.proactiveEnabled?"checked":""}><i></i></label></div>
     <div class="set-row"><span class="grow"><label>頻率</label></span>
       <select id="cfgFreq">${[["daily","每日"],["twice-daily","每日兩次"],["weekly","每週"],["off","關閉"]].map(([v,l])=>
@@ -1519,9 +1532,12 @@ async function setGeneral(body){
     <div class="field"><label>免打擾時段</label>
       <input id="cfgQuiet" value="${esc(cfg.quietHours||"")}" placeholder="22:00-08:00"></div>
     <div class="set-row"><span class="grow"><label>瀏覽器通知</label><br>
-      <span class="muted small">核准/排程完成時通知（分頁開著才收得到；無原生 push）</span></span>
+      <span class="muted small">核准/排程完成時通知（分頁開著才收得到；無原生 push；免打擾時段只進 Inbox 亮徽章）</span></span>
       <label class="switch"><input type="checkbox" id="cfgNotify" ${cfg.notifications?"checked":""}><i></i></label>
       <button class="btn" id="notifyPerm">授權通知</button></div>
+    <div class="set-row"><span class="grow"><label>一鍵全關主動功能</label><br>
+      <span class="muted small">關閉主動開關並停用全部主動類排程（巡邏/Feed/Ideas/萃取）</span></span>
+      <button class="btn danger" id="proactiveOffAll">全關</button></div>
     <h4>Meowse 引擎（Pi）</h4>
     <div class="card">
       <p class="small">${status.pi&&status.pi.found?`Pi：${esc(status.pi.path||"")} ${esc(status.pi.version||"")}`:"找不到 Pi（DEMO echo 模式）"}</p>
@@ -1549,6 +1565,10 @@ async function setGeneral(body){
   $("#cfgTopics").onchange=e=>guard(saveCfg({proactiveTopics:e.target.value}));
   $("#cfgQuiet").onchange=e=>guard(saveCfg({quietHours:e.target.value}));
   $("#cfgNotify").onchange=e=>guard(saveCfg({notifications:e.target.checked}));
+  $("#proactiveOffAll").onclick=async()=>{
+    if(!await confirmDialog("一鍵全關主動功能？","主動開關將關閉，巡邏/Feed/Ideas/記憶萃取排程全部停用。","全關"))return;
+    const r=await post("/api/proactive/disable-all",{});
+    state.config.proactiveEnabled=false;toast(`已全關（停用 ${r.disabled} 個排程）`);guard(renderSetPane())};
   $("#notifyPerm").onclick=async()=>{
     if(!("Notification"in window))return toast("此瀏覽器不支援通知","error");
     const p=await Notification.requestPermission();toast("通知權限："+p)};
@@ -1822,7 +1842,7 @@ function setData(body){
     </div>
     <h4>Forget 忘記一件事</h4>
     <div class="card">
-      <p class="small">先掃描副本（記憶檔、對話、Feed、Goals、會讓它復活的排程），確認後刪除並驗證。</p>
+      <p class="small">先掃描副本（記憶檔、對話標題/訊息、Feed、Goals 含日誌、Ideas、Inbox、排程、子代理、Activity、workspace/skills 文字檔），確認後真刪除並以同一擴大範圍重掃驗證。已匯出備份、Pi session 檔、回收桶實體檔與二進位檔不在範圍。</p>
       <div class="row"><input class="grow" id="forgetQ" placeholder="要忘記的關鍵字">
       <button class="btn" id="forgetScan">掃描副本</button></div>
       <div id="forgetOut" style="margin-top:10px"></div>
@@ -1849,14 +1869,15 @@ function setData(body){
     const q=$("#forgetQ").value.trim();if(!q)return toast("先填關鍵字","error");
     const r=await post("/api/memory/forget",{query:q,confirm:false});
     $("#forgetOut").innerHTML=(r.matches.length
-      ?r.matches.map(m=>`<div class="list-row"><span class="grow"><span class="muted small">${esc(m.where)}${m.line?":"+m.line:""}</span><br>${esc(m.snippet)}</span></div>`).join("")
+      ?r.matches.map(m=>`<div class="list-row"><span class="grow"><span class="muted small">${esc(m.where)}${m.line?":"+m.line:""} · ${esc(m.action||"")}</span><br>${esc(m.snippet)}</span></div>`).join("")
         +`<button class="btn danger" id="forgetDo" style="margin-top:10px">確認刪除以上副本</button>`
       :'<p class="muted">找不到副本</p>');
     const btn=$("#forgetDo");
     if(btn)btn.onclick=async()=>{
       const r2=await post("/api/memory/forget",{query:q,confirm:true});
-      $("#forgetOut").innerHTML=`<p>已刪除 ${r2.removed} 處，剩餘命中 ${r2.remaining}。</p>
-        <p class="muted small">${esc(r2.note||"")}</p>`;toast("Forget 完成")};
+      $("#forgetOut").innerHTML=`<p>已刪除 ${r2.removed} 處，擴大範圍重掃剩餘命中 ${r2.remaining}。</p>`
+        +((r2.residual&&r2.residual.length)?r2.residual.map(m=>`<div class="list-row"><span class="grow"><span class="muted small">殘留 ${esc(m.where)}</span><br>${esc(m.snippet)}</span></div>`).join(""):"")
+        +`<p class="muted small">${esc(r2.note||"")}</p>`;toast("Forget 完成");guard(refreshBadges())};
   };
   $("#exportBtn").onclick=async()=>{
     const r=await post("/api/export",{});
@@ -2022,6 +2043,7 @@ async function loadStatus(){
     banner.innerHTML=`⚠️ DEMO 模式（echo agent，非真 Pi）：找不到 Pi 或指定 --demo。`+
       `安裝 Pi 並在 Settings &gt; General 檢查路徑，或跑 <code>meowse doctor</code>。`;
   }else banner.style.display="none";
+  renderNav();
   return state.status;
 }
 function showOnboarding(){

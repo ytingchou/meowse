@@ -27,8 +27,11 @@ command only echoes.
 """
 
 import json
+import os
+import re
 import shlex
 import sys
+import urllib.request
 
 MODELS = [
     {
@@ -141,6 +144,74 @@ class FakePi:
         if len(summary) > 60:
             summary = summary[:60] + "…"
         intro = "收到你的訊息：「%s」。我來處理。" % summary
+
+
+        # v0.6: Meowse 主動/工具標記（模擬 extension 工具呼叫與主動 prompt）
+        if "[[meowse-fail]]" in user_message:
+            emit({"type": "error", "error": "fake-pi 模擬失敗（[[meowse-fail]]）"})
+            emit({"type": "agent_end", "messages": [], "willRetry": False})
+            emit({"type": "agent_settled"})
+            return
+        tool_m = re.search(r"\[\[meowse-tool:([a-z_]+):(\{.*?\})\]\]", user_message, re.S)
+        if tool_m:
+            tool_name, args_json = tool_m.group(1), tool_m.group(2)
+            emit({"type": "tool_execution_start", "toolCallId": "call-tool",
+                  "toolName": tool_name, "args": json.loads(args_json)})
+            result_text = ""
+            is_error = False
+            try:
+                base = os.environ.get("MEOWSE_API", "").rstrip("/")
+                if not base:
+                    raise RuntimeError("MEOWSE_API 未設定")
+                req = urllib.request.Request(
+                    base + "/api/agent/tools",
+                    data=json.dumps({
+                        "tool": tool_name,
+                        "arguments": json.loads(args_json),
+                        "chatId": os.environ.get("MEOWSE_CHAT_ID", ""),
+                        "background": os.environ.get("MEOWSE_BACKGROUND") == "1",
+                    }).encode(),
+                    headers={"Content-Type": "application/json",
+                             "x-meowse-token": os.environ.get("MEOWSE_TOKEN", "")},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    result_text = resp.read().decode()
+            except Exception as e:  # noqa: BLE001 - fake 回報錯誤即可
+                is_error = True
+                body = ""
+                if hasattr(e, "read"):
+                    try:
+                        body = e.read().decode()
+                    except Exception:
+                        body = ""
+                result_text = body or str(e)
+            emit({"type": "tool_execution_end", "toolCallId": "call-tool",
+                  "toolName": tool_name, "isError": is_error,
+                  "result": {"content": [{"type": "text", "text": result_text[:500]}]}})
+            reply = "工具 %s 結果：%s" % (tool_name, result_text[:800])
+            self.emit_text_delta(reply, reply)
+            self._emit_turn_tail(reply)
+            return
+        canned = None
+        if "[MEOWSE_IDEAS]" in user_message:
+            canned = ("整理記憶筆記｜把 MEMORY.md 去重並分主題\n"
+                      "建立晨報排程｜每天早上整理目標與待辦\n"
+                      "盤點 Library 檔案｜找出可封存的舊成果")
+        elif "[MEOWSE_EXTRACT]" in user_message:
+            canned = ("- 使用者喜歡烏龍茶（fake 萃取）\n"
+                      "- 使用者決定每週五做回顧（fake 萃取）")
+        elif "[MEOWSE_QUIET_REVIEW]" in user_message:
+            canned = ("- 事實：使用者喜歡烏龍茶（fake 回顧）\n"
+                      "- 待跟進：確認下週回顧時間")
+        elif "[MEOWSE_PATROL]" in user_message:
+            canned = "巡邏發現變化：請看 Inbox 說明（fake 巡邏回覆）。"
+        elif "[MEOWSE_FEED]" in user_message:
+            canned = "今日 Feed（fake）：依 brief 與口味整理的重點，無捏造來源。"
+        if canned is not None:
+            self.emit_text_delta(canned, canned)
+            self._emit_turn_tail(canned)
+            return
 
         dangerous = "危險" in user_message or "danger" in user_message.lower()
 

@@ -29,6 +29,8 @@ pub struct App {
     pub token: String,
     store: Mutex<Store>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// v0.6：session 建立時的記憶簽名（mtime 變更 → 下一則訊息重啟 session）
+    session_sigs: Mutex<HashMap<String, String>>,
     streams: Mutex<HashMap<String, StreamBuf>>,
     subs: Mutex<Vec<(String, Sender<String>)>>, // (chatId 或 "*", sender)
     help_waiters: HelpWaiters,
@@ -67,6 +69,7 @@ impl App {
             token,
             store: Mutex::new(store),
             sessions: Mutex::new(HashMap::new()),
+            session_sigs: Mutex::new(HashMap::new()),
             streams: Mutex::new(HashMap::new()),
             subs: Mutex::new(Vec::new()),
             help_waiters: Arc::new(Mutex::new(HashMap::new())),
@@ -197,6 +200,9 @@ impl App {
                 ));
             }
         }
+        prompt.push_str(
+            "\nMeowse 工具：你有 schedule_create/list/update/delete/run_now 與 memory_search/save/forget 工具（經 Meowse API，權限閘門在 Meowse 端）。使用者要定時/提醒/每天每週做某事就用 schedule_create 真建立，不要口頭答應；改排程先 schedule_list 找 id 再 schedule_update。學到重要事實用 memory_save（去重）；查過去事實用 memory_search；要忘記用 memory_forget（跳確認卡）。工具回錯誤就誠實說明，不要假裝成功。\n",
+        );
         prompt.push_str(
             "\n本機瀏覽器：你有 browser_* 工具（browser_open/navigate/extract/screenshot/click/type/select/scroll/key/tabs/close/upload/evaluate），             驅動使用者自己的 Chrome/Edge（獨立 profile，登入狀態存本機）。需要看網站、查內網系統、填表時用它；先 browser_extract 看實際文字與元素 selector，             引用頁面內容要引實際擷取文字，不要捏造頁面內容；截圖存 Library，你看不到圖片內容，不要假裝看過。             邊界：絕不輸入密碼、驗證碼、信用卡——遇到登入/驗證/結帳頁，工具會停下跳「需要你幫忙」卡請使用者接管可見視窗，你等使用者完成後重新 extract 再繼續，不要繞過。             新網站首次造訪會跳權限卡（allow/ask/deny），被拒絕就停下說明，不要重試同一動作。上傳檔案每次都要使用者核准；下載會進 Library 並告知使用者。             evaluate 預設需核准且擋 cookie/localStorage/sessionStorage，不要試圖讀登入憑證。\n",
         );
@@ -504,7 +510,30 @@ impl App {
             .lock()
             .unwrap()
             .insert(chat_id.to_string(), session.clone());
+        let sig = self.store.lock().unwrap().memory_signature();
+        self.session_sigs.lock().unwrap().insert(chat_id.to_string(), sig);
         Ok(session)
+    }
+
+    /// v0.6 session 記憶刷新：記憶檔 mtime 變更且非執行中 → 殺掉舊 session，
+    /// 下一則訊息以新 system prompt 重啟（明示通知使用者）。
+    fn refresh_session_if_memory_changed(&self, chat_id: &str) {
+        let running = self.streams.lock().unwrap().get(chat_id).map(|b| b.running).unwrap_or(false);
+        if running { return; }
+        let current = self.store.lock().unwrap().memory_signature();
+        let old = self.session_sigs.lock().unwrap().get(chat_id).cloned();
+        if let Some(old) = old {
+            if old != current {
+                if let Some(sess) = self.sessions.lock().unwrap().remove(chat_id) { sess.kill(); }
+                self.session_sigs.lock().unwrap().remove(chat_id);
+                let mut store = self.store.lock().unwrap();
+                store.log_activity("memory", "記憶已更新，session 將於下一則訊息重啟重新注入");
+                store.save();
+                drop(store);
+                self.broadcast(chat_id, json!({"type":"notify",
+                    "message":"記憶已更新，下一則訊息會以最新記憶重新啟動 session","level":"info"}));
+            }
+        }
     }
 
     fn on_agent_event(self: &Arc<Self>, chat_id: &str, ev: Value) {
@@ -772,6 +801,7 @@ impl App {
             text: String,
             steps: Vec<Step>,
             notes: Vec<String>,
+            error: String,
         }
         let collect = Arc::new(Mutex::new(Collect::default()));
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
@@ -833,6 +863,10 @@ impl App {
                         }
                     }
                 }
+                "error" | "extension_error" => {
+                    c2.lock().unwrap().error = ev.get("error")
+                        .and_then(|e| e.as_str()).unwrap_or("agent 執行錯誤").to_string();
+                }
                 "agent_settled" | "_session_closed" => {
                     let _ = d2.send(());
                 }
@@ -873,6 +907,9 @@ impl App {
             return Err("背景任務逾時（15 分鐘）".into());
         }
         let c = collect.lock().unwrap();
+        if !c.error.is_empty() {
+            return Err(c.error.clone());
+        }
         let mut text = c.text.clone();
         for note in &c.notes {
             if let Some(u) = note.strip_prefix("__usage__") {
@@ -964,40 +1001,45 @@ impl App {
         id
     }
 
-    fn check_missed_schedules(&self) {
+    /// v0.6：once 錯過補跑一次並標示遲到（不作廢）；週期排程跳下一次並記 missed
+    fn check_missed_schedules(self: &Arc<Self>) {
         let now = util::now_ms();
-        let mut store = self.store.lock().unwrap();
-        let offset = store.db.config.timezone_offset_minutes;
-        let mut changed = false;
-        for s in store.db.schedules.iter_mut() {
-            if s.enabled {
+        let mut late_once: Vec<Schedule> = Vec::new();
+        let mut missed_periodic = 0usize;
+        {
+            let mut store = self.store.lock().unwrap();
+            let offset = store.db.config.timezone_offset_minutes;
+            for s in store.db.schedules.iter_mut() {
+                if !s.enabled { continue; }
                 if let Some(next) = s.next_run {
                     if next < now - 60_000 {
                         s.missed += 1;
-                        changed = true;
                         if s.kind == "once" {
                             s.enabled = false;
                             s.next_run = None;
-                        } else {
+                            s.last_run = Some(now);
+                            late_once.push(s.clone());
+                        } else if s.kind != "hook" {
                             s.next_run = util::schedule_next(&s.kind, &s.expr, now, offset);
+                            missed_periodic += 1;
                         }
                     }
                 }
             }
-        }
-        if changed {
-            store.db.inbox.insert(
-                0,
-                InboxItem {
+            if !late_once.is_empty() || missed_periodic > 0 {
+                store.db.inbox.insert(0, InboxItem {
                     id: util::new_id("inbox"),
                     title: "有排程在 Meowse 未執行期間錯過".into(),
-                    body: "已在排程頁標示 missed 次數；週期排程已自動排下一次，一次性排程已停用。".into(),
-                    source: "scheduler".into(),
-                    read: false,
-                    ts: now,
-                },
-            );
-            store.save();
+                    body: format!("一次性排程 {} 個已補跑一次（結果標示遲到）；週期排程 {} 個已排下一次並標示 missed。",
+                        late_once.len(), missed_periodic),
+                    source: "scheduler".into(), read: false, ts: now,
+                });
+                store.save();
+            }
+        }
+        for sched in late_once {
+            let app = self.clone();
+            std::thread::spawn(move || app.execute_schedule_opts(&sched, true, false));
         }
     }
 
@@ -1005,6 +1047,20 @@ impl App {
         loop {
             std::thread::sleep(Duration::from_secs(15));
             let now = util::now_ms();
+            // v0.6 對話安靜後回顧（閒置 >4h、非免打擾、每日上限依 frequency）
+            {
+                let due = {
+                    let mut store = self.store.lock().unwrap();
+                    match store.quiet_review_due(now) {
+                        Ok(()) => { store.mark_quiet_review(now); store.save(); true }
+                        Err(_) => false,
+                    }
+                };
+                if due {
+                    let app = self.clone();
+                    std::thread::spawn(move || app.run_quiet_review());
+                }
+            }
             // v0.5 event hooks：kind=hook, expr=file:<相對路徑> 或 file:<路徑>:contains:<文字>
             {
                 let mut store = self.store.lock().unwrap();
@@ -1023,7 +1079,7 @@ impl App {
                 drop(store);
                 for sch in fired {
                     let app = self.clone();
-                    std::thread::spawn(move || app.execute_schedule(&sch));
+                    std::thread::spawn(move || app.execute_schedule_opts(&sch, false, false));
                 }
             }
             let due: Vec<Schedule> = {
@@ -1061,48 +1117,258 @@ impl App {
                 }
                 let app = self.clone();
                 std::thread::spawn(move || {
-                    app.execute_schedule(&sched);
+                    app.execute_schedule_opts(&sched, false, false);
                     app.sched_running.lock().unwrap().retain(|x| x != &sched.id);
                 });
             }
         }
     }
 
-    fn execute_schedule(self: &Arc<Self>, sched: &Schedule) {
-        let outcome = self.run_oneshot(&sched.prompt, &sched.mode);
-        let ok_run = outcome.is_ok();
-        let (title, body) = match outcome {
-            Ok((text, _)) => (sched.name.clone(), text),
-            Err(e) => (format!("{}（失敗）", sched.name), format!("排程執行失敗：{}", e)),
+    pub fn execute_schedule(self: &Arc<Self>, sched: &Schedule) {
+        self.execute_schedule_opts(sched, false, false)
+    }
+
+    /// v0.6 排程執行：proactive gate（開關/頻率/mute）→ 巡邏快照 diff → topics/brief/taste 注入
+    /// → 失敗退避重試一次 → 誠實通知（失敗寫「執行失敗」+原因；免打擾只落 Inbox 不跳通知）
+    pub fn execute_schedule_opts(self: &Arc<Self>, sched: &Schedule, late: bool, manual: bool) {
+        let cat = schedule_category(sched);
+        let now = util::now_ms();
+        // gate
+        {
+            let mut store = self.store.lock().unwrap();
+            if let Err(reason) = store.proactive_gate(sched, now, manual) {
+                if let Some(s) = store.db.schedules.iter_mut().find(|x| x.id == sched.id) {
+                    s.run_history.insert(0, json!({"ts":now,"status":"skipped","summary":reason,"attempt":0}));
+                    s.run_history.truncate(30);
+                }
+                store.log_activity("schedule", &format!("排程「{}」跳過：{}", sched.name, reason));
+                store.save();
+                return;
+            }
+            store.save();
+        }
+        // 巡邏變化偵測：無變化不跑 agent、不通知，只記 Activity
+        let mut patrol_diff: Vec<String> = Vec::new();
+        if cat == "patrol" {
+            let mut store = self.store.lock().unwrap();
+            let snapshot = store.patrol_snapshot();
+            patrol_diff = Store::patrol_diff_summary(&store.db.patrol_snapshot.clone(), &snapshot);
+            store.db.patrol_snapshot = snapshot;
+            if patrol_diff.is_empty() {
+                if let Some(s) = store.db.schedules.iter_mut().find(|x| x.id == sched.id) {
+                    s.run_history.insert(0, json!({"ts":now,"status":"skipped","summary":"巡邏無變化，未通知","attempt":0}));
+                    s.run_history.truncate(30);
+                }
+                store.log_activity("patrol", &format!("巡邏「{}」無變化，未通知", sched.name));
+                store.save();
+                return;
+            }
+            store.save();
+        }
+        // 每日萃取：DEMO/無 Pi 誠實跳過
+        if cat == "memory-extract" && self.demo {
+            let mut store = self.store.lock().unwrap();
+            if let Some(s) = store.db.schedules.iter_mut().find(|x| x.id == sched.id) {
+                s.run_history.insert(0, json!({"ts":now,"status":"skipped","summary":"DEMO/無 Pi，記憶萃取誠實跳過","attempt":0}));
+                s.run_history.truncate(30);
+            }
+            store.log_activity("memory", "每日記憶萃取跳過（DEMO/無 Pi）");
+            store.save();
+            return;
+        }
+        // 組 prompt（topics/brief/taste 真值注入 + 巡邏 diff + 萃取逐字稿）
+        let prompt = {
+            let store = self.store.lock().unwrap();
+            let mut p = store.augment_proactive_prompt(sched, &sched.prompt);
+            if cat == "patrol" {
+                p.push_str(&format!("\n\n本次巡邏偵測到的變化：{}。只針對變化提醒，不要泛泛而談。",
+                    patrol_diff.join("、")));
+            }
+            if cat == "memory-extract" {
+                let offset = store.db.config.timezone_offset_minutes;
+                let today = util::date_key(now, offset);
+                let mut transcript = String::new();
+                let mut sources: Vec<String> = Vec::new();
+                for c in &store.db.chats {
+                    for m in &c.messages {
+                        if util::date_key(m.ts, offset) == today && (m.role == "user" || m.role == "assistant") {
+                            transcript.push_str(&format!("[{}] {}: {}\n", c.id, m.role,
+                                m.text.chars().take(500).collect::<String>()));
+                            if !sources.contains(&c.id) { sources.push(c.id.clone()); }
+                        }
+                    }
+                }
+                if transcript.trim().is_empty() {
+                    drop(store);
+                    let mut store = self.store.lock().unwrap();
+                    if let Some(s) = store.db.schedules.iter_mut().find(|x| x.id == sched.id) {
+                        s.run_history.insert(0, json!({"ts":now,"status":"skipped","summary":"今日無對話，無可萃取","attempt":0}));
+                        s.run_history.truncate(30);
+                    }
+                    store.log_activity("memory", "每日記憶萃取：今日無對話，跳過");
+                    store.save();
+                    return;
+                }
+                p.push_str(&format!("\n\n今日對話逐字稿（來源對話 {}）：\n{}\n\n輸出格式：每行一條事實，以「- 」開頭；只寫值得長期記住的事實/偏好/決策，密鑰絕不寫；沒有就輸出空行，不要捏造。",
+                    sources.join("、"), transcript.chars().take(12000).collect::<String>()));
+            }
+            p
+        };
+        // 失敗退避重試一次
+        let delay_ms: u64 = std::env::var("MEOWSE_RETRY_DELAY_MS").ok()
+            .and_then(|v| v.parse().ok()).unwrap_or(10_000);
+        let (outcome, attempts) = run_with_retry(|| self.run_oneshot_ctx(&prompt, &sched.mode, true, &sched.chat_id), delay_ms);
+        let late_tag = if late { "（遲到補跑）" } else { "" };
+        // 分類落地
+        let (ok_run, title, body) = match &outcome {
+            Ok((text, _)) => {
+                match cat.as_str() {
+                    "ideas" => {
+                        let cards = parse_idea_lines(text);
+                        let mut store = self.store.lock().unwrap();
+                        let existing: Vec<String> = store.db.ideas.iter()
+                            .map(|i| i.title.trim().to_lowercase()).collect();
+                        let mut added = 0usize;
+                        for (t, b) in &cards {
+                            if existing.contains(&t.trim().to_lowercase()) { continue; }
+                            store.db.ideas.insert(0, Idea { id: util::new_id("idea"),
+                                title: t.clone(), body: b.clone(), status: "open".into(),
+                                ts: util::now_ms(), expires_at: util::now_ms() + 14 * 86_400_000 });
+                            added += 1;
+                        }
+                        store.save();
+                        drop(store);
+                        if added == 0 {
+                            (false, format!("{}{}（執行失敗）", sched.name, late_tag),
+                             "Ideas 每日策展未產出可解析的新卡片（格式需「標題｜說明」或全部與既有重複），未假裝成功。".to_string())
+                        } else {
+                            (true, format!("{}{}", sched.name, late_tag),
+                             format!("已產出 {} 張 Ideas 卡片（去重後）。", added))
+                        }
+                    }
+                    "memory-extract" => {
+                        let facts = parse_fact_lines(text);
+                        let source = {
+                            let store = self.store.lock().unwrap();
+                            store.db.chats.iter().max_by_key(|c| c.updated_at)
+                                .map(|c| c.id.clone()).unwrap_or_default()
+                        };
+                        let (added, skipped) = self.store.lock().unwrap()
+                            .append_extracted_facts(&facts, &source);
+                        (true, format!("{}{}", sched.name, late_tag),
+                         format!("記憶萃取完成：新增 {} 條、去重跳過 {} 條（寫入當日筆記 + MEMORY.md，附來源對話 id 與日期）。", added, skipped))
+                    }
+                    "patrol" => (true, format!("巡邏提醒{}", late_tag),
+                        format!("變化：{}\n\n{}", patrol_diff.join("、"), text)),
+                    _ => (true, format!("{}{}", sched.name, late_tag), text.clone()),
+                }
+            }
+            Err(e) => (false, format!("{}{}（執行失敗）", sched.name, late_tag),
+                       format!("排程執行失敗（已重試 {} 次）：{}", attempts, e)),
         };
         let summary: String = body.chars().take(160).collect();
-        let mut store = self.store.lock().unwrap();
-        if let Some(s) = store.db.schedules.iter_mut().find(|x| x.id == sched.id) {
-            s.run_history.insert(0, json!({"ts":util::now_ms(),"status":if ok_run{"done"}else{"failed"},"summary":summary}));
-            s.run_history.truncate(30);
-        }
-        store.log_activity("schedule", &format!("排程「{}」{}", sched.name, if ok_run{"完成"}else{"失敗"}));
-        if sched.target == "chat" && !sched.chat_id.is_empty() {
-            if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == sched.chat_id) {
-                chat.messages.push(Msg{ id:util::new_id("msg"), role:"assistant".into(),
-                    text:format!("**{}**\n\n{}", title, body), steps:vec![], ts:util::now_ms(),
-                    model:String::new(), usage:None, reactions:vec![], reply_to:String::new(), reply_quote:String::new() });
-                chat.updated_at = util::now_ms();
+        let should_notify = {
+            let mut store = self.store.lock().unwrap();
+            if let Some(s) = store.db.schedules.iter_mut().find(|x| x.id == sched.id) {
+                s.run_history.insert(0, json!({"ts":util::now_ms(),
+                    "status": if ok_run { "done" } else { "failed" },
+                    "summary": summary, "attempt": attempts, "late": late}));
+                s.run_history.truncate(30);
             }
-        } else if sched.target == "inbox" {
-            store.db.inbox.insert(0, InboxItem{ id:util::new_id("inbox"), title, body,
-                source:"schedule".into(), read:false, ts:util::now_ms() });
-        } else {
-            store.db.feed.insert(0, FeedItem{ id:util::new_id("feed"), title, body,
-                source:format!("schedule:{}", sched.name), ts:util::now_ms(),
-                category:"排程".into(), kicker:sched.name.clone(), ..Default::default() });
-        }
-        store.save(); drop(store);
+            store.log_activity("schedule", &format!("排程「{}」{}{}", sched.name,
+                if ok_run { "完成" } else { "執行失敗" }, late_tag));
+            // 落地：feed/ideas 類進各自頁；chat 不存在 fallback Inbox；失敗一律進 Inbox
+            let target = if !ok_run { "inbox" }
+                else if cat == "feed" { "feed" }
+                else if cat == "ideas" { "inbox" }
+                else { sched.target.as_str() };
+            let mut delivered_to_chat = false;
+            if target == "chat" && !sched.chat_id.is_empty() {
+                if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == sched.chat_id) {
+                    chat.messages.push(Msg { id: util::new_id("msg"), role: "assistant".into(),
+                        text: format!("**{}**\n\n{}", title, body), steps: vec![], ts: util::now_ms(),
+                        ..Default::default() });
+                    chat.updated_at = util::now_ms();
+                    delivered_to_chat = true;
+                }
+            }
+            if !delivered_to_chat {
+                if target == "feed" {
+                    store.db.feed.insert(0, FeedItem { id: util::new_id("feed"), title: title.clone(),
+                        body: body.clone(), source: format!("schedule:{}", sched.name), ts: util::now_ms(),
+                        category: "排程".into(), kicker: sched.name.clone(), ..Default::default() });
+                } else {
+                    // inbox（含 chat 已刪 fallback）
+                    store.db.inbox.insert(0, InboxItem { id: util::new_id("inbox"), title: title.clone(),
+                        body: body.clone(), source: if cat == "patrol" { "patrol".into() } else { "schedule".into() },
+                        read: false, ts: util::now_ms() });
+                }
+            }
+            store.save();
+            store.should_notify(util::now_ms())
+        };
         self.broadcast("*", json!({"type":"inbox"}));
-        if sched.target=="chat" && !sched.chat_id.is_empty() {
+        if sched.target == "chat" && !sched.chat_id.is_empty() {
             self.broadcast(&sched.chat_id, json!({"type":"reload","chatId":sched.chat_id}));
         }
-        self.broadcast("*", json!({"type":"notify","message":format!("排程「{}」已完成", sched.name),"level":"info"}));
+        // 誠實通知 + 免打擾不跳瀏覽器通知（只落 Inbox，徽章會亮）
+        if should_notify {
+            if ok_run {
+                self.broadcast("*", json!({"type":"notify",
+                    "message": format!("排程「{}」已完成{}", sched.name, late_tag), "level":"info"}));
+            } else {
+                self.broadcast("*", json!({"type":"notify",
+                    "message": format!("排程「{}」執行失敗：{}", sched.name,
+                        body.chars().take(120).collect::<String>()), "level":"error"}));
+            }
+        }
+    }
+
+    /// 對話安靜後回顧：背景整理萃取記憶/待跟進，結果只進 Inbox 不吵人；DEMO 誠實跳過
+    pub fn run_quiet_review(self: &Arc<Self>) {
+        if self.demo {
+            let mut store = self.store.lock().unwrap();
+            store.log_activity("proactive", "安靜後回顧跳過（DEMO/無 Pi）");
+            store.save();
+            return;
+        }
+        let (prompt, source) = {
+            let store = self.store.lock().unwrap();
+            let topics = store.db.config.proactive_topics.trim().to_string();
+            let recent: Vec<String> = store.db.chats.iter()
+                .max_by_key(|c| c.updated_at)
+                .map(|c| c.messages.iter().rev().take(20).rev()
+                    .map(|m| format!("{}: {}", m.role, m.text.chars().take(400).collect::<String>()))
+                    .collect())
+                .unwrap_or_default();
+            let source = store.db.chats.iter().max_by_key(|c| c.updated_at)
+                .map(|c| c.id.clone()).unwrap_or_default();
+            (format!("[MEOWSE_QUIET_REVIEW] 對話已安靜超過 4 小時。整理最近對話：值得長期記住的事實每行一條以「- 事實：」開頭；待跟進事項每行一條以「- 待跟進：」開頭。{}不要捏造。\n\n{}",
+                if topics.is_empty() { String::new() } else { format!("主動主題：{}。", topics) },
+                recent.join("\n")), source)
+        };
+        match self.run_oneshot_ctx(&prompt, "fast", true, "") {
+            Ok((text, _)) => {
+                let facts: Vec<String> = parse_fact_lines(&text).into_iter()
+                    .filter_map(|l| l.strip_prefix("事實：").map(|x| x.to_string())).collect();
+                let (added, skipped) = self.store.lock().unwrap()
+                    .append_extracted_facts(&facts, &source);
+                let mut store = self.store.lock().unwrap();
+                store.db.inbox.insert(0, InboxItem { id: util::new_id("inbox"),
+                    title: "安靜後回顧".into(),
+                    body: format!("{}\n\n（記憶萃取：新增 {} 條、去重跳過 {} 條）", text, added, skipped),
+                    source: "quiet-review".into(), read: false, ts: util::now_ms() });
+                store.log_activity("proactive", "安靜後回顧完成，結果進 Inbox");
+                store.save();
+                drop(store);
+                self.broadcast("*", json!({"type":"inbox"})); // 只亮徽章，不跳通知
+            }
+            Err(e) => {
+                let mut store = self.store.lock().unwrap();
+                store.log_activity("proactive", &format!("安靜後回顧執行失敗：{}", e));
+                store.save();
+            }
+        }
     }
 
     fn status_json(&self) -> Value {
@@ -1264,6 +1530,7 @@ impl App {
                 if let Some(s) = self.sessions.lock().unwrap().remove(*id) {
                     s.kill();
                 }
+                self.session_sigs.lock().unwrap().remove(*id);
                 let mut store = self.store.lock().unwrap();
                 store.db.chats.retain(|c| &c.id != id);
                 store.save();
@@ -1460,16 +1727,20 @@ impl App {
                     "browser": self.browser.doctor_json(),
                     "browserExtensionInstalled": util::user_home()
                         .join(".pi/agent/extensions/meowse-browser.ts").exists(),
+                    "agentToolsExtensionInstalled": util::user_home()
+                        .join(".pi/agent/extensions/meowse-agent-tools.ts").exists(),
                 }))
             }
             ("POST", ["api", "feed", "generate"]) => {
                 // 背景產生一則 Feed（真跑 agent；DEMO 模式為 echo 並在標題標示）
-                let (brief, taste) = { let store=self.store.lock().unwrap();
+                let (brief, taste, topics) = { let store=self.store.lock().unwrap();
                     (store.db.config.feed_prompt.clone(),
-                     store.db.taste.iter().take(10).map(|t| format!("{}:{}", t["kind"].as_str().unwrap_or(""), t["title"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("；")) };
+                     store.db.taste.iter().take(10).map(|t| format!("{}:{}", t["kind"].as_str().unwrap_or(""), t["title"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("；"),
+                     store.db.config.proactive_topics.clone()) };
                 let prompt = body["prompt"].as_str().map(|x|x.to_string()).unwrap_or_else(||
-                    format!("產生一則今日 Feed。Brief：{}。口味回饋（love 多寫類似、skip/delete 少寫）：{}。讀 MEMORY.md、目標與最近筆記，整理值得注意的重點，引用必須來自實際來源。沒有資料就誠實說沒有，不要捏造。",
-                        if brief.is_empty(){"依我的記憶與目標挑值得注意的事"}else{&brief}, taste));
+                    format!("[MEOWSE_FEED] 產生一則今日 Feed。Brief：{}。口味回饋（love 多寫類似、skip/delete 少寫）：{}。主動主題：{}。讀 MEMORY.md、目標與最近筆記，整理值得注意的重點，引用必須來自實際來源。沒有資料就誠實說沒有，不要捏造。",
+                        if brief.is_empty(){"依我的記憶與目標挑值得注意的事"}else{&brief}, taste,
+                        if topics.is_empty(){"（未設定）"}else{&topics}));
                 let app = self.clone();
                 std::thread::spawn(move || {
                     let (title, body_text) = match app.run_oneshot(&prompt, "fast") {
@@ -1546,7 +1817,7 @@ impl App {
             ("POST", ["api", "schedules", "template"]) => {
                 let name = body["name"].as_str().unwrap_or("");
                 match schedule_template(name) {
-                    Some((title, prompt, kind, expr, target, mode)) => {
+                    Some((title, prompt, kind, expr, target, mode, cat)) => {
                         let mut store = self.store.lock().unwrap();
                         if store.db.schedules.iter().any(|s| s.name == title) {
                             return err("此範本排程已存在");
@@ -1564,7 +1835,7 @@ impl App {
                             next_run: util::schedule_next(kind, expr, util::now_ms(), offset),
                             last_run: None,
                             missed: 0,
-                            created_at: util::now_ms(), ..Default::default()
+                            created_at: util::now_ms(), category: cat.into(), ..Default::default()
                         };
                         store.db.schedules.push(sched.clone());
                         store.save();
@@ -1576,12 +1847,16 @@ impl App {
             ("POST", ["api", "schedules"]) => {
                 let kind = body["kind"].as_str().unwrap_or("cron").to_string();
                 let expr = body["expr"].as_str().unwrap_or("").to_string();
+                if body["name"].as_str().unwrap_or("").trim().is_empty()
+                    && body["prompt"].as_str().unwrap_or("").trim().is_empty() {
+                    return err("排程需要名稱與要做的事（prompt）");
+                }
                 let mut store = self.store.lock().unwrap();
                 let offset = store.db.config.timezone_offset_minutes;
-                let next = util::schedule_next(&kind, &expr, util::now_ms(), offset);
-                if next.is_none() && kind != "hook" {
-                    return err("排程表達式無法解析（cron 需 5 欄、interval 如 30m/2h、once 如 2026-12-21 09:00）");
-                }
+                let next = match validate_schedule(&kind, &expr, offset) {
+                    Ok(n) => n,
+                    Err(e) => return err(&e),
+                };
                 let sched = Schedule {
                     id: util::new_id("sched"),
                     name: body["name"].as_str().unwrap_or("未命名排程").into(),
@@ -1598,6 +1873,10 @@ impl App {
                     chat_id: body["chatId"].as_str().unwrap_or("").into(),
                     goal_id: body["goalId"].as_str().unwrap_or("").into(),
                     run_history: vec![], hook_state: String::new(),
+                    category: body["category"].as_str().map(|x| x.to_string())
+                        .unwrap_or_else(|| if body["goalId"].as_str().map(|g| !g.is_empty()).unwrap_or(false) {
+                            "goal-checkin".into()
+                        } else { "user".into() }),
                 };
                 store.db.schedules.push(sched.clone());
                 store.save();
@@ -1616,7 +1895,10 @@ impl App {
                     if let Some(v) = body["mode"].as_str() { s.mode = v.into(); }
                     if let Some(v) = body["chatId"].as_str() { s.chat_id = v.into(); }
                     if let Some(v) = body["goalId"].as_str() { s.goal_id = v.into(); }
-                    s.next_run = util::schedule_next(&s.kind.clone(), &s.expr.clone(), util::now_ms(), offset);
+                    match validate_schedule(&s.kind.clone(), &s.expr.clone(), offset) {
+                        Ok(n) => s.next_run = n,
+                        Err(e) => return err(&e),
+                    }
                     store.save();
                     ok(json!({"ok":true}))
                 } else { err("找不到排程") }
@@ -1639,8 +1921,19 @@ impl App {
                     .cloned();
                 match sched {
                     Some(s) => {
+                        {
+                            let mut running = self.sched_running.lock().unwrap();
+                            if running.contains(&s.id) {
+                                return err("此排程正在執行中，請等它完成");
+                            }
+                            running.push(s.id.clone());
+                        }
                         let app = self.clone();
-                        std::thread::spawn(move || app.execute_schedule(&s));
+                        let sid = s.id.clone();
+                        std::thread::spawn(move || {
+                            app.execute_schedule_opts(&s, false, true);
+                            app.sched_running.lock().unwrap().retain(|x| x != &sid);
+                        });
                         ok(json!({"ok":true,"message":"已在背景執行，完成後進 Feed/Inbox"}))
                     }
                     None => err("找不到排程"),
@@ -2053,23 +2346,40 @@ impl App {
             ("POST", ["api", "ideas", "generate"]) => {
                 let app = self.clone();
                 std::thread::spawn(move || {
-                    let prompt = "依 MEMORY.md、目標與近期對話，提出 3 個值得做的想法，每行一個，格式：標題｜一句說明。不要重複已略過主題，沒有依據就誠實說沒有。";
-                    if let Ok((text,_)) = app.run_oneshot(prompt, "fast") {
-                        let mut store = app.store.lock().unwrap();
-                        for line in text.lines().filter(|l| l.contains('｜') || l.contains('|')).take(3) {
-                            let mut it = line.splitn(2, ['｜','|']);
-                            let title = it.next().unwrap_or("").trim().trim_start_matches(['-','*',' ']).to_string();
-                            let body_text = it.next().unwrap_or("").trim().to_string();
-                            if !title.is_empty() {
+                    let prompt = {
+                        let store = app.store.lock().unwrap();
+                        let fake = Schedule { category: "ideas".into(), ..Default::default() };
+                        store.augment_proactive_prompt(&fake,
+                            "[MEOWSE_IDEAS] 依 MEMORY.md、目標與近期對話，提出 3 個值得做的想法，每行一個，格式：標題｜一句說明。不要重複已略過主題，沒有依據就誠實說沒有。")
+                    };
+                    let result = app.run_oneshot(&prompt, "fast");
+                    let mut added = 0usize;
+                    let mut fail_msg = String::new();
+                    match result {
+                        Ok((text, _)) => {
+                            let mut store = app.store.lock().unwrap();
+                            let existing: Vec<String> = store.db.ideas.iter()
+                                .map(|i| i.title.trim().to_lowercase()).collect();
+                            for (title, body_text) in parse_idea_lines(&text) {
+                                if existing.contains(&title.trim().to_lowercase()) { continue; }
                                 store.db.ideas.insert(0, Idea{ id:util::new_id("idea"), title, body:body_text,
                                     status:"open".into(), ts:util::now_ms(), expires_at:util::now_ms()+14*86_400_000 });
+                                added += 1;
                             }
+                            if added == 0 { fail_msg = "未產出可解析的新卡片（或全部重複）".into(); }
+                            store.log_activity("ideas", &format!("背景產生 Ideas：新增 {} 張{}", added,
+                                if fail_msg.is_empty() { String::new() } else { format!("（{}）", fail_msg) }));
+                            store.save();
                         }
-                        store.log_activity("ideas","背景產生 Ideas");
-                        store.save();
+                        Err(e) => fail_msg = e,
                     }
                     app.broadcast("*", json!({"type":"inbox"}));
-                    app.broadcast("*", json!({"type":"notify","message":"Ideas 已更新","level":"info"}));
+                    if added > 0 {
+                        app.broadcast("*", json!({"type":"notify","message":"Ideas 已更新","level":"info"}));
+                    } else {
+                        app.broadcast("*", json!({"type":"notify",
+                            "message":format!("Ideas 產生失敗：{}", fail_msg),"level":"error"}));
+                    }
                 });
                 ok(json!({"ok":true,"message":"已在背景產生 Ideas"}))
             }
@@ -2150,14 +2460,38 @@ impl App {
                 if q.is_empty(){ return err("忘記關鍵字不可為空"); }
                 if body["confirm"].as_bool()==Some(true){
                     let mut store=self.store.lock().unwrap();
-                    let removed=store.forget_delete(&q);
-                    let remaining=store.forget_scan(&q).len();
+                    let report=store.forget_delete_report(&q);
                     store.log_activity("memory","執行 forget"); store.save();
-                    ok(json!({"ok":true,"removed":removed,"remaining":remaining,
-                              "note":"已匯出備份與 Pi session 檔中的殘留無法保證全清"}))
+                    let mut v=json!({"ok":true});
+                    v["removed"]=report["removed"].clone();
+                    v["remaining"]=report["remaining"].clone();
+                    v["residual"]=report["residual"].clone();
+                    v["note"]=report["note"].clone();
+                    ok(v)
                 } else {
                     let store=self.store.lock().unwrap();
                     ok(json!({"ok":true,"matches":store.forget_scan(&q)}))
+                }
+            }
+            ("POST", ["api", "proactive", "disable-all"]) => {
+                // 一鍵全關：主動開關關閉 + 主動類排程全部停用
+                let mut store = self.store.lock().unwrap();
+                store.db.config.proactive_enabled = false;
+                let mut n = 0usize;
+                for s in store.db.schedules.iter_mut() {
+                    if is_proactive_category(&schedule_category(s)) && s.enabled {
+                        s.enabled = false; n += 1;
+                    }
+                }
+                store.log_activity("proactive", &format!("一鍵全關主動功能（停用 {} 個排程）", n));
+                store.save();
+                ok(json!({"ok":true,"disabled":n}))
+            }
+            ("POST", ["api", "agent", "tools"]) => {
+                // v0.6 Agent 工具閉環（extension 經此 API；token 已在 handle() 驗證）
+                match self.agent_tool(&body) {
+                    Ok(v) => ok(v),
+                    Err(e) => err(&e),
                 }
             }
             ("POST", ["api", "reset"]) => {
@@ -2274,6 +2608,221 @@ impl App {
         }
     }
 
+
+    /// v0.6 Agent 工具（schedule_*/memory_*）：權限閘門在 Meowse 端。
+    /// token 由 handle() 統一驗證；chatId 歸屬驗證（不存在的 chat 拒絕）；
+    /// 破壞性工具（schedule_delete/memory_forget）跳確認卡，背景執行直接拒絕。
+    pub fn agent_tool(self: &Arc<Self>, body: &Value) -> Result<Value, String> {
+        let tool = body["tool"].as_str().unwrap_or("");
+        let args = body.get("arguments").cloned().unwrap_or(json!({}));
+        let chat_id = body["chatId"].as_str().unwrap_or("").to_string();
+        let background = body["background"].as_bool().unwrap_or(false);
+        if !chat_id.is_empty() {
+            let exists = self.store.lock().unwrap().db.chats.iter().any(|c| c.id == chat_id);
+            if !exists {
+                return Err(format!("chatId「{}」不存在，拒絕執行工具（歸屬驗證失敗）", chat_id));
+            }
+        }
+        let sched_json = |s: &Schedule| json!({
+            "id": s.id, "name": s.name, "prompt": s.prompt, "kind": s.kind, "expr": s.expr,
+            "enabled": s.enabled, "target": s.target, "mode": s.mode,
+            "nextRun": s.next_run, "lastRun": s.last_run, "missed": s.missed,
+            "category": schedule_category(s), "chatId": s.chat_id, "goalId": s.goal_id,
+            "runHistory": s.run_history.iter().take(5).cloned().collect::<Vec<_>>(),
+        });
+        match tool {
+            "schedule_create" => {
+                let name = args["name"].as_str().unwrap_or("").trim().to_string();
+                let prompt = args["prompt"].as_str().unwrap_or("").trim().to_string();
+                if name.is_empty() || prompt.is_empty() {
+                    return Err("schedule_create 需要 name 與 prompt（要做的事）".into());
+                }
+                let kind = args["kind"].as_str().unwrap_or("cron").to_string();
+                let expr = args["expr"].as_str().unwrap_or("").to_string();
+                let target = args["target"].as_str().unwrap_or(
+                    if chat_id.is_empty() { "inbox" } else { "chat" }).to_string();
+                if !["chat", "inbox", "feed", "ideas"].contains(&target.as_str()) {
+                    return Err("target 只能是 chat / inbox / feed / ideas".into());
+                }
+                let mut store = self.store.lock().unwrap();
+                let offset = store.db.config.timezone_offset_minutes;
+                let next = validate_schedule(&kind, &expr, offset)?;
+                let sched = Schedule {
+                    id: util::new_id("sched"), name: name.clone(), prompt,
+                    kind: kind.clone(), expr: expr.clone(),
+                    enabled: args["enabled"].as_bool().unwrap_or(true),
+                    target, mode: args["mode"].as_str().unwrap_or("auto").into(),
+                    next_run: next, created_at: util::now_ms(),
+                    chat_id: chat_id.clone(),
+                    goal_id: args["goalId"].as_str().unwrap_or("").into(),
+                    category: if args["goalId"].as_str().map(|g| !g.is_empty()).unwrap_or(false) {
+                        "goal-checkin".into()
+                    } else { "user".into() },
+                    ..Default::default()
+                };
+                store.db.schedules.push(sched.clone());
+                // 對話出現排程卡
+                if !chat_id.is_empty() {
+                    if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
+                        chat.messages.push(Msg {
+                            id: util::new_id("msg"), role: "system".into(),
+                            text: format!("已建立排程「{}」", sched.name),
+                            ts: util::now_ms(),
+                            card: Some(json!({"type":"schedule","id":sched.id,"name":sched.name,
+                                "nextRun":sched.next_run,"kind":sched.kind,"expr":sched.expr,
+                                "target":sched.target})),
+                            ..Default::default()
+                        });
+                        chat.updated_at = util::now_ms();
+                    }
+                }
+                store.log_activity("schedule", &format!("agent 建立排程「{}」", sched.name));
+                store.save();
+                drop(store);
+                if !chat_id.is_empty() {
+                    self.broadcast(&chat_id, json!({"type":"reload","chatId":chat_id}));
+                }
+                Ok(json!({"ok":true,"schedule":sched_json(&sched),
+                          "message":format!("排程「{}」已建立，下次執行 {}", sched.name,
+                              sched.next_run.map(|t| util::fmt_local(t, offset)).unwrap_or_else(|| "（hook 觸發）".into()))}))
+            }
+            "schedule_list" => {
+                let store = self.store.lock().unwrap();
+                Ok(json!({"ok":true,"schedules":store.db.schedules.iter().map(sched_json).collect::<Vec<_>>()}))
+            }
+            "schedule_update" => {
+                let id = args["id"].as_str().unwrap_or("");
+                if id.is_empty() { return Err("schedule_update 需要 id（先用 schedule_list 查）".into()); }
+                let mut store = self.store.lock().unwrap();
+                let offset = store.db.config.timezone_offset_minutes;
+                let Some(s) = store.db.schedules.iter_mut().find(|x| x.id == id) else {
+                    return Err(format!("找不到排程 id「{}」，先用 schedule_list 確認", id));
+                };
+                if let Some(v) = args["name"].as_str() { s.name = v.into(); }
+                if let Some(v) = args["prompt"].as_str() { s.prompt = v.into(); }
+                if let Some(v) = args["kind"].as_str() { s.kind = v.into(); }
+                if let Some(v) = args["expr"].as_str() { s.expr = v.into(); }
+                if let Some(v) = args["enabled"].as_bool() { s.enabled = v; }
+                if let Some(v) = args["target"].as_str() {
+                    if !["chat","inbox","feed","ideas"].contains(&v) {
+                        return Err("target 只能是 chat / inbox / feed / ideas".into());
+                    }
+                    s.target = v.into();
+                }
+                if let Some(v) = args["mode"].as_str() { s.mode = v.into(); }
+                s.next_run = validate_schedule(&s.kind.clone(), &s.expr.clone(), offset)?;
+                let updated = s.clone();
+                store.log_activity("schedule", &format!("agent 更新排程「{}」", updated.name));
+                store.save();
+                Ok(json!({"ok":true,"schedule":sched_json(&updated),
+                          "message":format!("排程「{}」已更新，下次執行 {}", updated.name,
+                              updated.next_run.map(|t| util::fmt_local(t, offset)).unwrap_or_else(|| "（hook 觸發）".into()))}))
+            }
+            "schedule_delete" => {
+                let id = args["id"].as_str().unwrap_or("");
+                if id.is_empty() { return Err("schedule_delete 需要 id（先用 schedule_list 查）".into()); }
+                let name = {
+                    let store = self.store.lock().unwrap();
+                    store.db.schedules.iter().find(|x| x.id == id).map(|x| x.name.clone())
+                        .ok_or_else(|| format!("找不到排程 id「{}」", id))?
+                };
+                if background {
+                    return Err("背景任務不能刪排程（需要使用者確認），已拒絕".into());
+                }
+                let answer = self.ask_help(&chat_id, "確認刪除排程？",
+                    &format!("agent 想刪除排程「{}」（{}）。刪除後不會再執行。", name, id), None);
+                if answer != "allow" {
+                    return Err("使用者未確認刪除排程，未執行。不要重試，先向使用者說明。".into());
+                }
+                let mut store = self.store.lock().unwrap();
+                store.db.schedules.retain(|x| x.id != id);
+                store.log_activity("schedule", &format!("agent 刪除排程「{}」（使用者已確認）", name));
+                store.save();
+                Ok(json!({"ok":true,"message":format!("排程「{}」已刪除", name)}))
+            }
+            "schedule_run_now" => {
+                let id = args["id"].as_str().unwrap_or("");
+                let sched = {
+                    let store = self.store.lock().unwrap();
+                    store.db.schedules.iter().find(|x| x.id == id).cloned()
+                        .ok_or_else(|| format!("找不到排程 id「{}」，先用 schedule_list 確認", id))?
+                };
+                {
+                    let mut running = self.sched_running.lock().unwrap();
+                    if running.contains(&sched.id) {
+                        return Err("此排程正在執行中，請等它完成".into());
+                    }
+                    running.push(sched.id.clone());
+                }
+                let app = self.clone();
+                let sid = sched.id.clone();
+                let name = sched.name.clone();
+                std::thread::spawn(move || {
+                    app.execute_schedule_opts(&sched, false, true);
+                    app.sched_running.lock().unwrap().retain(|x| x != &sid);
+                });
+                Ok(json!({"ok":true,"message":format!("排程「{}」已在背景執行，結果進 Feed/Inbox/原對話", name)}))
+            }
+            "memory_search" => {
+                let q = args["query"].as_str().unwrap_or("").trim();
+                if q.is_empty() { return Err("memory_search 需要 query".into()); }
+                let limit = args["limit"].as_u64().unwrap_or(20).min(100) as usize;
+                let store = self.store.lock().unwrap();
+                let (hits, truncated, total) = store.memory_search_limit(q, limit);
+                Ok(json!({"ok":true,"query":q,"hits":hits,"truncated":truncated,"totalMatches":total,
+                          "message": if total == 0 { "記憶中查不到，不要捏造".to_string() }
+                                     else { format!("找到 {} 處（顯示 {}）", total, hits.len()) }}))
+            }
+            "memory_save" => {
+                let text = args["text"].as_str().unwrap_or("").trim();
+                if text.is_empty() { return Err("memory_save 需要 text".into()); }
+                let target = args["target"].as_str().unwrap_or("memory");
+                if !["memory", "daily"].contains(&target) {
+                    return Err("target 只能是 memory（長期）或 daily（當日筆記）".into());
+                }
+                let store = self.store.lock().unwrap();
+                let source = if chat_id.is_empty() { "對話".to_string() } else { format!("對話 {}", chat_id) };
+                let r = store.memory_save(text, target, &source);
+                drop(store);
+                let mut store = self.store.lock().unwrap();
+                store.log_activity("memory", "agent 存入記憶（memory_save）");
+                store.save();
+                Ok(r)
+            }
+            "memory_forget" => {
+                let q = args["query"].as_str().unwrap_or("").trim().to_string();
+                if q.is_empty() { return Err("memory_forget 需要 query（要忘記的關鍵字）".into()); }
+                if background {
+                    return Err("背景任務不能執行 forget（需要使用者確認），已拒絕".into());
+                }
+                let matches = self.store.lock().unwrap().forget_scan(&q);
+                if matches.is_empty() {
+                    return Ok(json!({"ok":true,"removed":0,"remaining":0,
+                                     "message":format!("掃描範圍內找不到「{}」的副本", q)}));
+                }
+                let scope: Vec<String> = matches.iter().take(20)
+                    .map(|m| format!("- {}：{}（{}）", m["where"].as_str().unwrap_or(""),
+                        m["snippet"].as_str().unwrap_or(""), m["action"].as_str().unwrap_or("")))
+                    .collect();
+                let answer = self.ask_help(&chat_id, "確認忘記？",
+                    &format!("agent 想忘記「{}」，將刪除以下 {} 處副本：\n{}\n\n範圍含記憶檔/對話/Feed/Goals/Ideas/Inbox/排程/workspace 文字檔；已匯出備份與 Pi session 檔無法保證全清。",
+                        q, matches.len(), scope.join("\n")), None);
+                if answer != "allow" {
+                    return Err("使用者未確認 forget，未刪除。不要重試，先向使用者說明。".into());
+                }
+                let mut store = self.store.lock().unwrap();
+                let report = store.forget_delete_report(&q);
+                store.log_activity("memory", "agent 執行 forget（使用者已確認）");
+                store.save();
+                Ok(json!({"ok":true,"removed":report["removed"],"remaining":report["remaining"],
+                          "residual":report["residual"],"note":report["note"],
+                          "message":format!("已刪除 {} 處，擴大範圍重掃剩餘 {} 處",
+                              report["removed"], report["remaining"])}))
+            }
+            other => Err(format!("未知工具「{}」：可用 schedule_create/list/update/delete/run_now、memory_search/save/forget", other)),
+        }
+    }
+
     fn post_message(self: &Arc<Self>, chat_id: &str, body: &Value) -> Response {
         let text = body["text"].as_str().unwrap_or("").trim().to_string();
         let mode = body["mode"].as_str().unwrap_or("auto").to_string();
@@ -2333,6 +2882,7 @@ impl App {
                     reply_to: body["replyTo"].as_str().unwrap_or("").to_string(),
                     reply_quote: body["replyQuote"].as_str().unwrap_or("")
                         .chars().take(300).collect(),
+                    card: None,
                 });
                 chat.draft.clear();
                 if chat.title == "新對話" && chat.messages.len() <= 2 {
@@ -2345,6 +2895,7 @@ impl App {
             store.save();
         }
 
+        self.refresh_session_if_memory_changed(chat_id);
         let session = match self.ensure_session(chat_id) {
             Ok(s) => s,
             Err(e) => {
@@ -2632,48 +3183,78 @@ fn hook_state(home: &std::path::Path, expr: &str) -> String {
             .map(|d| d.as_millis().to_string()).unwrap_or_default(),
     }
 }
-fn schedule_template(name: &str) -> Option<(&'static str, &'static str, &'static str, &'static str, &'static str, &'static str)> {
-    match name {
-        "morning-brief" => Some((
-            "每日晨報",
-            "產生今日晨報：讀 MEMORY.md 與 memory/ 最近筆記，整理今日重點、待辦、目標進度，輸出到 Feed。沒有資料就誠實說沒有，不要捏造。",
-            "cron", "30 8 * * *", "feed", "fast",
-        )),
-        "patrol-morning" => Some((
-            "主動巡視（早）",
-            "巡視：檢查目標與追蹤事項有沒有逾期或需要提醒的，有才寫進 Inbox，沒有就簡短回報一切正常。",
-            "cron", "0 9 * * *", "inbox", "fast",
-        )),
-        "patrol-noon" => Some((
-            "主動巡視（午）",
-            "巡視：檢查今日待辦進度與未讀事項，有需要使用者處理的寫進 Inbox。",
-            "cron", "30 12 * * *", "inbox", "fast",
-        )),
-        "patrol-evening" => Some((
-            "主動巡視（晚）",
-            "巡視：整理今日完成事項與明日預備，寫進 Inbox。",
-            "cron", "30 21 * * *", "inbox", "fast",
-        )),
-        "weekly-review" => Some((
-            "每週回顧",
-            "產生本週回顧：目標進度、完成事項、記憶新增、下週重點，輸出到 Feed。",
-            "cron", "0 20 * * 0", "feed", "deep",
-        )),
-        "feed-daily" => Some((
-            "Feed 每日產生",
-            "依使用者的 Feed brief（config feed_prompt）產生一則 Feed 短帖：讀 MEMORY.md、目標與最近筆記，引用必須來自實際來源，沒有資料就誠實說沒有。",
-            "cron", "0 7 * * *", "feed", "fast",
-        )),
-        "ideas-daily" => Some((
-            "Ideas 每日策展",
-            "依記憶、目標與近期對話，提出 3 個值得做的想法，每行一個，格式：標題｜說明。不要重複已略過的主題。",
-            "cron", "30 7 * * *", "inbox", "fast",
-        )),
-        "memory-tidy" => Some((
-            "記憶整理",
-            "整理記憶：讀 MEMORY.md 與 memory/ 筆記，去重、把過時資訊標記、重要事實提升到 MEMORY.md。修改前先列出計畫，密鑰絕不寫入。",
-            "cron", "0 22 * * 0", "inbox", "deep",
-        )),
-        _ => None,
+fn schedule_template(name: &str) -> Option<(&'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str)> {
+    schedule_templates().into_iter().find(|t| t.0 == name)
+        .map(|(_, title, prompt, kind, expr, target, mode, cat)| (title, prompt, kind, expr, target, mode, cat))
+}
+
+/// 失敗退避重試一次（history 記錄 attempt）；回傳 (結果, 嘗試次數)
+pub fn run_with_retry<T, F: FnMut() -> Result<T, String>>(mut f: F, delay_ms: u64) -> (Result<T, String>, usize) {
+    match f() {
+        Ok(v) => (Ok(v), 1),
+        Err(_) => {
+            if delay_ms > 0 { std::thread::sleep(Duration::from_millis(delay_ms)); }
+            (f(), 2)
+        }
+    }
+}
+
+/// 解析 Ideas 卡片行「標題｜說明」（容忍 - / * / 編號前綴）
+pub fn parse_idea_lines(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let l = line.trim().trim_start_matches(['-', '*', ' ']).trim();
+        let l = l.split_once(". ").map(|(_, rest)| rest).unwrap_or(l);
+        if let Some((t, b)) = l.split_once(['｜', '|']) {
+            let (t, b) = (t.trim().to_string(), b.trim().to_string());
+            if !t.is_empty() && t.chars().count() <= 80 && !b.is_empty() {
+                out.push((t, b));
+            }
+        }
+        if out.len() >= 5 { break; }
+    }
+    out
+}
+
+/// 解析萃取事實行（- 開頭，排除標題/空行）
+pub fn parse_fact_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|l| l.trim())
+        .filter(|l| l.starts_with('-') || l.starts_with('*'))
+        .map(|l| l.trim_start_matches(['-', '*', ' ']).trim().to_string())
+        .filter(|l| l.chars().count() >= 4)
+        .take(30)
+        .collect()
+}
+
+/// 排程參數驗證（白話錯誤）；回傳 next_run
+pub fn validate_schedule(kind: &str, expr: &str, offset_min: i64) -> Result<Option<i64>, String> {
+    if expr.trim().is_empty() {
+        return Err("排程表達式不可為空：cron 如「30 8 * * *」、interval 如「30m/2h」、once 如「2026-12-21 09:00」、hook 如「file:memory/notes.md」".into());
+    }
+    match kind {
+        "cron" => {
+            if !util::cron_valid(expr) {
+                return Err(format!("cron 表達式「{}」不合法：需要 5 欄（分 時 日 月 週），如「30 8 * * *」", expr));
+            }
+            Ok(util::schedule_next(kind, expr, util::now_ms(), offset_min))
+        }
+        "interval" => match util::interval_ms(expr) {
+            Some(_) => Ok(util::schedule_next(kind, expr, util::now_ms(), offset_min)),
+            None => Err(format!("interval 表達式「{}」不合法：如「30m」「2h」「1d」", expr)),
+        },
+        "once" => match util::schedule_next(kind, expr, util::now_ms(), offset_min) {
+            Some(ts) if ts > util::now_ms() - 60_000 => Ok(Some(ts)),
+            Some(_) => Err("once 時間已過去，請給未來時間（如「2026-12-21 09:00」）".into()),
+            None => Err(format!("once 時間「{}」無法解析：格式「YYYY-MM-DD HH:MM」", expr)),
+        },
+        "hook" => {
+            if expr.starts_with("file:") && expr.len() > 5 && !expr.contains("..") {
+                Ok(None)
+            } else {
+                Err("hook 表達式需為「file:<相對路徑>」或「file:<路徑>:contains:<文字>」（只能看 Meowse 資料目錄內）".into())
+            }
+        }
+        other => Err(format!("排程類型「{}」不支援：只能是 once / interval / cron / hook", other)),
     }
 }

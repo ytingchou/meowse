@@ -32,9 +32,9 @@
 | Feed | ✅ brief 編輯（Edit/Generate，儲存即產生）、背景排程範本（feed-daily）、intro posts（Getting started 三帖，刪了不復活）、Love/討論（開 side chat）/Why/刪除、口味回饋記錄（love/skip/delete 進 taste 並注入產生 prompt）、搜尋過去帖。☁️ 雲端演算法/口味模型無，品質依 brief＋記憶＋模型 |
 | Ideas | ✅ 執行（開對話開始做）/變成目標/略過、手機滑動、背景產生（Generate＋ideas-daily 範本）、starter ideas、14 天過期下架、略過記口味。手動新增保留但與策展卡同頁分區標示 |
 | Goals | ✅ subgoals（巢狀一層）、拖曳排序（web）、完成/重開、進度日誌、goal 簡報（背景產生附日誌）、check-in 排程（goalId 連動、刪目標連帶刪）、mute 主動提醒 |
-| 排程/主動 | ✅ run history（最近 30 次）、event hooks（kind=hook，file 變更/contains 條件，15 秒輪詢明示非即時）、結果回原對話（target=chat）/Feed/Inbox、Upcoming 管理＋Edit in chat 草稿、proactive 設定（開關/頻率/主題/免打擾）、瀏覽器通知（分頁開著才收得到，明說）。☁️ 原生 push、雲端常駐（電腦關機不跑） |
+| 排程/主動 | ✅ v0.6：proactive 開關/頻率（低1/中2/高3）/主題/免打擾/mute 真生效；巡邏早午晚+feed/ideas/萃取預設啟用（seed flag、一鍵全關）；巡邏變化偵測無變化不通知；agent schedule_* 工具+排程卡+Edit in chat 真改；失敗重試+誠實通知；once 遲到補跑；未讀徽章 rail/手機+SSE。☁️ 原生 push、雲端常駐（電腦關機不跑） |
 | Spaces/Library | ✅ 左側欄 Files（Spaces/Documents）＋Media（Images/Videos）＋System files＋回收桶；header 排序/grid-list/Select 多選刪除；卡片 menu Pin/Share（匯出）/Download/Delete（進回收桶可還原/永久刪）；Markdown 編輯儲存留版本快照＋版本歷史還原；space 狀態持久化 API（/api/spaces/state）。☁️ 公開分享連結、30 天自動過期（本地不自動清，明說） |
-| 記憶 | ✅ Identity 編輯 MEMORY/SOUL/IDENTITY 等；匯入記憶（prompt 複製/貼上/檔案上傳→memory/imported-日期.md）；搜尋 TF-IDF 加權並誠實標示非語意向量；forget 流程（掃副本→確認→刪除→驗證剩餘，含停用會復活的排程；備份/Pi session 殘留明說無法保證全清） |
+| 記憶 | ✅ v0.6：真 TF-IDF（中文 bigram+多詞+IDF、cap+截斷標示）+agent memory_search/save/forget 工具（確認卡）；注入配額保尾段+people/groups INDEX 自動生成+session mtime 刷新；每日萃取預設啟用（去重+來源）；forget 擴掃真刪（含 Goals/ideas/inbox/排程/標題/workspace）+重掃驗證殘留清單；匯入/Identity 編輯。非語意向量，誠實標示 |
 | 對話 | ✅ 刪除自己訊息、反應、引用、分享（本地匯出）、附件（圖片/檔案/拖放/貼上）、聽寫（Web Speech，不支援明說）、語音訊息錄音附件（🔁 無本機轉錄引擎時誠實標示，不假裝轉錄）、圖片生成入口（🔁 草稿進 composer，取決於 Pi provider） |
 | 核准/權限 | ✅ Approvals 面板、Activity 執行中 Stop（對話 abort＋子代理停止）、Settings>Permissions 總覽＋Manage（Connectors/Websites/Spaces/Scheduled tasks 逐項 Allow/Ask/Deny，connector Deny 實際攔截 MCP 呼叫、網站 Revoke、Reset approvals） |
 | Settings panes | ✅ 對話框左側 panes：General（Appearance 淺/深/系統＋主題色、Usage、Language、主動/通知、Meowse 專屬 Pi 路徑/模型/doctor 低調一區）、Browser（造訪/下載/上傳/填憑證 Allow/Ask/Deny＋狀態/啟動/逐站權限）、Connectors（搜尋＋Available/Connected、公司內 MCP 管理、Skills 清單在其下方）、Permissions、Data Controls（匯入/forget/匯出/Reset）、Help & Support、Legal info。無自創分頁；Messaging Channels/Devices/Wallet/Secure store 為 ☁️ 不放假入口，原因寫在 Legal 與本文件 |

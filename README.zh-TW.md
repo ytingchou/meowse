@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.5.0
+# Meowse（喵斯）v0.6.0
 
 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本地個人助理：單一執行檔、Linux + Windows、免安裝、local-first、資料只存本機。名字 = Muse + meow。
 
@@ -23,6 +23,17 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 手機：Feed
 
 <img src="docs/screenshots/v0.5-mobile-feed.png" width="360" alt="手機 Feed">
+
+## v0.6.0 主動層通電（假設定/假宣稱清零）
+
+依 [docs/audit-performance-proactive-memory.zh-TW.md](docs/audit-performance-proactive-memory.zh-TW.md) 盤點修 P0 四組，每個假設定都有消費者程式碼＋測試：
+
+- **假設定清零**：proactive 開關/頻率（低 1／中 2／高 3 次巡邏上限）/主題/免打擾/目標 mute 真正生效（巡邏類執行前 gate、免打擾只進 Inbox 亮徽章不跳瀏覽器通知、topics 注入巡邏/Feed/Ideas prompt、muted 目標跳過 check-in）；真 TF-IDF（中文 bigram＋英數詞、多詞、IDF 排序、cap 正確＋截斷標示）；forget 對齊（Goals 真刪、擴掃 ideas/inbox/排程 prompt/chat 標題/workspace 文字檔、擴大重掃驗證＋殘留清單）；排程失敗誠實通知「執行失敗」＋退避重試一次（history 記 attempt）、target chat 不存在 fallback Inbox；once 錯過補跑一次標示遲到；未讀徽章真渲染（rail＋手機分頁，SSE 更新）。
+- **主動層通電**：首次/升級 seed 預設啟用巡邏早/午/晚＋feed-daily＋ideas-daily＋每日記憶萃取（flag 防復活、Settings 一鍵全關、Inbox 告知）；巡邏快照變化偵測（無變化不通知只記 Activity）；feed-daily 注入 brief+taste 真值；ideas-daily 真產卡＋去重；對話安靜 >4 小時背景回顧（非免打擾、每日上限依頻率、結果只進 Inbox、DEMO 誠實跳過）。
+- **Agent 工具閉環**：新 extension `meowse-agent-tools.ts`（`meowse install-extension` 一併安裝）提供 `schedule_create/list/update/delete/run_now`＋`memory_search/save/forget`，經 Meowse API＋token、chatId 歸屬驗證、破壞性工具跳確認卡（背景拒絕）；建立排程對話出現排程卡（名稱/下次執行/按鈕開 Activity）；Edit in chat 草稿帶 id，agent 用 schedule_update 真改。
+- **記憶召回修復**：注入分段配額（規則段最前不截斷；IDENTITY/SOUL/USER/AGENTS/MEMORY/daily/people+groups INDEX 各配額、超額保尾段標示截斷；INDEX 自動生成）；記憶 mtime 變更下一則訊息重啟 session 重新注入（明示通知）；每日背景萃取預設啟用（事實寫當日筆記＋提升 MEMORY、附來源對話 id 與日期、去重、DEMO 跳過記 Activity）。
+
+截圖：`docs/screenshots/v0.6-proactive.png`（Activity 巡邏/排程＋Inbox 未讀徽章）。
 
 ## v0.5.0 Muse 1:1 複製（UI + 功能）
 
@@ -101,7 +112,7 @@ meowse-windows-x86_64.exe doctor
 | `meowse doctor` | 檢查 Pi 路徑/版本/可用模型/路由結果/資料目錄/埠/extension |
 | `meowse ask "問題" [--deep\|--fast]` | 一次性 prompt，輸出到終端 |
 | `meowse export [路徑]` / `meowse import <路徑>` | 備份匯出/還原（含記憶、目標、排程、對話） |
-| `meowse install-extension` | 安裝核准閘門＋MCP（`mcp_list`／`mcp_call`）＋瀏覽器（`browser_*`）extension 到 `~/.pi/agent/extensions/` |
+| `meowse install-extension` | 安裝核准閘門＋MCP（`mcp_list`／`mcp_call`）＋瀏覽器（`browser_*`）＋排程/記憶工具（`schedule_*`／`memory_*`）extension 到 `~/.pi/agent/extensions/` |
 | `meowse browser status` / `open <url> [--headless]` / `extract` / `screenshot` / `close` | 本機瀏覽器自動化（CDP 直連 Chrome/Edge，獨立 profile） |
 | `meowse mcp list` / `test <name>` / `tools <name>` / `call <name> <tool> '<json>'` | 公司內 MCP 管理與呼叫（遵守 allow/ask/deny 權限） |
 | `meowse --version` | 版本 |
@@ -178,6 +189,10 @@ cargo build --release --target x86_64-pc-windows-gnu   # 需 mingw-w64 linker
 附 GitHub Actions workflow（`.github/workflows/build.yml`）：push tag `v*` 時在 CI 產出 Linux binary + Windows exe。
 
 沒有 Pi 也能測：`tools/fake-pi.py` 是 Pi RPC 模擬器（串流/tool 事件/confirm 核准/U+2028 framing），`MEOWSE_PI=/path/to/fake-pi-wrapper meowse` 即可跑完整流程。
+
+## 誠實未驗證清單（v0.6.0）
+
+v0.6.0 已驗證（本機）：`cargo test` 全過（新增 TF-IDF 排序/cap、forget 刪 Goals＋擴掃驗證、proactive gate/免打擾/mute/頻率上限、seed 不復活、注入配額保尾段＋INDEX、萃取去重、安靜回顧到期、巡邏 diff 單元測試；agent 工具 CRUD＋記憶工具 E2E、fake-pi 工具呼叫路徑、巡邏無變化不通知/有變化通知、ideas 產卡＋去重失敗誠實、失敗重試 attempt=2、once 遲到補跑、session 記憶刷新、徽章渲染整合測試）；headless Chrome 截圖目視。未驗證：真 Pi 工具呼叫（extension 在真 Pi 載入）、Windows 實機、長巡邏（多日運行）。
 
 ## 誠實未驗證清單（v0.5.0）
 
