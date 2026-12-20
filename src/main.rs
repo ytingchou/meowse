@@ -4,6 +4,7 @@ use std::sync::Arc;
 use meowse::app::{App, VERSION};
 use meowse::http::{self, Request, Response};
 use meowse::browser;
+use meowse::desktop;
 use meowse::mcp;
 use meowse::pi;
 use meowse::util;
@@ -26,6 +27,9 @@ fn print_help() {
          meowse browser extract                   擷取目前頁面文字與元素\n  \
          meowse browser screenshot                截圖存 Library\n  \
          meowse browser close                     關閉瀏覽器（登入狀態保留在獨立 profile）\n  \
+         meowse autostart on|off|status           開機自動啟動（Windows HKCU Run / Linux XDG autostart）\n  \
+         meowse quick-chat [--start]              開啟/聚焦 Quick chat（Wayland 自訂快捷鍵綁此指令）\n  \
+         meowse notify <標題> <內容> [--approval] 送原生通知（受免打擾設定管制）\n  \
          meowse --version                         版本\n\n\
          環境變數：MEOWSE_HOME（資料目錄）、MEOWSE_PI（pi 路徑）、MEOWSE_PORT、MEOWSE_TOKEN、MEOWSE_DEMO=1、MEOWSE_BROWSER（Chrome/Edge 路徑）",
         VERSION
@@ -115,7 +119,8 @@ fn main() {
             });
             let app = App::new(home, token, force_demo);
             match app.import_json(&content) {
-                Ok(()) => println!("已還原備份（還原前的現況已另存 backup-before-import-*.json）"),
+                Ok(v) => println!("已還原備份：workspace 檔案 {} 個（還原前的現況已另存 {}）",
+                    v["restoredFiles"], v["backupBeforeImport"].as_str().unwrap_or("backup-before-import-*.json")),
                 Err(e) => {
                     eprintln!("還原失敗：{}", e);
                     std::process::exit(1);
@@ -142,6 +147,43 @@ fn main() {
                 }
             }
             println!("之後 Pi 執行危險指令前會跳核准卡；agent 可用 mcp_list / mcp_call 呼叫公司內 MCP、用 browser_* 操作本機 Chrome/Edge、用 schedule_*/memory_* 建排程與查/存/忘記憶（權限與接管都由 Meowse 把關）。");
+        }
+        Some("autostart") => match args.get(1).map(|s| s.as_str()) {
+            Some("on") => match desktop::autostart_set(&home, true) {
+                Ok(d) => println!("開機啟動已開啟：{}", d),
+                Err(e) => { eprintln!("開啟失敗：{}", e); std::process::exit(1); }
+            },
+            Some("off") => match desktop::autostart_set(&home, false) {
+                Ok(d) => println!("開機啟動已關閉：{}", d),
+                Err(e) => { eprintln!("關閉失敗：{}", e); std::process::exit(1); }
+            },
+            Some("status") | None => {
+                let (on, detail) = desktop::autostart_status();
+                println!("開機啟動：{}（{}）", if on { "開" } else { "關" }, detail);
+            }
+            _ => { eprintln!("用法：meowse autostart on|off|status"); std::process::exit(2); }
+        },
+        Some("quick-chat") => {
+            let start = args.iter().any(|a| a == "--start");
+            match desktop::quick_chat(&home, start) {
+                Ok(d) => println!("{}", d),
+                Err(e) => { eprintln!("{}", e); std::process::exit(1); }
+            }
+        }
+        Some("notify") => {
+            let kind = if args.iter().any(|a| a == "--approval") {
+                desktop::NotifyKind::Approval
+            } else {
+                desktop::NotifyKind::Info
+            };
+            let text: Vec<&str> = args[1..].iter().map(|s| s.as_str())
+                .filter(|a| !a.starts_with("--")).collect();
+            if text.is_empty() {
+                eprintln!("用法：meowse notify <標題> <內容> [--approval]");
+                std::process::exit(2);
+            }
+            let outcome = desktop::notify(&home, text[0], &text[1..].join(" "), kind);
+            println!("{}", outcome.describe());
         }
         Some("mcp") => mcp_cli(&home, &args[1..]),
         Some("browser") => browser_cli(&home, &args[1..]),
@@ -193,7 +235,55 @@ fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[Stri
     let sched_app = app.clone();
     std::thread::spawn(move || sched_app.scheduler_loop());
 
-    if !args.iter().any(|a| a == "--no-open") {
+    // v0.7 桌面常駐：系統匣 + 全域快捷鍵 + runtime.json（quick-chat 用）。
+    // 關閉瀏覽器分頁不退出（server 本來就常駐）；退出走匣 Quit 或 Ctrl+C。
+    desktop::write_runtime(&home, &url, port);
+    let desktop_settings = desktop::load_settings(&home);
+    let shared = desktop::DesktopShared::new(home.clone(), url.clone(), desktop_settings.proactive_paused);
+    // v0.7 app 層鉤子：待核准數由 app 寫入 shared.pending（核准卡建立/回覆時同步）
+    app.attach_desktop(shared.clone());
+    if !args.iter().any(|a| a == "--no-tray") {
+        let hooks = Arc::new(desktop::TrayHooks {
+            shared: shared.clone(),
+            on_pause: Arc::new(|paused| {
+                println!("[desktop] proactive {}", if paused { "paused" } else { "resumed" });
+            }),
+            on_quit: Arc::new(|| {
+                println!("[desktop] quit from tray");
+                std::process::exit(0);
+            }),
+        });
+        desktop::start_desktop(hooks);
+        // 未讀數輪詢（data.json mtime 變化才解析）；待核准數由 app attach_desktop 鉤子寫入
+        let poll_home = home.clone();
+        let poll_shared = shared.clone();
+        std::thread::spawn(move || {
+            let mut last_mtime: Option<std::time::SystemTime> = None;
+            loop {
+                let path = poll_home.join("data.json");
+                let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+                if mtime != last_mtime {
+                    last_mtime = mtime;
+                    if let Some(v) = std::fs::read_to_string(&path).ok()
+                        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                    {
+                        let unread = v["inbox"].as_array()
+                            .map(|items| items.iter()
+                                .filter(|i| i["read"].as_bool() != Some(true)).count())
+                            .unwrap_or(0);
+                        poll_shared.unread.store(unread, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(5));
+            }
+        });
+        println!("   桌面常駐：系統匣/快捷鍵啟動中（狀態見 desktop-status.json 或 `meowse doctor`；--no-tray 可停用）");
+    } else {
+        shared.set_tray_status("disabled via --no-tray");
+        shared.set_hotkey_status("disabled via --no-tray");
+    }
+
+    if !args.iter().any(|a| a == "--no-open" || a == "--autostart") {
         open_browser(&url);
     }
     let handler_app = app.clone();
@@ -205,12 +295,7 @@ fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[Stri
 }
 
 fn open_browser(url: &str) {
-    #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
-    #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(url).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    let _ = desktop::open_url(url);
 }
 
 fn doctor(home: &std::path::Path) {
@@ -236,6 +321,7 @@ fn doctor(home: &std::path::Path) {
     let info = pi::find_pi(&cfg.pi_path);
     if info.found {
         println!("Pi：找到 {}（版本：{}）", info.path, info.version);
+        println!("Pi 解析：kind={} via={} spawn={}", info.kind, info.via, info.spawn_preview);
         match pi::probe_models(&info.path, home) {
             Ok(models) => {
                 println!("可用模型（{} 個）：", models.len());
@@ -351,6 +437,9 @@ fn doctor(home: &std::path::Path) {
         if browser_ext.exists() { "已安裝" } else { "未安裝（跑 `meowse install-extension`）" }
     );
     println!("真 Pi 整合狀態：{}", if info.found { "已偵測到 Pi，RPC 探測結果如上" } else { "未驗證（本機沒有 Pi）" });
+    for line in desktop::doctor_lines(home) {
+        println!("{}", line);
+    }
 }
 
 /// ask 模式起一個臨時本機 API，讓 Pi 的 MCP extension 能回呼 Meowse（核准卡需 UI，ask 模式 ask 工具會逾時被擋並誠實回報）

@@ -1,5 +1,7 @@
 # Meowse 功能盤點：與 Muse bot 的對齊對照
 
+> **v0.7 更新（2026-12-21）**：信任修復＋工具二波＋常駐。已修：agent goal/tracking/subagent/feed/ideas 工具＋對話三型卡、子代理真 Stop、Feed Why/taste、Permissions Spaces Ask（讀放行/寫跳卡）/Schedules Ask（Inbox 等手動核准）/connector Ask、Browser 四權限接真 API（下載 Ask 不可預判：背景擋、前景跳卡）、Identity 搜尋 bug、語音真存音檔（未轉錄誠實標示）、space postMessage bridge（parent 驗證來源、路徑不自報）、備份含 workspace＋checksum 完整性驗證、桌面常駐雙平台（匣/autostart/quick-chat/原生通知落 Inbox、暫停主動 gate）、密鑰掃描進 cargo test。誠實限制：handoff 不喚醒主 agent、Wayland 無全域快捷鍵（綁 `meowse quick-chat` 替代）、Windows 未實機、資料層仍 JSON 全檔重寫、HTTPS MCP 未支援。
+
 > **v0.6 更新（2026-12-20）**：主動層通電＋假設定/假宣稱清零（依 audit 盤點 P0 四組）：proactive/免打擾/mute 真生效、巡邏/Feed/Ideas/每日萃取預設啟用＋變化偵測、agent 排程/記憶工具閉環（extension＋排程卡）、真 TF-IDF、forget 擴掃真刪、注入配額保尾段＋people/groups INDEX＋session 刷新、失敗重試誠實通知、once 遲到補跑、未讀徽章。P1 未修：資料層 SQLite/journal、Pi 程序生命週期（zombie/LRU）、常駐化（開機自啟/系統匣）、hook 強化、前端虛擬化、HTTP gzip/keep-alive。真 Pi 工具呼叫/Windows/長巡邏未驗證。
 
 > **v0.5 更新（2026-12-20）**：依使用者定調「先 1:1 複製整個 Muse bot 功能、之後再客製化」，UI 全面重寫為 Muse 形狀（rail＋置中 chat＋狀態面板＋Settings 對話框＋手機五分頁），並補齊 Feed brief/intro/Love、Ideas 背景策展、Goals 子目標/簡報/check-in、排程 run history/hooks/回原對話、Library pin/trash/版本/space 狀態、記憶匯入/forget、Permissions 逐項管理等缺口。逐項對照、本地替代與雲端做不到原因見 [ui-parity.zh-TW.md](ui-parity.zh-TW.md)；Windows 匣/全域快捷鍵排 v0.5.1。以下為 v0.2 盤點原文（v0.3/v0.4 更新註記保留）。

@@ -31,6 +31,7 @@ import os
 import re
 import shlex
 import sys
+import time
 import urllib.request
 
 MODELS = [
@@ -145,6 +146,13 @@ class FakePi:
             summary = summary[:60] + "…"
         intro = "收到你的訊息：「%s」。我來處理。" % summary
 
+
+        # v0.7: slow marker for subagent true-Stop test (killed before reply)
+        if "[[meowse-slow]]" in user_message:
+            time.sleep(30)
+            self.emit_text_delta("slow done", "slow done")
+            self._emit_turn_tail("slow done")
+            return
 
         # v0.6: Meowse 主動/工具標記（模擬 extension 工具呼叫與主動 prompt）
         if "[[meowse-fail]]" in user_message:

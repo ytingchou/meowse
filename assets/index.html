@@ -274,7 +274,7 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
 <input type="file" id="fileInput" multiple hidden>
 <script>
 "use strict";
-/* ============ Meowse v0.6 — Muse 1:1 UI（主動層通電） ============ */
+/* ============ Meowse v0.7 — Muse 1:1 UI（信任修復＋工具二波＋常駐） ============ */
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const token=new URLSearchParams(location.search).get("token")||"";
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -285,6 +285,7 @@ const get=p=>api(p), post=(p,b)=>api(p,{method:"POST",body:JSON.stringify(b||{})
       patch=(p,b)=>api(p,{method:"PATCH",body:JSON.stringify(b||{})}),
       put=(p,b)=>api(p,{method:"PUT",body:JSON.stringify(b||{})}),
       del=p=>api(p,{method:"DELETE"});
+const fileUrl=path=>`/api/spaces/file?path=${encodeURIComponent(path)}&token=${encodeURIComponent(token)}`;
 function toast(msg,kind){const el=document.createElement("div");el.className="toast"+(kind?" "+kind:"");el.textContent=msg;
   $("#toasts").appendChild(el);setTimeout(()=>el.remove(),3800);
   if(kind!=="error"&&state.config&&state.config.notifications&&"Notification"in window&&Notification.permission==="granted"&&document.hidden){
@@ -323,7 +324,7 @@ const icon=(n,sz)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 const state={view:"chat",chats:[],chatId:null,chat:null,running:false,streamText:"",thinkingText:"",streamSteps:[],
   identity:{assistantName:"喵斯",assistantEmoji:"🐱",theme:"light"},config:{},status:null,replyTo:null,attachments:[],
   spTab:"activity",setPane:"general",libSection:"spaces",libSort:"mtime",libGrid:true,libSelect:false,libSelected:new Set(),
-  spaces:[],goalFilter:"active",overview:null,helps:new Map(),feed:[],ideas:[],goals:[]};
+  spaces:[],goalFilter:"active",overview:null,helps:new Map(),feed:[],ideas:[],goals:[],tracking:[]};
 const TABS=[["chat","Chat","chat"],["feed","Feed","feed"],["ideas","Ideas","ideas"],["goals","Goals","goals"],["library","Library","library"]];
 /* markdown (escape-first) */
 function md(src){
@@ -520,6 +521,48 @@ function stepsHtml(steps){
     steps.map(s=>`<li class="${s.status==="error"?"err":""}">${s.status==="done"?"✓":s.status==="error"?"✗":"…"} ${esc(s.name)}${s.detail?` <span class="muted">${esc(s.detail)}</span>`:""}</li>`).join("")+
     `</ul></details>`;
 }
+function cardHtml(c){
+  if(!c||!c.type)return"";
+  const st={active:"進行中",done:"已完成",running:"執行中",stopped:"已停止",failed:"失敗",error:"失敗"};
+  const pill=v=>`<span class="pill ${v==="done"?"ok":v==="failed"||v==="error"?"bad":""}">${esc(st[v]||v||"")}</span>`;
+  if(c.type==="schedule")return `<div class="card" style="margin:8px 0">
+        <div class="row"><strong class="grow">🕐 ${esc(c.name)}</strong>
+        <span class="pill">${esc(c.kind)} ${esc(c.expr)}</span></div>
+        <div class="muted small">下次執行：${c.nextRun?fmtTime(c.nextRun):"hook 觸發"} · 結果送到 ${esc(c.target||"chat")}</div>
+        <div style="margin-top:8px"><button class="btn" data-schedcard="${esc(c.id)}">在 Activity 管理</button></div>
+      </div>`;
+  if(c.type==="goal")return `<div class="card" style="margin:8px 0">
+        <div class="row"><strong class="grow">🎯 ${esc(c.title||"目標")}</strong>${pill(c.status||"active")}</div>
+        ${c.detail?`<div class="muted small" style="margin-top:4px">${esc(c.detail)}</div>`:""}
+        ${c.parentId?'<div class="muted small">子目標</div>':""}
+        <div style="margin-top:8px"><button class="btn" data-goalcard="${esc(c.id||"")}">在 Goals 查看</button></div>
+      </div>`;
+  if(c.type==="tracking"){
+    const overdue=c.status!=="done"&&c.dueAt&&c.dueAt<Date.now();
+    return `<div class="card" style="margin:8px 0">
+        <div class="row"><strong class="grow">📌 ${esc(c.title||"追蹤事項")}</strong>
+        ${overdue?'<span class="pill bad">已逾期</span>':pill(c.status||"active")}</div>
+        <div class="muted small">${c.dueAt?"期限："+fmtTime(c.dueAt):"無期限"}${c.goalId?" · 連結目標":""}</div>
+        <div class="row" style="margin-top:8px">
+        ${c.status!=="done"?`<button class="btn primary" data-trackdone="${esc(c.id||"")}">完成</button>`:""}
+        <button class="btn" data-goalcard="">在 Goals 查看</button></div>
+      </div>`;}
+  if(c.type==="subagent")return `<div class="card" style="margin:8px 0">
+        <div class="row"><strong class="grow">🤖 子代理</strong>${pill(c.status||"running")}</div>
+        ${c.task?`<div class="small" style="margin-top:4px">${esc(String(c.task).slice(0,300))}</div>`:""}
+        ${c.result?`<div class="muted small" style="margin-top:4px">${esc(String(c.result).slice(0,500))}</div>`:""}
+        <div class="row" style="margin-top:8px">
+        ${c.status==="running"?`<button class="btn danger" data-substop="${esc(c.id||"")}">Stop 停止</button>`:""}
+        <button class="btn" data-schedcard="">在 Activity 查看</button></div>
+      </div>`;
+  if(c.type==="voice")return `<div class="card" style="margin:8px 0">
+        <div class="row"><strong class="grow">🎙 ${esc(c.name||"語音訊息")}</strong>
+        <span class="pill warn">${esc(c.transcriptStatus||"未轉錄")}</span></div>
+        ${c.path?`<audio controls preload="metadata" src="${fileUrl(c.path)}" style="width:100%;margin-top:8px"></audio>
+        <div class="muted small">音檔已存 Library：${esc(c.path)}</div>`:""}
+      </div>`;
+  return"";
+}
 function msgEl(m){
   const isUser=m.role==="user";
   const opts=isUser?[]:parseOptions(m.text);
@@ -529,12 +572,7 @@ function msgEl(m){
       ${m.replyQuote?`<div class="quote">${esc(m.replyQuote)}</div>`:""}
       ${stepsHtml(m.steps)}
       <div class="body">${md(m.text)}</div>
-      ${(m.card&&m.card.type==="schedule")?`<div class="card" style="margin:8px 0">
-        <div class="row"><strong class="grow">🕐 ${esc(m.card.name)}</strong>
-        <span class="pill">${esc(m.card.kind)} ${esc(m.card.expr)}</span></div>
-        <div class="muted small">下次執行：${m.card.nextRun?fmtTime(m.card.nextRun):"hook 觸發"} · 結果送到 ${esc(m.card.target||"chat")}</div>
-        <div style="margin-top:8px"><button class="btn" data-schedcard="${esc(m.card.id)}">在 Activity 管理</button></div>
-      </div>`:""}
+      ${cardHtml(m.card)}
       ${opts.length?`<div>${opts.map(o=>`<button class="chip" data-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`:""}
       ${(m.reactions&&m.reactions.length)?`<div class="reactions">${m.reactions.map(r=>`<span>${esc(r)}</span>`).join("")}</div>`:""}
       <div class="msg-meta">${fmtTime(m.ts)}${m.model?" · "+esc(m.model):""}</div>
@@ -556,6 +594,7 @@ function homeHtml(){
     <div class="row" style="margin-top:8px">
       <span class="pill">目標 ${ov.counts.activeGoals} 進行中</span>
       <span class="pill">未讀 ${ov.counts.unreadInbox}</span>
+      ${ov.counts.overdueTracking?`<span class="pill bad">追蹤逾期 ${ov.counts.overdueTracking}</span>`:""}
       <span class="pill ${ov.counts.pendingApprovals?"warn":""}">待核准 ${ov.counts.pendingApprovals}</span>
       <span class="pill">今日 tokens ${fmtNum(ov.usage&&ov.usage.todayTokens)}</span>
     </div>
@@ -572,6 +611,13 @@ function renderMessages(){
 }
 function bindMsgActions(){
   $$("#msgWrap [data-schedcard]").forEach(b=>b.onclick=()=>openStatusPanel("activity"));
+  $$("#msgWrap [data-goalcard]").forEach(b=>b.onclick=()=>switchView("goals"));
+  $$("#msgWrap [data-substop]").forEach(b=>b.onclick=async()=>{
+    const r=await post(`/api/subagents/${b.dataset.substop}/stop`,{});
+    toast(r.message||"子代理已停止");guard(openChat(state.chatId))});
+  $$("#msgWrap [data-trackdone]").forEach(b=>b.onclick=async()=>{
+    await post(`/api/tracking/${b.dataset.trackdone}/complete`,{});
+    toast("追蹤事項已完成");guard(openChat(state.chatId))});
   $$("#msgWrap [data-suggest]").forEach(b=>b.onclick=()=>guard(sendText(b.dataset.suggest)));
   $$("#msgWrap [data-opt]").forEach(b=>b.onclick=()=>guard(sendText(b.dataset.opt)));
   $$("#msgWrap .msg").forEach(el=>{
@@ -736,7 +782,7 @@ $("#attachBtn").onclick=e=>{
   const r=e.currentTarget.getBoundingClientRect();
   showMenu(r.left,r.top-150,[
     {label:"附加檔案／圖片",icon:"file",fn:()=>$("#fileInput").click()},
-    {label:"語音訊息（錄音附件）",icon:"mic",fn:recordVoice},
+    {label:"語音訊息（存 Library，未轉錄）",icon:"mic",fn:recordVoice},
     {label:"產生圖片…",icon:"image",fn:()=>{input.value="產生圖片：";input.focus();autoGrow();
       toast("圖片生成取決於 Pi provider 是否提供圖片模型")}},
     {label:"派子代理做這件事",icon:"chat",fn:async()=>{
@@ -775,9 +821,14 @@ async function recordVoice(){
     rec.onstop=()=>{stream.getTracks().forEach(t=>t.stop());
       const blob=new Blob(chunks,{type:rec.mimeType});
       const reader=new FileReader();
-      reader.onload=()=>{state.attachments.push({kind:"file",name:"voice-message.webm",
-        text:"[語音訊息附件，base64 長度 "+String(reader.result).length+"；本機無轉錄引擎時請喵斯誠實說明無法轉錄]"});
-        renderAttachments();toast("語音已附加（轉錄取決於本機引擎，未假裝）")};
+      reader.onload=async()=>{
+        try{
+          const r=await post("/api/voice",{chatId:state.chatId||"",name:"語音訊息",
+            mimeType:rec.mimeType||"audio/webm",
+            data:String(reader.result).split(",")[1]||""});
+          toast("語音已存入 Library（"+(r.transcriptStatus||"未轉錄")+"）");
+          if(state.chatId)guard(openChat(state.chatId));
+        }catch(e){toast("語音上傳失敗："+e.message,"error")}};
       reader.readAsDataURL(blob)};
     rec.start();toast("錄音中…5 秒後自動停止");setTimeout(()=>rec.state!=="inactive"&&rec.stop(),5000);
   }catch(e){toast("麥克風未授權","error")}
@@ -901,7 +952,8 @@ function renderFeed(){
 }
 async function feedAction(f,act){
   if(act==="love"){await patch("/api/feed/"+f.id,{loved:!f.loved});f.loved=!f.loved;renderFeed()}
-  else if(act==="discuss"){await newChat("討論："+f.title.slice(0,24),
+  else if(act==="discuss"){await post(`/api/feed/${f.id}/discuss`,{});
+    await newChat("討論："+f.title.slice(0,24),
     `我們來討論這則 Feed：\n\n**${f.title}**\n\n${f.body}`)}
   else if(act==="why")toast(f.why||"依你的 Feed brief 與記憶產生");
   else if(act==="delete"){
@@ -974,7 +1026,18 @@ async function ideaAction(idea,act){
 /* ============ Goals ============ */
 async function loadGoals(){
   $("#goalsInner").innerHTML="<h1>Goals</h1>"+skeleton();
-  state.goals=await get("/api/goals");renderGoals();
+  [state.goals,state.tracking]=await Promise.all([get("/api/goals"),get("/api/tracking")]);
+  renderGoals();
+}
+function trackingRow(t){
+  const eff=t.effectiveStatus||t.status;
+  const label=eff==="done"?"已完成":eff==="overdue"?"已逾期":"進行中";
+  return `<div class="list-row" data-tracking="${esc(t.id)}">
+    <span class="grow"><strong>${esc(t.title)}</strong>
+    <span class="pill ${eff==="done"?"ok":eff==="overdue"?"bad":""}">${label}</span><br>
+    <span class="muted small">${t.dueAt?"期限："+fmtTime(t.dueAt):"無期限"}${t.detail?" · "+esc(t.detail):""}</span></span>
+    ${t.status!=="done"?`<button class="btn primary" data-tact="complete">完成</button>`:""}
+    <button class="btn" data-tact="delete" aria-label="刪除追蹤">${icon("trash",15)}</button></div>`;
 }
 function goalCard(g,sub){
   const logs=g.logs||[];
@@ -1008,11 +1071,31 @@ function renderGoals(){
     <div id="goalList">${tops.length?tops.map(g=>goalCard(g)+
       state.goals.filter(x=>x.parentId===g.id).map(x=>goalCard(x,true)).join("")).join("")
       :'<div class="empty">還沒有目標。在聊天裡說「幫我建立目標…」，或在下方新增。</div>'}</div>
+    <h3 style="margin-top:28px">追蹤事項 Tracking</h3>
+    <p class="muted">有期限、要盯著的事（獨立於目標）；逾期會在首頁與 Activity 標示。</p>
+    <div class="card" id="trackingList">
+      ${state.tracking.length?state.tracking.map(trackingRow).join("")
+        :'<p class="muted">尚無追蹤事項。在聊天裡說「追蹤這件事，期限…」，或在下方新增。</p>'}
+      <div class="field"><label>新追蹤</label><input id="trackTitle" placeholder="要追蹤的事"></div>
+      <div class="field"><label>期限（選填）</label><input id="trackDue" type="datetime-local"></div>
+      <button class="btn" id="trackAdd">新增追蹤</button>
+    </div>
     <div class="card"><strong>新目標</strong>
       <div class="field"><input id="goalTitle" placeholder="目標標題"></div>
       <div class="field"><textarea id="goalDetail" rows="2" placeholder="詳情（選填）"></textarea></div>
       <button class="btn primary" id="goalAdd">建立目標</button></div>`;
   $$("#goalsInner [data-gfilter]").forEach(b=>b.onclick=()=>{state.goalFilter=b.dataset.gfilter;renderGoals()});
+  $("#trackAdd").onclick=async()=>{
+    const t=$("#trackTitle").value.trim();if(!t)return toast("先填追蹤標題","error");
+    const due=$("#trackDue").value?new Date($("#trackDue").value).getTime():null;
+    await post("/api/tracking",{title:t,dueAt:due});guard(loadGoals())};
+  $$("#trackingList [data-tracking]").forEach(row=>{
+    const t=state.tracking.find(x=>x.id===row.dataset.tracking);
+    row.querySelectorAll("[data-tact]").forEach(b=>b.onclick=async()=>{
+      if(b.dataset.tact==="complete"){await post(`/api/tracking/${t.id}/complete`,{});toast("已完成")}
+      else if(await confirmDialog("刪除追蹤事項？",t.title,"刪除"))await del("/api/tracking/"+t.id);
+      guard(loadGoals())});
+  });
   $("#goalAdd").onclick=async()=>{
     const t=$("#goalTitle").value.trim();if(!t)return toast("先填標題","error");
     await post("/api/goals",{title:t,detail:$("#goalDetail").value});guard(loadGoals())};
@@ -1190,8 +1273,9 @@ async function previewSpace(path){
   }
   if((f&&f.kind==="html")||path.endsWith(".html")){
     box.innerHTML=`<div class="card"><div class="row"><strong class="grow">${esc(path)}</strong>
-      <span class="pill">Space · 狀態經 /api/spaces/state 持久化</span></div>
-      <iframe src="${spaceUrl(path)}" sandbox="allow-scripts" style="width:100%;height:520px;border:1px solid var(--border);border-radius:12px;margin-top:10px"></iframe></div>`;return;
+      <span class="pill">Space · 狀態經 postMessage bridge 持久化</span></div>
+      <iframe id="spaceFrame" data-space-path="${esc(path)}" src="${spaceUrl(path)}" sandbox="allow-scripts" style="width:100%;height:520px;border:1px solid var(--border);border-radius:12px;margin-top:10px"></iframe>
+      <p class="muted small">Space 內用 parent.postMessage({meowse:"space-state",id,op:"get"|"set",state},"*") 讀寫自己的狀態；parent 驗證來源 iframe 後以本 space 路徑轉發 /api/spaces/state，space 不能自報路徑讀寫別的 space。</p></div>`;return;
   }
   const r=await fetch(spaceUrl(path));const text=await r.text();
   const editable=!f||!f.system;
@@ -1209,6 +1293,27 @@ async function previewSpace(path){
       toast("已儲存");guard(loadLibrary()).then(()=>previewSpace(path))};
   };
 }
+/* Space state bridge：sandbox iframe（origin null）只能 postMessage；
+   parent 驗證 event.source 是目前開啟的 space iframe，路徑以 parent
+   記錄為準（不信任訊息內任何 path），再轉發 state API 並回覆結果。 */
+window.addEventListener("message",async e=>{
+  const frame=$("#spaceFrame");
+  if(!frame||e.source!==frame.contentWindow)return;
+  const d=e.data||{};
+  if(d.meowse!=="space-state"||!d.id||!["get","set"].includes(d.op))return;
+  const path=frame.dataset.spacePath;
+  const reply=(ok,extra)=>frame.contentWindow.postMessage(
+    {meowse:"space-state-result",id:d.id,ok,...extra},"*");
+  try{
+    if(d.op==="get"){
+      const r=await get("/api/spaces/state?path="+encodeURIComponent(path));
+      reply(true,{state:r.state||{}});
+    }else{
+      await put("/api/spaces/state",{path,state:d.state||{}});
+      reply(true,{});
+    }
+  }catch(err){reply(false,{error:err.message||String(err)})}
+});
 /* ============ Browser space ============ */
 async function loadBrowser(){
   $("#browserInner").innerHTML="<h1>瀏覽器</h1>"+skeleton();
@@ -1320,6 +1425,12 @@ async function renderActivity(body,upcomingOnly){
       :'<p class="muted">尚無子代理</p>'}
     ${state.running?`<div class="list-row"><span class="grow">目前對話執行中</span>
       <button class="btn danger" id="stopChatBtn">Stop</button></div>`:""}
+    <h4>追蹤事項</h4>
+    ${(act.tracking&&act.tracking.length)?act.tracking.slice(0,10).map(t=>`
+      <div class="list-row"><span class="grow">${esc(t.title)}<br>
+      <span class="muted small">${t.effectiveStatus==="overdue"?"已逾期":t.status==="done"?"已完成":"進行中"}${t.dueAt?" · 期限 "+fmtTime(t.dueAt):""}</span></span>
+      ${t.status!=="done"?`<button class="btn" data-trackcomplete="${esc(t.id)}">完成</button>`:""}</div>`).join("")
+      :'<p class="muted">尚無追蹤事項（Goals 頁新增）</p>'}
     <h4>Inbox</h4>
     ${(act.inbox&&act.inbox.length)?act.inbox.slice(0,10).map(i=>`
       <div class="list-row"><span class="grow"><strong>${esc(i.title)}</strong>${i.read?"":' <span class="pill warn">未讀</span>'}<br>
@@ -1371,8 +1482,12 @@ async function renderActivity(body,upcomingOnly){
         chatId:state.chatId||"",mode:"auto"});
       toast("排程已建立");guard(renderStatusPanel())};
   };
+  $$("#spBody [data-trackcomplete]").forEach(b=>b.onclick=async()=>{
+    await post(`/api/tracking/${b.dataset.trackcomplete}/complete`,{});
+    toast("追蹤事項已完成");guard(renderStatusPanel())});
   $$("#spBody [data-stopsub]").forEach(b=>b.onclick=async()=>{
-    await post("/api/activity/stop",{subagentId:b.dataset.stopsub});guard(renderStatusPanel())});
+    const r=await post(`/api/subagents/${b.dataset.stopsub}/stop`,{});
+    toast(r.message||"子代理已停止");guard(renderStatusPanel())});
   const sc=$("#stopChatBtn");if(sc)sc.onclick=()=>guard(stopStreaming());
   $$("#spBody [data-inboxread]").forEach(b=>b.onclick=async()=>{
     await patch("/api/inbox/"+b.dataset.inboxread,{read:true});guard(renderStatusPanel());guard(refreshBadges())});
@@ -1442,7 +1557,7 @@ async function renderIdentity(body){
     const hits=await get("/api/memory/search?q="+encodeURIComponent(q));
     $("#memResults").innerHTML=hits.length?hits.map(h=>
       `<div class="list-row"><span class="grow"><span class="muted small">${esc(h.path)}:${h.line} · score ${h.score}</span><br>${esc(h.snippet)}</span></div>`).join("")
-        +(r.length&&r[0].truncated?`<p class="muted small">命中 ${r[0].totalMatches} 處，只顯示前 ${r.length}（TF-IDF 排序）</p>`:"")
+        +(hits.length&&hits[0].truncated?`<p class="muted small">命中 ${hits[0].totalMatches} 處，只顯示前 ${hits.length}（TF-IDF 排序）</p>`:"")
       :'<p class="muted">沒有命中</p>';
   };
 }
@@ -1491,8 +1606,11 @@ function applyTheme(){
   if(state.config.accent)document.documentElement.style.setProperty("--accent",state.config.accent);
 }
 async function setGeneral(body){
-  const [cfg,status,usage,doctor]=await Promise.all([
-    get("/api/config"),get("/api/status"),get("/api/usage"),get("/api/doctor").catch(()=>null)]);
+  const [cfg,status,usage,doctor,desktop]=await Promise.all([
+    get("/api/config"),get("/api/status"),get("/api/usage"),get("/api/doctor").catch(()=>null),
+    get("/api/desktop").catch(()=>null)]);
+  const ds=(desktop&&desktop.settings)||{};
+  const dst=(desktop&&desktop.status)||null;
   state.config={...state.config,...cfg};state.status=status;
   body.innerHTML=`
     <h3>General</h3>
@@ -1538,6 +1656,27 @@ async function setGeneral(body){
     <div class="set-row"><span class="grow"><label>一鍵全關主動功能</label><br>
       <span class="muted small">關閉主動開關並停用全部主動類排程（巡邏/Feed/Ideas/萃取）</span></span>
       <button class="btn danger" id="proactiveOffAll">全關</button></div>
+    <h4>桌面常駐（系統匣／快捷鍵／原生通知）</h4>
+    <div class="card">
+      <div class="set-row"><span class="grow"><label>開機自動啟動</label><br>
+        <span class="muted small">${desktop?esc(desktop.autostart.detail||""):"讀不到桌面狀態"}</span></span>
+        <label class="switch"><input type="checkbox" id="deskAutostart" ${ds.autostart?"checked":""}><i></i></label></div>
+      <div class="set-row"><span class="grow"><label>系統匣</label><br>
+        <span class="muted small">變更下次啟動生效${dst?"；目前："+esc(dst.tray||""):""}</span></span>
+        <label class="switch"><input type="checkbox" id="deskTray" ${ds.trayEnabled!==false?"checked":""}><i></i></label></div>
+      <div class="set-row"><span class="grow"><label>原生通知</label><br>
+        <span class="muted small">核准/排程/巡邏跳系統通知；被抑制或不可用時落 Inbox</span></span>
+        <label class="switch"><input type="checkbox" id="deskNative" ${ds.nativeNotifications!==false?"checked":""}><i></i></label></div>
+      <div class="set-row"><span class="grow"><label>暫停主動</label><br>
+        <span class="muted small">暫停巡邏/Feed/Ideas/萃取自動執行（自己的排程不受影響）</span></span>
+        <label class="switch"><input type="checkbox" id="deskPaused" ${ds.proactivePaused?"checked":""}><i></i></label></div>
+      <div class="field"><label>Quick chat 全域快捷鍵（下次啟動生效；Wayland 請改綁 meowse quick-chat）</label>
+        <div class="row"><input id="deskHotkey" class="grow" value="${esc(ds.hotkey||"ctrl+alt+space")}">
+        <button class="btn" id="deskHotkeySave">儲存</button></div>
+        <span class="muted small">${dst?"快捷鍵狀態："+esc(dst.hotkey||""):""}${desktop?" · 平台 "+esc(desktop.platform||"")+" / "+esc(desktop.sessionType||""):""}</span></div>
+      ${dst&&(String(dst.tray||"").includes("disabled")||String(dst.tray||"").includes("unavailable")||String(dst.hotkey||"").includes("Wayland"))
+        ?`<p class="muted small">⚠️ 桌面降級：匣 ${esc(dst.tray||"")}；快捷鍵 ${esc(dst.hotkey||"")}（誠實標示，不假裝常駐）</p>`:""}
+    </div>
     <h4>Meowse 引擎（Pi）</h4>
     <div class="card">
       <p class="small">${status.pi&&status.pi.found?`Pi：${esc(status.pi.path||"")} ${esc(status.pi.version||"")}`:"找不到 Pi（DEMO echo 模式）"}</p>
@@ -1559,6 +1698,14 @@ async function setGeneral(body){
     state.config.accent=b.dataset.accent;applyTheme();
     await put("/api/config",{accent:b.dataset.accent});guard(renderSetPane())});
   const saveCfg=async(patch)=>{await put("/api/config",patch);state.config={...state.config,...patch};toast("已儲存")};
+  const saveDesktop=async(patch)=>{
+    const r=await put("/api/desktop",patch);
+    toast((r.notes&&r.notes.length)?r.notes.join("；"):"桌面設定已儲存")};
+  $("#deskAutostart").onchange=e=>guard(saveDesktop({autostart:e.target.checked}));
+  $("#deskTray").onchange=e=>guard(saveDesktop({trayEnabled:e.target.checked}));
+  $("#deskNative").onchange=e=>guard(saveDesktop({nativeNotifications:e.target.checked}));
+  $("#deskPaused").onchange=e=>guard(saveDesktop({proactivePaused:e.target.checked}));
+  $("#deskHotkeySave").onclick=()=>guard(saveDesktop({hotkey:$("#deskHotkey").value.trim()}));
   $("#cfgLang").onchange=e=>guard(saveCfg({language:e.target.value}));
   $("#cfgProactive").onchange=e=>guard(saveCfg({proactiveEnabled:e.target.checked}));
   $("#cfgFreq").onchange=e=>guard(saveCfg({proactiveFrequency:e.target.value}));
@@ -1595,14 +1742,14 @@ async function setBrowser(body){
     <h4>權限</h4>
     <div class="set-row"><span class="grow"><label>造訪網站</label><br>
       <span class="muted small">新網站預設 Ask（跳核准卡）；下方逐站覆寫</span></span>
-      ${permSelect("permVisit","ask")}</div>
+      ${permSelect("permVisit",(b.permissions||{}).visit||"ask")}</div>
     <div class="set-row"><span class="grow"><label>下載檔案</label><br>
-      <span class="muted small">下載進 Library 並告知</span></span>${permSelect("permDownload","ask")}</div>
+      <span class="muted small">下載進 Library 並告知；Ask 無法在下載前預判檔案，背景下載會被擋、前景跳核准卡</span></span>${permSelect("permDownload",(b.permissions||{}).download||"ask")}</div>
     <div class="set-row"><span class="grow"><label>上傳檔案</label><br>
-      <span class="muted small">上傳必核准（Ask/Deny）</span></span>${permSelect("permUpload","ask",["ask","deny"])}</div>
+      <span class="muted small">上傳必核准（Ask/Deny）；Allow 仍逐次跳卡，不靜默上傳</span></span>${permSelect("permUpload",(b.permissions||{}).upload||"ask")}</div>
     <div class="set-row"><span class="grow"><label>填入憑證</label><br>
-      <span class="muted small">密碼/驗證碼/信用卡一律停下由你接管，喵斯不存密碼</span></span>
-      ${permSelect("permCred","deny",["ask","deny"])}</div>
+      <span class="muted small">密碼/驗證碼/信用卡一律停下由你接管，喵斯不存密碼、不自動填（無 Allow）</span></span>
+      ${permSelect("permCred",(b.permissions||{}).credentialFill||"deny",["ask","deny"])}</div>
     <div class="set-row"><span class="grow"><label>Evaluate（執行 JS）</label><br>
       <span class="muted small">擋 cookie/storage 存取</span></span>
       ${permSelect("permEval",b.evaluate||"ask",["ask","allow","off"])}</div>
@@ -1625,8 +1772,14 @@ async function setBrowser(body){
   $("#setBrStart").onclick=async()=>{await post("/api/browser/start",{headless:false});guard(renderSetPane())};
   $("#setBrStop").onclick=async()=>{await post("/api/browser/stop",{});guard(renderSetPane())};
   $("#setBrOpen").onclick=()=>{closeSettings();switchView("browser")};
-  const note=()=>toast("此類別為固定安全邊界（見說明）；逐站權限在下方調整");
-  ["permVisit","permDownload","permUpload","permCred"].forEach(id=>$("#"+id).onchange=note);
+  const savePerm=async()=>{
+    const r=await put("/api/browser/config",{
+      visit:$("#permVisit").value,download:$("#permDownload").value,
+      upload:$("#permUpload").value,credentialFill:$("#permCred").value});
+    toast("Browser 權限已儲存（造訪 "+r.permissions.visit+"／下載 "+r.permissions.download+
+      "／上傳 "+r.permissions.upload+"／憑證 "+r.permissions.credentialFill+"）")};
+  ["permVisit","permDownload","permUpload","permCred"].forEach(id=>
+    $("#"+id).onchange=()=>guard(savePerm()));
   $("#permEval").onchange=async e=>{
     await put("/api/browser/config",{evaluate:e.target.value});toast("已儲存")};
   $$("#setBody [data-siteperm]").forEach(sel=>sel.onchange=async()=>{
@@ -1792,7 +1945,10 @@ async function setPermissions(body){
       <option value="" ${!p[group][key]?"selected":""}>預設</option></select></div>`;
   body.innerHTML=`
     <h3>Permissions</h3>
-    <p class="muted">總覽與逐項管理。Deny 會擋下對應動作；Ask 每次跳核准卡。</p>
+    <p class="muted">總覽與逐項管理。Deny 會擋下對應動作；Ask 每次跳核准卡。
+    Spaces Ask：讀取放行（開檔不跳卡），寫入/刪除/state 寫入跳核准卡。
+    Schedules Ask：不自動執行，進 Inbox 等你手動執行（手動即核准）；Deny 連手動也擋。
+    Connectors Ask：即使工具本身 Allow 也跳卡（最嚴格者勝）。</p>
     <div class="card">
       <div class="row"><span class="grow"><strong>Connector 預設</strong><br>
         <span class="muted small">唯讀 Allow、可寫 Ask（逐工具在 Connectors 調整）</span></span></div>
@@ -1810,10 +1966,10 @@ async function setPermissions(body){
         `<div class="list-row"><span class="grow">${esc(h)}</span><span class="pill">${esc(v)}</span>
          <button class="btn" data-revoke="${esc(h)}">Revoke</button></div>`).join("")
         :'<p class="muted">尚無已授權網站</p>'}</details>
-    <details open style="margin-top:14px"><summary><strong>Spaces</strong></summary>
+    <details open style="margin-top:14px"><summary><strong>Spaces</strong>（Ask=讀放行、寫跳卡）</summary>
       ${spaces.length?spaces.map(f=>row("spaces",f.path,f.name,f.path)).join("")
         :'<p class="muted">尚無 HTML space</p>'}</details>
-    <details open style="margin-top:14px"><summary><strong>Scheduled tasks</strong></summary>
+    <details open style="margin-top:14px"><summary><strong>Scheduled tasks</strong>（Ask=進 Inbox 等手動核准）</summary>
       ${schedules.length?schedules.map(s=>row("schedules",s.id,s.name,s.enabled?"啟用中":"已暫停")).join("")
         :'<p class="muted">尚無排程</p>'}</details>`;
   $$("#setBody [data-perm]").forEach(sel=>sel.onchange=async()=>{
@@ -1848,7 +2004,7 @@ function setData(body){
       <div id="forgetOut" style="margin-top:10px"></div>
     </div>
     <h4>Export your information 匯出資料</h4>
-    <div class="card"><div class="row"><span class="grow">匯出備份（對話、目標、排程、記憶；MCP 密鑰遮罩不入備份）</span>
+    <div class="card"><div class="row"><span class="grow">匯出備份（含 workspace：spaces/library/語音/uploads/skills/記憶/設定；逐檔 checksum；MCP 密鑰遮罩不入備份，$VAR 不還原明文）</span>
       <button class="btn" id="exportBtn">匯出</button></div>
       <div class="row" style="margin-top:10px"><span class="grow">匯入備份還原</span>
       <button class="btn" id="restoreBtn">選擇備份檔</button></div></div>
@@ -1887,8 +2043,10 @@ function setData(body){
   $("#restoreBtn").onclick=()=>{
     const inp=document.createElement("input");inp.type="file";inp.accept=".json";
     inp.onchange=async()=>{const f=inp.files[0];if(!f)return;
-      if(await confirmDialog("匯入還原？","目前資料將被備份內容取代。","還原")){
-        await post("/api/import",{content:await f.text()});toast("已還原，重新載入中");setTimeout(()=>location.reload(),600)}};
+      if(await confirmDialog("匯入還原？","先驗證備份完整性（檔案數/checksum），通過才覆蓋同路徑檔案；覆蓋前現況另存 backup-before-import，本機多餘檔案保留。","還原")){
+        const r=await post("/api/import",{content:await f.text()});
+        toast("已還原 workspace 檔案 "+(r.restoredFiles||0)+" 個，重新載入中");
+        setTimeout(()=>location.reload(),900)}};
     inp.click()};
   $("#resetBtn").onclick=async()=>{
     const v=prompt("輸入 RESET 確認清除資料（保留設定）");
@@ -2077,6 +2235,7 @@ async function init(){
     if(q.get("view"))switchView(q.get("view"));
     if(q.get("panel"))openStatusPanel(q.get("panel"));
     if(q.get("settings"))openSettings(q.get("settings"));
+    if(location.hash==="#quick-chat"){switchView("chat");input.focus()}
   }catch(e){
     document.body.innerHTML=`<div class="empty" style="padding-top:18dvh">
       <div style="font-size:44px">🐱</div><h2>連不上 Meowse</h2>
@@ -2084,6 +2243,8 @@ async function init(){
       <p class="muted">請用啟動時印出的完整 URL 開啟（含 token）。</p></div>`;
   }
 }
+window.addEventListener("hashchange",()=>{
+  if(location.hash==="#quick-chat"){switchView("chat");input.focus()}});
 init();
 </script>
 </body>

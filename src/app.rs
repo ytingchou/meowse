@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::browser::{self, BrowserError, BrowserManager};
+use crate::desktop::{self, NotifyKind, NotifyOutcome};
 use crate::http::{Request, Response};
 use crate::mcp::{self, McpError, McpManager};
 use crate::pi::{self, EventCb, HelpWaiters, PiInfo, Session};
@@ -48,6 +49,12 @@ pub struct App {
     /// 核准卡等待者（MCP ask / 瀏覽器 per-site / evaluate / upload / 接管共用）
     gated_waiters: Mutex<HashMap<String, Sender<String>>>,
     api_base: Mutex<String>,
+    /// v0.7 子代理真 Stop：subagent id -> Pi session handle（kill 用）
+    subagent_sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// v0.7 最近通知（供 UI/Activity 查核 error 是否真跳通知）
+    recent_notifications: Mutex<Vec<Value>>,
+    /// v0.7 桌面常駐共享狀態（main 啟動匣後 attach；待核准數寫入 pending）
+    desktop_shared: Mutex<Option<Arc<desktop::DesktopShared>>>,
 }
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -83,6 +90,9 @@ impl App {
             browser: Arc::new(BrowserManager::new(home.clone())),
             gated_waiters: Mutex::new(HashMap::new()),
             api_base: Mutex::new(String::new()),
+            subagent_sessions: Mutex::new(HashMap::new()),
+            recent_notifications: Mutex::new(Vec::new()),
+            desktop_shared: Mutex::new(None),
         });
         app.check_missed_schedules();
         app.refresh_models_async();
@@ -114,6 +124,13 @@ impl App {
     }
 
     fn broadcast(&self, chat_id: &str, v: Value) {
+        if v["type"].as_str() == Some("notify") {
+            let mut notes = self.recent_notifications.lock().unwrap();
+            notes.insert(0, json!({"ts": util::now_ms(),
+                "message": v["message"].clone(),
+                "level": v["level"].as_str().unwrap_or("info")}));
+            notes.truncate(50);
+        }
         let s = v.to_string();
         let mut subs = self.subs.lock().unwrap();
         subs.retain(|(cid, tx)| {
@@ -175,6 +192,48 @@ impl App {
         *self.api_base.lock().unwrap() = base;
     }
 
+    /// v0.7 main 啟動桌面常駐後 attach：待核准數同步進匣 tooltip/選單，
+    /// 並把 desktop.json 的 proactivePaused 同步進 shared.paused。
+    pub fn attach_desktop(&self, shared: Arc<desktop::DesktopShared>) {
+        shared.paused.store(
+            desktop::load_settings(&self.home).proactive_paused,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        *self.desktop_shared.lock().unwrap() = Some(shared);
+        self.sync_desktop_pending();
+    }
+
+    /// 待核准數寫入 DesktopShared.pending（匣顯示）；未 attach 時 no-op。
+    fn sync_desktop_pending(&self) {
+        let n = self.pending_helps.lock().unwrap().len();
+        if let Some(shared) = self.desktop_shared.lock().unwrap().as_ref() {
+            shared.pending.store(n, std::sync::atomic::Ordering::SeqCst);
+            shared.write_status_file();
+        }
+    }
+
+    /// v0.7 原生通知鉤子：核准卡建立/排程結果/巡邏變化呼叫。
+    /// Suppressed/Unavailable 時落 Inbox（inbox_on_miss=false 表示呼叫端
+    /// 已把結果落 Inbox，避免重複）；回傳 outcome 說明供 log/Activity 查核。
+    fn desktop_notify(&self, title: &str, body: &str, kind: NotifyKind,
+                      inbox_on_miss: bool, source: &str) -> String {
+        let outcome = desktop::notify(&self.home, title, body, kind);
+        let desc = outcome.describe();
+        if inbox_on_miss && !matches!(outcome, NotifyOutcome::Delivered(_)) {
+            let mut store = self.store.lock().unwrap();
+            store.db.inbox.insert(0, InboxItem {
+                id: util::new_id("inbox"),
+                title: title.to_string(),
+                body: format!("{}\n\n（{}）", body, desc),
+                source: source.to_string(), read: false, ts: util::now_ms(),
+            });
+            store.save();
+            drop(store);
+            self.broadcast("*", json!({"type":"inbox"}));
+        }
+        desc
+    }
+
     fn pi_envs(&self, chat_id: &str, background: bool) -> Vec<(String, String)> {
         vec![
             ("MEOWSE_API".into(), self.api_base.lock().unwrap().clone()),
@@ -201,7 +260,7 @@ impl App {
             }
         }
         prompt.push_str(
-            "\nMeowse 工具：你有 schedule_create/list/update/delete/run_now 與 memory_search/save/forget 工具（經 Meowse API，權限閘門在 Meowse 端）。使用者要定時/提醒/每天每週做某事就用 schedule_create 真建立，不要口頭答應；改排程先 schedule_list 找 id 再 schedule_update。學到重要事實用 memory_save（去重）；查過去事實用 memory_search；要忘記用 memory_forget（跳確認卡）。工具回錯誤就誠實說明，不要假裝成功。\n",
+            "\nMeowse 工具（經 Meowse API，權限閘門在 Meowse 端，破壞性走確認卡）：schedule_create/list/update/delete/run_now、memory_search/save/forget、goal_create/list/update/log/complete、tracking_create/list/update/complete、subagent_spawn、feed_prompt_get/set、feed_unit_create、ideas_list/act。定時/提醒用 schedule_create；長期方向用 goal_create（進度 goal_log、完成 goal_complete）；有期限要盯用 tracking_create（完成 tracking_complete）；可平行子任務用 subagent_spawn 附 context 背景派工、結果 handoff 回主對話，不要假裝已完成；使用者說少寫/多寫某主題用 feed_prompt_get+feed_prompt_set 改 brief，不要只口頭答應；指定寫帖用 feed_unit_create；想法卡用 ideas_list/act。改/刪前先 list 查 id，不要捏造。工具回錯誤就誠實說明，不要假裝成功。\n",
         );
         prompt.push_str(
             "\n本機瀏覽器：你有 browser_* 工具（browser_open/navigate/extract/screenshot/click/type/select/scroll/key/tabs/close/upload/evaluate），             驅動使用者自己的 Chrome/Edge（獨立 profile，登入狀態存本機）。需要看網站、查內網系統、填表時用它；先 browser_extract 看實際文字與元素 selector，             引用頁面內容要引實際擷取文字，不要捏造頁面內容；截圖存 Library，你看不到圖片內容，不要假裝看過。             邊界：絕不輸入密碼、驗證碼、信用卡——遇到登入/驗證/結帳頁，工具會停下跳「需要你幫忙」卡請使用者接管可見視窗，你等使用者完成後重新 extract 再繼續，不要繞過。             新網站首次造訪會跳權限卡（allow/ask/deny），被拒絕就停下說明，不要重試同一動作。上傳檔案每次都要使用者核准；下載會進 Library 並告知使用者。             evaluate 預設需核准且擋 cookie/localStorage/sessionStorage，不要試圖讀登入憑證。\n",
@@ -224,15 +283,213 @@ impl App {
             "options": opts, "ts": util::now_ms(),
         });
         self.pending_helps.lock().unwrap().insert(help_id.clone(), help.clone());
+        self.sync_desktop_pending();
         self.broadcast(
             if chat_id.is_empty() { "*" } else { chat_id },
             json!({"type":"help","chatId":chat_id,"help":help}),
         );
         self.broadcast("*", json!({"type":"notify","message": title, "level":"warning"}));
+        // 核准卡建立 → 原生通知；被抑制/不可用時落 Inbox（不漏掉需要人出手的事）
+        self.desktop_notify(title, message, NotifyKind::Approval, true, "approval");
         let answer = rx.recv_timeout(Duration::from_secs(600)).unwrap_or_else(|_| "deny".into());
         self.gated_waiters.lock().unwrap().remove(&help_id);
         self.pending_helps.lock().unwrap().remove(&help_id);
+        self.sync_desktop_pending();
         answer
+    }
+
+    /// v0.7 Permissions 逐項權限讀取（connectors/websites/spaces/schedules）
+    fn permission_of(&self, group: &str, key: &str) -> String {
+        self.store.lock().unwrap().db.permissions[group][key]
+            .as_str().unwrap_or("").to_string()
+    }
+    /// v0.7 通用權限閘門：deny 擋、ask 跳核准卡（背景直接擋）、allow/未設定放行
+    fn gate_permission(&self, group: &str, key: &str, chat_id: &str,
+                       background: bool, label: &str) -> Result<(), String> {
+        match self.permission_of(group, key).as_str() {
+            "deny" => Err(format!("「{}」在 Permissions 設定為 Deny，已阻擋（到 Settings > Permissions 調整）", label)),
+            "ask" => {
+                if background {
+                    return Err(format!("「{}」設定為 Ask，背景任務不能跳核准卡，已阻擋", label));
+                }
+                let answer = self.ask_help(chat_id, &format!("核准{}？", label),
+                    &format!("agent 想執行「{}」（Permissions 設定為 Ask，每次需你核准）。", label), None);
+                if answer == "allow" { Ok(()) }
+                else { Err(format!("使用者未核准「{}」，未執行。不要重試，先向使用者說明。", label)) }
+            }
+            _ => Ok(()),
+        }
+    }
+    /// v0.7 Spaces 逐項權限：deny 擋讀寫/state；ask 寫入/刪除/state 寫入跳核准卡（讀取放行，避免開檔就跳卡）
+    fn space_gate(&self, path: &str, write: bool) -> Result<(), String> {
+        match self.permission_of("spaces", path).as_str() {
+            "deny" => Err(format!("Space「{}」在 Permissions 設定為 Deny，已阻擋", path)),
+            "ask" if write => self.gate_permission("spaces", path, "", false,
+                &format!("寫入 Space {}", path)),
+            _ => Ok(()),
+        }
+    }
+    /// v0.7 桌面常駐設定（Settings>General 桌面開關讀寫）：
+    /// settings=desktop.json 五欄位；status=desktop-status.json 降級狀態；
+    /// autostart 以 OS 實際狀態為準。
+    fn desktop_json(&self) -> Value {
+        let settings = desktop::load_settings(&self.home);
+        let status = fs::read_to_string(self.home.join("desktop-status.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .unwrap_or(Value::Null);
+        let (auto_on, auto_detail) = desktop::autostart_status();
+        json!({
+            "settings": serde_json::to_value(&settings).unwrap_or(json!({})),
+            "status": status,
+            "autostart": {"enabled": auto_on, "detail": auto_detail},
+            "platform": std::env::consts::OS,
+            "sessionType": desktop::session_type(),
+            "pendingApprovals": self.pending_helps.lock().unwrap().len(),
+        })
+    }
+
+    /// 儲存桌面設定：autostart 變更走 desktop::autostart_set 同步 OS；
+    /// tray/hotkey 變更寫入 desktop.json，下次啟動生效（誠實回 notes）。
+    fn save_desktop(&self, body: &Value) -> Result<Value, String> {
+        let mut notes: Vec<String> = Vec::new();
+        if let Some(hk) = body["hotkey"].as_str() {
+            desktop::parse_hotkey(hk)?;
+        }
+        let cur = desktop::load_settings(&self.home);
+        if let Some(on) = body["autostart"].as_bool() {
+            if on != cur.autostart {
+                let detail = desktop::autostart_set(&self.home, on)?;
+                notes.push(format!("開機啟動已{}：{}", if on { "開啟" } else { "關閉" }, detail));
+            }
+        }
+        // autostart_set 會重寫 desktop.json，重新載入再套其他欄位避免覆蓋
+        let mut s = desktop::load_settings(&self.home);
+        if let Some(v) = body["trayEnabled"].as_bool() {
+            if v != s.tray_enabled {
+                notes.push("系統匣開關已儲存，下次啟動 Meowse 生效".into());
+            }
+            s.tray_enabled = v;
+        }
+        if let Some(v) = body["nativeNotifications"].as_bool() { s.native_notifications = v; }
+        if let Some(v) = body["hotkey"].as_str() {
+            if v != s.hotkey {
+                notes.push("全域快捷鍵已儲存，下次啟動 Meowse 生效（Wayland 無標準全域快捷鍵，請用桌面環境自訂快捷鍵綁 meowse quick-chat）".into());
+            }
+            s.hotkey = v.to_string();
+        }
+        if let Some(v) = body["proactivePaused"].as_bool() {
+            s.proactive_paused = v;
+            if let Some(shared) = self.desktop_shared.lock().unwrap().as_ref() {
+                shared.paused.store(v, std::sync::atomic::Ordering::SeqCst);
+                shared.write_status_file();
+            }
+        }
+        desktop::save_settings(&self.home, &s)?;
+        {
+            let mut store = self.store.lock().unwrap();
+            store.log_activity("desktop", "更新桌面常駐設定");
+            store.save();
+        }
+        let mut out = self.desktop_json();
+        out["ok"] = json!(true);
+        out["notes"] = json!(notes);
+        Ok(out)
+    }
+
+    /// v0.7 語音訊息真存音檔：base64 上傳 → workspace/library/voice/ 落盤，
+    /// 對話內以 voice 卡播放；本機無轉錄引擎，誠實標示未轉錄（不假裝聽懂）。
+    fn save_voice_message(&self, body: &Value) -> Result<Value, String> {
+        let data = body["data"].as_str().unwrap_or("");
+        if data.is_empty() {
+            return Err("語音上傳需要 data（base64 音檔）".into());
+        }
+        let bytes = browser::base64_decode(data)
+            .map_err(|e| format!("語音 base64 解碼失敗：{}", e))?;
+        if bytes.is_empty() || bytes.len() > 25 * 1024 * 1024 {
+            return Err("語音檔大小不合法（需 1 byte – 25MB）".into());
+        }
+        let mime = body["mimeType"].as_str().unwrap_or("audio/webm").to_string();
+        let ext = match mime.split(';').next().unwrap_or("").trim() {
+            "audio/webm" => "webm",
+            "audio/mp4" | "audio/x-m4a" => "m4a",
+            "audio/mpeg" => "mp3",
+            "audio/ogg" => "ogg",
+            "audio/wav" | "audio/x-wav" => "wav",
+            _ => "webm",
+        };
+        let chat_id = body["chatId"].as_str().unwrap_or("").to_string();
+        if !chat_id.is_empty() {
+            let exists = self.store.lock().unwrap().db.chats.iter().any(|c| c.id == chat_id);
+            if !exists {
+                return Err(format!("chatId「{}」不存在，語音未存入", chat_id));
+            }
+        }
+        let rel = format!("workspace/library/voice/{}-{}.{}",
+            util::now_ms(), util::new_id("voice"), ext);
+        util::atomic_write(&self.home.join(&rel), &bytes)
+            .map_err(|e| format!("語音落盤失敗：{}", e))?;
+        let card = json!({"type":"voice","path":rel,
+            "name": body["name"].as_str().unwrap_or("語音訊息"),
+            "mimeType": mime,
+            "durationMs": body["durationMs"].as_i64().unwrap_or(0),
+            "transcript": Value::Null,
+            "transcriptStatus": "未轉錄（本機無轉錄引擎）"});
+        let mut message_id = String::new();
+        {
+            let mut store = self.store.lock().unwrap();
+            if !chat_id.is_empty() {
+                if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
+                    message_id = util::new_id("msg");
+                    chat.messages.push(Msg {
+                        id: message_id.clone(), role: "user".into(),
+                        text: "🎙 語音訊息（未轉錄）".into(),
+                        ts: util::now_ms(), card: Some(card.clone()),
+                        ..Default::default()
+                    });
+                    chat.updated_at = util::now_ms();
+                }
+            }
+            store.log_activity("voice", &format!("語音訊息存入 Library：{}", rel));
+            store.save();
+        }
+        if !chat_id.is_empty() {
+            self.broadcast(&chat_id, json!({"type":"reload","chatId":chat_id}));
+        }
+        Ok(json!({"ok":true,"path":rel,"messageId":message_id,"card":card,
+                  "transcriptStatus":"未轉錄（本機無轉錄引擎）"}))
+    }
+
+    fn browser_permissions_json(&self) -> Value {
+        let cfg = self.store.lock().unwrap().db.config.clone();
+        json!({"visit": cfg.browser_visit, "download": cfg.browser_download,
+               "upload": cfg.browser_upload, "credentialFill": cfg.browser_credential_fill})
+    }
+    /// v0.7 儲存 Settings>Browser 四權限（驗證值域；credentialFill 不接受 allow）
+    fn save_browser_permissions(&self, body: &Value) -> Result<(), String> {
+        let pick = |keys: &[&str]| keys.iter().find_map(|k| body.get(*k).and_then(|v| v.as_str()));
+        let nested = body.get("browserPermissions").cloned().unwrap_or(json!({}));
+        let pick2 = |keys: &[&str]| pick(keys).or_else(||
+            keys.iter().find_map(|k| nested.get(*k).and_then(|v| v.as_str())));
+        let mut store = self.store.lock().unwrap();
+        let cfg = &mut store.db.config;
+        for (val, slot, name, allowed) in [
+            (pick2(&["visit", "browserVisit"]), &mut cfg.browser_visit, "造訪網站", vec!["allow", "ask", "deny"]),
+            (pick2(&["download", "browserDownload"]), &mut cfg.browser_download, "下載檔案", vec!["allow", "ask", "deny"]),
+            (pick2(&["upload", "browserUpload"]), &mut cfg.browser_upload, "上傳檔案", vec!["allow", "ask", "deny"]),
+            (pick2(&["credentialFill", "browserCredentialFill", "credential"]), &mut cfg.browser_credential_fill, "填入憑證", vec!["ask", "deny"]),
+        ] {
+            if let Some(v) = val {
+                if !allowed.contains(&v) {
+                    return Err(format!("{}權限只能是 {}（填入憑證永不自動填，不接受 allow）",
+                        name, allowed.join("/")));
+                }
+                *slot = v.to_string();
+            }
+        }
+        store.log_activity("permissions", "更新 Browser 四權限");
+        store.save();
+        Ok(())
     }
 
     /// 瀏覽器動作（含權限閘門）：per-site allow/ask/deny、evaluate 模式、上傳必核准、
@@ -253,15 +510,85 @@ impl App {
                 .map(|u| browser::normalize_url(u)),
             _ => self.browser.current_url(),
         };
-        let (host, permission) = match &target_url {
+        let (host, site_permission) = match &target_url {
             Some(u) => browser::permission_for_url(&cfg, u),
             None => (String::new(), "allow".to_string()),
         };
+        // v0.7 Settings>Browser 四權限真生效（造訪/下載/上傳/填憑證）
+        let bp = self.store.lock().unwrap().db.config.clone();
+        let websites_perm = if host.is_empty() { String::new() }
+            else { self.permission_of("websites", &host) };
+        // 造訪有效權限：任一 deny 硬擋；逐站 allow 覆寫全域 ask；其餘 ask 跳卡
+        let permission = if site_permission == "deny" || websites_perm == "deny"
+            || bp.browser_visit == "deny" {
+            "deny".to_string()
+        } else if site_permission == "allow" || websites_perm == "allow" {
+            "allow".to_string()
+        } else if site_permission == "ask" || websites_perm == "ask"
+            || bp.browser_visit == "ask" {
+            "ask".to_string()
+        } else { "allow".to_string() };
         if !manual && permission == "deny" {
             return Err(BrowserError::denied(format!(
-                "網站 {} 權限為 deny，已阻擋瀏覽器動作 {}",
+                "網站 {} 造訪權限為 deny（全域/逐站設定），已阻擋瀏覽器動作 {}",
                 host, action
             )));
+        }
+        // 填憑證：selector/text 命中敏感欄位關鍵字時，deny 直接擋（不跳接管卡），
+        // ask 走接管卡（agent 永不自己填；allow 值域已被設定層拒絕）
+        let sensitive_hint = ["password", "passwd", "otp", "cvv", "cvc", "card-number",
+            "cardnumber", "verification-code", "one-time-code", "cc-"]
+            .iter().any(|k| {
+                params["selector"].as_str().unwrap_or("").to_lowercase().contains(k)
+                || params["text"].as_str().unwrap_or("").to_lowercase().contains(k)
+            });
+        if !manual && sensitive_hint && ["type", "click", "select", "key"].contains(&action) {
+            if bp.browser_credential_fill == "deny" {
+                return Err(BrowserError::denied(
+                    "填入憑證權限為 deny：agent 不碰密碼/驗證碼/信用卡欄位，已阻擋（Settings > Browser 可改 Ask 接管）".into()));
+            }
+            if background {
+                return Err(BrowserError::denied(
+                    "敏感欄位需要使用者接管，背景任務不能跳卡，已阻擋".into()));
+            }
+            let answer = self.ask_help(chat_id, "🙋 需要你幫忙：請接管填入憑證",
+                "agent 遇到密碼/驗證碼/信用卡欄位，依「填入憑證=Ask」停下。請切換到瀏覽器視窗自己填；完成後按「允許」我再 extract 確認，不要把憑證告訴 agent。", None);
+            if answer == "allow" {
+                return Ok(json!({"ok": true, "takeover": true,
+                    "message": "使用者已接管填入憑證。請先 browser_extract 重新確認頁面狀態，不要假設已成功。"}));
+            }
+            return Err(BrowserError::denied("使用者未接管填入憑證，未執行".into()));
+        }
+        // 下載：可預判的下載（URL 副檔名/params.download/click 文字含下載）事前閘門；
+        // 不可預判者事後檢查（見下方 Ok 分支，deny 會移除已落 Library 的檔）
+        let likely_download = params["download"].as_bool() == Some(true)
+            || target_url.as_deref().map(|u| {
+                let path = u.split(['?', '#']).next().unwrap_or("").to_lowercase();
+                [".pdf", ".zip", ".csv", ".xlsx", ".docx", ".pptx", ".exe", ".dmg",
+                 ".tar", ".gz", ".png", ".jpg", ".mp4"].iter().any(|e| path.ends_with(e))
+            }).unwrap_or(false)
+            || (action == "click" && ["下載", "download"].iter().any(|k|
+                params["text"].as_str().unwrap_or("").to_lowercase().contains(k)));
+        let mut download_approved = false;
+        if !manual && likely_download {
+            match bp.browser_download.as_str() {
+                "deny" => return Err(BrowserError::denied(
+                    "下載權限為 deny，已阻擋此下載動作（Settings > Browser 可調整）".into())),
+                "allow" => download_approved = true,
+                _ => {
+                    if background {
+                        return Err(BrowserError::denied(
+                            "下載需要核准（Ask），背景任務不能跳卡，已阻擋".into()));
+                    }
+                    let answer = self.ask_help(chat_id, "核准下載檔案？",
+                        &format!("agent 想從 {} 下載檔案到 Library（{}）。",
+                            if host.is_empty() { "目前頁面" } else { &host }, action), None);
+                    if answer != "allow" {
+                        return Err(BrowserError::denied("使用者未核准下載，未執行".into()));
+                    }
+                    download_approved = true;
+                }
+            }
         }
         // evaluate / upload 有自己的核准規則（涵蓋 per-site ask，不重複跳卡）
         let mut card_shown = false;
@@ -298,6 +625,13 @@ impl App {
             }
         }
         if !manual && action == "upload" {
+            if bp.browser_upload == "deny" {
+                return Err(BrowserError::denied(
+                    "上傳權限為 deny，已阻擋上傳（Settings > Browser 可調整）".into()));
+            }
+            if bp.browser_upload == "allow" {
+                card_shown = true; // 使用者明示 Allow：不跳卡（預設 Ask）
+            } else {
             if background {
                 return Err(BrowserError::denied(
                     "上傳檔案需要核准，背景任務不能跳核准卡，已阻擋".into(),
@@ -316,6 +650,7 @@ impl App {
             card_shown = true;
             if answer != "allow" {
                 return Err(BrowserError::denied("使用者未核准上傳，未執行".into()));
+            }
             }
         }
         if !manual && !card_shown && permission == "ask" && !host.is_empty() {
@@ -353,6 +688,27 @@ impl App {
         match self.browser.action(action, &params, source) {
             Ok(v) => {
                 if let Some(downloads) = v.get("downloads") {
+                    // v0.7 下載 deny 事後防線：不可預判的下載移除已落 Library 的檔並回報阻擋
+                    if !manual && !download_approved && bp.browser_download == "deny" {
+                        let mut removed = Vec::new();
+                        if let Some(list) = downloads.as_array() {
+                            for d in list {
+                                if let Some(rel) = d.as_str() {
+                                    if let Some(name) = rel.rsplit('/').next() {
+                                        if !name.is_empty() && !name.contains("..") {
+                                            let f = self.home.join("workspace/library/downloads").join(name);
+                                            if fs::remove_file(&f).is_ok() { removed.push(name.to_string()); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        self.broadcast("*", json!({"type":"notify",
+                            "message": format!("下載權限為 deny，已移除 agent 下載的檔案：{}", removed.join("、")),
+                            "level":"error"}));
+                        return Err(BrowserError::denied(format!(
+                            "下載權限為 deny：已移除本次下載進 Library 的檔案（{}）", removed.join("、"))));
+                    }
                     self.broadcast("*", json!({"type":"notify",
                         "message": format!("瀏覽器下載完成進 Library：{}", downloads),
                         "level":"info"}));
@@ -361,6 +717,10 @@ impl App {
                 Ok(v)
             }
             Err(e) if e.kind == "takeover" && !manual => {
+                if bp.browser_credential_fill == "deny" {
+                    return Err(BrowserError::denied(format!(
+                        "填入憑證權限為 deny，不跳接管卡、agent 不碰敏感欄位：{}", e.message)));
+                }
                 if background {
                     self.broadcast("*", json!({"type":"notify",
                         "message": format!("瀏覽器需要你接管：{}", e.message),
@@ -430,7 +790,12 @@ impl App {
                 message: format!("server「{}」沒有工具「{}」", server, tool),
                 hint: "先用 mcp_list 確認工具名，不要捏造。".into(),
             })?;
-        let permission = tool_def["permission"].as_str().unwrap_or("ask").to_string();
+        let tool_permission = tool_def["permission"].as_str().unwrap_or("ask").to_string();
+        // v0.7 Permissions connector=Ask 真跳卡（即使工具本身 allow；最嚴格者勝）
+        let connector_perm = self.permission_of("connectors", server);
+        let permission = if tool_permission == "deny" { "deny".to_string() }
+            else if tool_permission == "ask" || connector_perm == "ask" { "ask".to_string() }
+            else { tool_permission };
         match permission.as_str() {
             "deny" => {
                 return Err(McpError {
@@ -457,7 +822,7 @@ impl App {
                     arguments.to_string().chars().take(500).collect();
                 let help = json!({
                     "id": help_id, "chatId": chat_id, "method": "confirm",
-                    "title": format!("核准 MCP 工具 {}.{}？", server, tool),
+                    "title": format!("核准 MCP 工具 {}.{}？{}", server, tool, if connector_perm == "ask" { "（Connector 設定為 Ask）" } else { "" }),
                     "message": format!("{}（{}）\n\n參數：{}",
                         tool_def["description"].as_str().unwrap_or(""),
                         if tool_def["readOnly"].as_bool().unwrap_or(false) { "唯讀" } else { "寫入類" },
@@ -468,6 +833,7 @@ impl App {
                     .lock()
                     .unwrap()
                     .insert(help_id.clone(), help.clone());
+                self.sync_desktop_pending();
                 self.broadcast(
                     if chat_id.is_empty() { "*" } else { chat_id },
                     json!({"type":"help","chatId":chat_id,"help":help}),
@@ -475,9 +841,14 @@ impl App {
                 self.broadcast("*", json!({"type":"notify",
                     "message": format!("等待核准 MCP 工具 {}.{}", server, tool),
                     "level":"warning"}));
+                self.desktop_notify(
+                    &format!("核准 MCP 工具 {}.{}？", server, tool),
+                    "MCP 工具等待你的核准（Approvals）。",
+                    NotifyKind::Approval, true, "approval");
                 let approved = rx.recv_timeout(Duration::from_secs(600)).map(|v| v == "allow").unwrap_or(false);
                 self.gated_waiters.lock().unwrap().remove(&help_id);
                 self.pending_helps.lock().unwrap().remove(&help_id);
+                self.sync_desktop_pending();
                 if !approved {
                     return Err(McpError {
                         kind: "denied".into(),
@@ -517,9 +888,9 @@ impl App {
 
     /// v0.6 session 記憶刷新：記憶檔 mtime 變更且非執行中 → 殺掉舊 session，
     /// 下一則訊息以新 system prompt 重啟（明示通知使用者）。
-    fn refresh_session_if_memory_changed(&self, chat_id: &str) {
+    fn refresh_session_if_memory_changed(&self, chat_id: &str) -> bool {
         let running = self.streams.lock().unwrap().get(chat_id).map(|b| b.running).unwrap_or(false);
-        if running { return; }
+        if running { return false; }
         let current = self.store.lock().unwrap().memory_signature();
         let old = self.session_sigs.lock().unwrap().get(chat_id).cloned();
         if let Some(old) = old {
@@ -531,9 +902,35 @@ impl App {
                 store.save();
                 drop(store);
                 self.broadcast(chat_id, json!({"type":"notify",
-                    "message":"記憶已更新，下一則訊息會以最新記憶重新啟動 session","level":"info"}));
+                    "message":"記憶已更新，下一則訊息會以最新記憶重新啟動 session 並重放對話上下文摘要","level":"info"}));
+                return true;
             }
         }
+        false
+    }
+
+    /// v0.7 session 重啟（記憶刷新/程式重啟）上下文重放：最近訊息摘要前置到 prompt，
+    /// 使用者訊息本身不改寫；新 session 不再丟失 Pi 上下文。
+    fn context_replay_block(&self, chat_id: &str, exclude_last_text: &str) -> String {
+        let store = self.store.lock().unwrap();
+        let Some(chat) = store.db.chats.iter().find(|c| c.id == chat_id) else {
+            return String::new();
+        };
+        let mut msgs: Vec<&Msg> = chat.messages.iter()
+            .filter(|m| m.role == "user" || m.role == "assistant").collect();
+        if let Some(last) = msgs.last() {
+            if last.role == "user" && last.text.trim_end_matches(|c: char| c.is_whitespace())
+                .ends_with(exclude_last_text.trim()) && !exclude_last_text.trim().is_empty() {
+                msgs.pop();
+            }
+        }
+        if msgs.is_empty() { return String::new(); }
+        let recent: Vec<String> = msgs.iter().rev().take(12).rev()
+            .map(|m| format!("{}: {}", if m.role == "user" { "使用者" } else { "助理" },
+                m.text.chars().take(500).collect::<String>()))
+            .collect();
+        format!("[Meowse 上下文重放] session 已重啟（記憶更新或程式重啟），以下是本對話先前內容摘要，請延續上下文、不要假裝沒看過：\n{}\n\n[以下是使用者新訊息]\n",
+            recent.join("\n"))
     }
 
     fn on_agent_event(self: &Arc<Self>, chat_id: &str, ev: Value) {
@@ -616,6 +1013,11 @@ impl App {
                             "options": ev.get("options").cloned().unwrap_or(json!([])),
                             "ts": util::now_ms(),
                         }));
+                        self.sync_desktop_pending();
+                        self.desktop_notify(
+                            ev.get("title").and_then(|t| t.as_str()).unwrap_or("需要你幫忙"),
+                            ev.get("message").and_then(|t| t.as_str()).unwrap_or(""),
+                            NotifyKind::Approval, true, "approval");
                     }
                     self.broadcast(
                         chat_id,
@@ -796,6 +1198,18 @@ impl App {
         background: bool,
         chat_id: &str,
     ) -> Result<(String, Vec<Step>), String> {
+        self.run_oneshot_registered(task, mode, background, chat_id, None)
+    }
+
+    /// v0.7 oneshot + 子代理 session handle 註冊（真 Stop kill 用）
+    fn run_oneshot_registered(
+        self: &Arc<Self>,
+        task: &str,
+        mode: &str,
+        background: bool,
+        chat_id: &str,
+        subagent_id: Option<&str>,
+    ) -> Result<(String, Vec<Step>), String> {
         #[derive(Default)]
         struct Collect {
             text: String,
@@ -894,14 +1308,35 @@ impl App {
             )?)
         };
         *holder.lock().unwrap() = Some(session.clone());
+        if let Some(sid) = subagent_id {
+            self.subagent_sessions.lock().unwrap()
+                .insert(sid.to_string(), session.clone());
+            // spawn 與 Stop 競態：註冊前已被停止就立刻 kill 自己
+            let stopped = self.store.lock().unwrap().db.subagents.iter()
+                .any(|x| x.id == sid && x.status == "stopped");
+            if stopped {
+                session.kill();
+                self.subagent_sessions.lock().unwrap().remove(sid);
+                return Err("子代理已被使用者停止".into());
+            }
+        }
         let (provider, model_id, _name, _reason) = self.resolve_model(mode, task);
         if !provider.is_empty() && !self.demo {
             let _ = session.set_model(&provider, &model_id);
         }
         let thinking = self.store.lock().unwrap().db.config.thinking.clone();
         let _ = session.set_thinking(&thinking);
-        session.prompt(task, &[], "prompt")?;
+        if let Err(e) = session.prompt(task, &[], "prompt") {
+            if let Some(sid) = subagent_id {
+                self.subagent_sessions.lock().unwrap().remove(sid);
+            }
+            session.kill();
+            return Err(e);
+        }
         let result = done_rx.recv_timeout(Duration::from_secs(900));
+        if let Some(sid) = subagent_id {
+            self.subagent_sessions.lock().unwrap().remove(sid);
+        }
         session.kill();
         if result.is_err() {
             return Err("背景任務逾時（15 分鐘）".into());
@@ -928,10 +1363,31 @@ impl App {
         Ok((text, c.steps.clone()))
     }
 
-    fn spawn_subagent(self: &Arc<Self>, task: String, chat_id: String) -> String {
+    fn spawn_subagent(self: &Arc<Self>, task: String, chat_id: String) -> Result<String, String> {
+        self.spawn_subagent_ctx(task, chat_id, String::new())
+    }
+
+    /// v0.7 子代理：附 context（呼叫端摘要 + 原對話最近訊息）、背景執行、
+    /// handoff 回主對話（卡片訊息）+ Inbox、真 Stop（session handle kill）、併發上限 4
+    fn spawn_subagent_ctx(self: &Arc<Self>, task: String, chat_id: String,
+                          context: String) -> Result<String, String> {
         let id = util::new_id("sub");
+        let chat_context = if chat_id.is_empty() { String::new() } else {
+            let store = self.store.lock().unwrap();
+            store.db.chats.iter().find(|c| c.id == chat_id).map(|c| {
+                c.messages.iter().rev().take(6).rev()
+                    .map(|m| format!("{}: {}", m.role, m.text.chars().take(300).collect::<String>()))
+                    .collect::<Vec<_>>().join("\n")
+            }).unwrap_or_default()
+        };
+        let full_context = [context.trim().to_string(), chat_context]
+            .into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n");
         {
             let mut store = self.store.lock().unwrap();
+            let running = store.db.subagents.iter().filter(|x| x.status == "running").count();
+            if running >= 4 {
+                return Err(format!("已有 {} 個子代理執行中（上限 4），等它們完成或先 Stop 再派新的", running));
+            }
             store.db.subagents.insert(
                 0,
                 Subagent {
@@ -939,66 +1395,115 @@ impl App {
                     task: task.clone(),
                     status: "running".into(),
                     result: String::new(),
+                    context: full_context.chars().take(4000).collect(),
                     steps: vec![],
                     chat_id: chat_id.clone(),
                     created_at: util::now_ms(),
                     finished_at: None,
                 },
             );
+            store.log_activity("subagent", &format!("派子代理：{}", task.chars().take(60).collect::<String>()));
             store.save();
         }
+        let prompt = if full_context.is_empty() { task.clone() } else {
+            format!("[子代理任務]\n{}\n\n[主對話 context 摘要]\n{}\n\n只做這個子任務，結果會 handoff 回主對話；不要假裝已完成其他事。", task, full_context)
+        };
         let app = self.clone();
         let sid = id.clone();
         std::thread::spawn(move || {
-            let outcome = app.run_oneshot(&task, "auto");
+            let outcome = app.run_oneshot_registered(&prompt, "auto", true, &chat_id, Some(&sid));
             let (status, result, steps) = match outcome {
                 Ok((text, steps)) => ("done", text, steps),
                 Err(e) => ("failed", format!("子代理失敗：{}", e), vec![]),
             };
+            let mut delivered = false;
             {
                 let mut store = app.store.lock().unwrap();
-                if let Some(s) = store.db.subagents.iter_mut().find(|s| s.id == sid) {
-                    s.status = status.into();
-                    s.result = result.clone();
-                    s.steps = steps;
-                    s.finished_at = Some(util::now_ms());
-                }
-                store.db.inbox.insert(
-                    0,
-                    InboxItem {
-                        id: util::new_id("inbox"),
-                        title: format!("子代理{}：{}", if status == "done" { "完成" } else { "失敗" },
-                                       task.chars().take(40).collect::<String>()),
-                        body: result.clone(),
-                        source: "subagent".into(),
-                        read: false,
-                        ts: util::now_ms(),
-                    },
-                );
-                if !chat_id.is_empty() {
-                    if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
-                        chat.messages.push(Msg {
-                            id: util::new_id("msg"),
-                            role: "system".into(),
-                            text: format!("🤖 子代理回報（{}）：\n\n{}", status, result),
-                            steps: vec![],
-                            ts: util::now_ms(),
-                            model: String::new(),
-                            usage: None,
-                            ..Default::default()
-                        });
-                        chat.updated_at = util::now_ms();
+                // 真 Stop 競態：已停止就不覆寫狀態、不進 Inbox、不誤通知
+                let already_stopped = store.db.subagents.iter()
+                    .any(|x| x.id == sid && x.status == "stopped");
+                if !already_stopped {
+                    if let Some(s) = store.db.subagents.iter_mut().find(|s| s.id == sid) {
+                        s.status = status.into();
+                        s.result = result.clone();
+                        s.steps = steps;
+                        s.finished_at = Some(util::now_ms());
                     }
+                    store.db.inbox.insert(
+                        0,
+                        InboxItem {
+                            id: util::new_id("inbox"),
+                            title: format!("子代理{}：{}", if status == "done" { "完成" } else { "失敗" },
+                                           task.chars().take(40).collect::<String>()),
+                            body: result.clone(),
+                            source: "subagent".into(),
+                            read: false,
+                            ts: util::now_ms(),
+                        },
+                    );
+                    if !chat_id.is_empty() {
+                        if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
+                            chat.messages.push(Msg {
+                                id: util::new_id("msg"),
+                                role: "system".into(),
+                                text: format!("🤖 子代理回報（{}）：\n\n{}", status, result),
+                                steps: vec![],
+                                ts: util::now_ms(),
+                                card: Some(json!({"type":"subagent","id":sid,"task":task,
+                                    "status":status,"result":result.chars().take(500).collect::<String>()})),
+                                ..Default::default()
+                            });
+                            chat.updated_at = util::now_ms();
+                        }
+                    }
+                    store.log_activity("subagent", &format!("子代理{}：{}",
+                        if status == "done" { "完成" } else { "失敗" },
+                        task.chars().take(60).collect::<String>()));
+                    delivered = true;
                 }
                 store.save();
             }
-            app.broadcast("*", json!({"type":"inbox"}));
-            app.broadcast(&chat_id, json!({"type":"subagent","subagent":{"id":sid,"status":status}}));
-            if !chat_id.is_empty() {
-                app.broadcast(&chat_id, json!({"type":"reload","chatId":chat_id}));
+            if delivered {
+                app.broadcast("*", json!({"type":"inbox"}));
+                app.broadcast(&chat_id, json!({"type":"subagent","subagent":{"id":sid,"status":status}}));
+                app.broadcast("*", json!({"type":"notify",
+                    "message": format!("子代理{}：{}", if status == "done" { "完成" } else { "失敗" },
+                        task.chars().take(40).collect::<String>()),
+                    "level": if status == "done" { "info" } else { "error" }}));
+                if !chat_id.is_empty() {
+                    app.broadcast(&chat_id, json!({"type":"reload","chatId":chat_id}));
+                }
             }
         });
-        id
+        Ok(id)
+    }
+
+    /// v0.7 子代理真 Stop：kill Pi 子程序 + 標 stopped（完成路徑不覆寫/不誤通知）
+    pub fn stop_subagent(&self, sub_id: &str) -> Value {
+        let session = self.subagent_sessions.lock().unwrap().remove(sub_id);
+        let killed = session.is_some();
+        if let Some(sess) = session { sess.kill(); }
+        let mut store = self.store.lock().unwrap();
+        let mut status = "not_found".to_string();
+        if let Some(sa) = store.db.subagents.iter_mut().find(|x| x.id == sub_id) {
+            if sa.status == "running" {
+                sa.status = "stopped".into();
+                sa.result = "使用者已停止子代理（Pi 子程序已 kill）".into();
+                sa.finished_at = Some(util::now_ms());
+            }
+            status = sa.status.clone();
+        }
+        if status == "stopped" {
+            store.log_activity("subagent", "使用者停止子代理（真 kill）");
+        }
+        store.save();
+        drop(store);
+        self.broadcast("*", json!({"type":"subagent","subagent":{"id":sub_id,"status":status}}));
+        json!({"ok": status != "not_found", "id": sub_id, "status": status,
+               "killed": killed,
+               "message": if status == "stopped" { "子代理已停止（Pi 子程序已 kill）" }
+                          else if status == "not_found" { "找不到子代理" }
+                          else { "子代理已結束，狀態不變" }})
     }
 
     /// v0.6：once 錯過補跑一次並標示遲到（不作廢）；週期排程跳下一次並記 missed
@@ -1047,8 +1552,12 @@ impl App {
         loop {
             std::thread::sleep(Duration::from_secs(15));
             let now = util::now_ms();
+            // v0.7 匣「暫停主動」旗標（desktop.json proactivePaused）：暫停時
+            // 不跑安靜回顧，主動類排程在 execute_schedule_opts 被 gate 跳過；
+            // 使用者自己的排程與 hook 不受影響。
+            let proactive_paused = desktop::load_settings(&self.home).proactive_paused;
             // v0.6 對話安靜後回顧（閒置 >4h、非免打擾、每日上限依 frequency）
-            {
+            if !proactive_paused {
                 let due = {
                     let mut store = self.store.lock().unwrap();
                     match store.quiet_review_due(now) {
@@ -1133,6 +1642,66 @@ impl App {
     pub fn execute_schedule_opts(self: &Arc<Self>, sched: &Schedule, late: bool, manual: bool) {
         let cat = schedule_category(sched);
         let now = util::now_ms();
+        // v0.7 Permissions 逐排程：deny 一律不跑（含手動）；ask 不自動跑（進 Inbox
+        // 提醒手動執行，手動點擊即核准）；allow/未設定照常
+        match self.permission_of("schedules", &sched.id).as_str() {
+            "deny" => {
+                let mut store = self.store.lock().unwrap();
+                if let Some(x) = store.db.schedules.iter_mut().find(|x| x.id == sched.id) {
+                    x.run_history.insert(0, json!({"ts":now,"status":"skipped",
+                        "summary":"Permissions 設定為 Deny，未執行","attempt":0}));
+                    x.run_history.truncate(30);
+                }
+                store.log_activity("schedule", &format!("排程「{}」被 Permissions Deny 阻擋", sched.name));
+                store.save();
+                drop(store);
+                self.broadcast("*", json!({"type":"notify",
+                    "message": format!("排程「{}」被 Permissions Deny 阻擋，未執行", sched.name),
+                    "level":"error"}));
+                return;
+            }
+            "ask" if !manual => {
+                let mut store = self.store.lock().unwrap();
+                if let Some(x) = store.db.schedules.iter_mut().find(|x| x.id == sched.id) {
+                    x.run_history.insert(0, json!({"ts":now,"status":"skipped",
+                        "summary":"Permissions 設定為 Ask，未自動執行（等使用者手動核准）","attempt":0}));
+                    x.run_history.truncate(30);
+                }
+                store.db.inbox.insert(0, InboxItem { id: util::new_id("inbox"),
+                    title: format!("排程「{}」等待核准（Ask）", sched.name),
+                    body: "此排程在 Permissions 設定為 Ask，本次未自動執行。到 Activity 手動執行即核准，或改為 Allow。".into(),
+                    source: "schedule".into(), read: false, ts: now });
+                store.save();
+                drop(store);
+                self.broadcast("*", json!({"type":"inbox"}));
+                self.broadcast("*", json!({"type":"notify",
+                    "message": format!("排程「{}」設定為 Ask，等待你手動核准", sched.name),
+                    "level":"warning"}));
+                // 已落 Inbox 等核准；原生通知被抑制時不重複落 Inbox
+                self.desktop_notify(
+                    &format!("排程「{}」等待核准（Ask）", sched.name),
+                    "到 Activity 手動執行即核准，或改為 Allow。",
+                    NotifyKind::Approval, false, "schedule");
+                return;
+            }
+            _ => {}
+        }
+        // v0.7 匣暫停主動：desktop.json proactivePaused=true 時主動類排程
+        // 不自動跑（手動執行即視為使用者主動，不擋）；記 skipped 不假裝跑過
+        if !manual && is_proactive_category(&cat)
+            && desktop::load_settings(&self.home).proactive_paused
+        {
+            let mut store = self.store.lock().unwrap();
+            if let Some(x) = store.db.schedules.iter_mut().find(|x| x.id == sched.id) {
+                x.run_history.insert(0, json!({"ts":now,"status":"skipped",
+                    "summary":"主動功能已暫停（系統匣/桌面設定 proactivePaused），未執行","attempt":0}));
+                x.run_history.truncate(30);
+            }
+            store.log_activity("schedule",
+                &format!("排程「{}」因主動暫停跳過", sched.name));
+            store.save();
+            return;
+        }
         // gate
         {
             let mut store = self.store.lock().unwrap();
@@ -1267,6 +1836,7 @@ impl App {
                        format!("排程執行失敗（已重試 {} 次）：{}", attempts, e)),
         };
         let summary: String = body.chars().take(160).collect();
+        let mut landed_inbox = false;
         let should_notify = {
             let mut store = self.store.lock().unwrap();
             if let Some(s) = store.db.schedules.iter_mut().find(|x| x.id == sched.id) {
@@ -1294,11 +1864,15 @@ impl App {
             }
             if !delivered_to_chat {
                 if target == "feed" {
+                    let why = feed_why(&store.db.config.feed_prompt.clone(),
+                        &store.db.config.proactive_topics.clone(), &store.db.taste.clone(),
+                        &format!("排程「{}」", sched.name));
                     store.db.feed.insert(0, FeedItem { id: util::new_id("feed"), title: title.clone(),
                         body: body.clone(), source: format!("schedule:{}", sched.name), ts: util::now_ms(),
-                        category: "排程".into(), kicker: sched.name.clone(), ..Default::default() });
+                        category: "排程".into(), kicker: sched.name.clone(), why, ..Default::default() });
                 } else {
                     // inbox（含 chat 已刪 fallback）
+                    landed_inbox = true;
                     store.db.inbox.insert(0, InboxItem { id: util::new_id("inbox"), title: title.clone(),
                         body: body.clone(), source: if cat == "patrol" { "patrol".into() } else { "schedule".into() },
                         read: false, ts: util::now_ms() });
@@ -1311,16 +1885,23 @@ impl App {
         if sched.target == "chat" && !sched.chat_id.is_empty() {
             self.broadcast(&sched.chat_id, json!({"type":"reload","chatId":sched.chat_id}));
         }
-        // 誠實通知 + 免打擾不跳瀏覽器通知（只落 Inbox，徽章會亮）
-        if should_notify {
-            if ok_run {
-                self.broadcast("*", json!({"type":"notify",
-                    "message": format!("排程「{}」已完成{}", sched.name, late_tag), "level":"info"}));
-            } else {
-                self.broadcast("*", json!({"type":"notify",
-                    "message": format!("排程「{}」執行失敗：{}", sched.name,
-                        body.chars().take(120).collect::<String>()), "level":"error"}));
-            }
+        // 誠實通知：成功依免打擾/通知開關；失敗 error 一律跳通知（不只 Inbox 靜默，
+        // 免打擾也跳；僅 notifications 總開關關閉時不跳）
+        let notifications_on = self.store.lock().unwrap().db.config.notifications;
+        if ok_run && should_notify {
+            self.broadcast("*", json!({"type":"notify",
+                "message": format!("排程「{}」已完成{}", sched.name, late_tag), "level":"info"}));
+        } else if !ok_run && notifications_on {
+            self.broadcast("*", json!({"type":"notify",
+                "message": format!("排程「{}」執行失敗：{}", sched.name,
+                    body.chars().take(120).collect::<String>()), "level":"error"}));
+        }
+        // v0.7 原生通知：排程結果（巡邏變化用 Patrol 種類，受主動暫停/免打擾
+        // 閘門）；被抑制/不可用且結果未落 Inbox 時補落 Inbox，不漏訊息
+        if (ok_run && should_notify) || (!ok_run && notifications_on) {
+            let kind = if cat == "patrol" { NotifyKind::Patrol } else { NotifyKind::Schedule };
+            self.desktop_notify(&title, &summary, kind, !landed_inbox,
+                if cat == "patrol" { "patrol" } else { "schedule" });
         }
     }
 
@@ -1365,8 +1946,19 @@ impl App {
             }
             Err(e) => {
                 let mut store = self.store.lock().unwrap();
+                store.db.inbox.insert(0, InboxItem { id: util::new_id("inbox"),
+                    title: "安靜後回顧執行失敗".into(),
+                    body: format!("執行失敗：{}", e),
+                    source: "quiet-review".into(), read: false, ts: util::now_ms() });
                 store.log_activity("proactive", &format!("安靜後回顧執行失敗：{}", e));
+                let notify = store.db.config.notifications;
                 store.save();
+                drop(store);
+                self.broadcast("*", json!({"type":"inbox"}));
+                if notify {
+                    self.broadcast("*", json!({"type":"notify",
+                        "message": format!("安靜後回顧執行失敗：{}", e), "level":"error"}));
+                }
             }
         }
     }
@@ -1595,17 +2187,19 @@ impl App {
                     return err("追蹤內容不可為空");
                 }
                 let mut store = self.store.lock().unwrap();
-                let goal = Goal {
-                    id: util::new_id("goal"),
+                let item = Tracking {
+                    id: util::new_id("track"),
                     title: text.chars().take(60).collect(),
                     detail: format!("來自對話 {} 的追蹤事項", id),
                     status: "active".into(),
+                    due_at: body["dueAt"].as_i64(),
                     logs: vec![json!({"ts":util::now_ms(),"text":"建立追蹤"})],
-                    created_at: util::now_ms(), ..Default::default()
+                    created_at: util::now_ms(), chat_id: id.to_string(),
+                    ..Default::default()
                 };
-                store.db.goals.insert(0, goal.clone());
+                store.db.tracking.insert(0, item.clone());
                 store.save();
-                ok(serde_json::to_value(goal).unwrap())
+                ok(item.to_json(util::now_ms()))
             }
             ("POST", ["api", "help"]) => {
                 let chat_id = body["chatId"].as_str().unwrap_or("");
@@ -1619,6 +2213,7 @@ impl App {
                     resp["value"] = json!(v);
                 }
                 self.pending_helps.lock().unwrap().remove(help_id);
+                self.sync_desktop_pending();
                 // v0.3 MCP 核准 waiter 優先
                 if let Some(tx) = self.gated_waiters.lock().unwrap().remove(help_id) {
                     let answer = if body["cancelled"].as_bool() == Some(true) {
@@ -1733,12 +2328,13 @@ impl App {
             }
             ("POST", ["api", "feed", "generate"]) => {
                 // 背景產生一則 Feed（真跑 agent；DEMO 模式為 echo 並在標題標示）
-                let (brief, taste, topics) = { let store=self.store.lock().unwrap();
+                let (brief, taste, topics, taste_raw) = { let store=self.store.lock().unwrap();
                     (store.db.config.feed_prompt.clone(),
                      store.db.taste.iter().take(10).map(|t| format!("{}:{}", t["kind"].as_str().unwrap_or(""), t["title"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("；"),
-                     store.db.config.proactive_topics.clone()) };
+                     store.db.config.proactive_topics.clone(),
+                     store.db.taste.clone()) };
                 let prompt = body["prompt"].as_str().map(|x|x.to_string()).unwrap_or_else(||
-                    format!("[MEOWSE_FEED] 產生一則今日 Feed。Brief：{}。口味回饋（love 多寫類似、skip/delete 少寫）：{}。主動主題：{}。讀 MEMORY.md、目標與最近筆記，整理值得注意的重點，引用必須來自實際來源。沒有資料就誠實說沒有，不要捏造。",
+                    format!("[MEOWSE_FEED] 產生一則今日 Feed。Brief：{}。口味回饋（love/discuss 多寫類似、skip/delete 少寫）：{}。主動主題：{}。讀 MEMORY.md、目標與最近筆記，整理值得注意的重點，引用必須來自實際來源。沒有資料就誠實說沒有，不要捏造。",
                         if brief.is_empty(){"依我的記憶與目標挑值得注意的事"}else{&brief}, taste,
                         if topics.is_empty(){"（未設定）"}else{&topics}));
                 let app = self.clone();
@@ -1747,17 +2343,21 @@ impl App {
                         Ok((text, _)) => (format!("今日 Feed{}", if app.demo { "（DEMO）" } else { "" }), text),
                         Err(e) => ("Feed 產生失敗".to_string(), format!("產生失敗：{}", e)),
                     };
+                    let failed = title.contains("失敗");
                     {
                         let mut store = app.store.lock().unwrap();
+                        let why = feed_why(&brief, &topics, &taste_raw, "手動 Generate");
                         store.db.feed.insert(0, FeedItem {
                             id: util::new_id("feed"), title, body: body_text,
                             source: "manual-generate".into(), ts: util::now_ms(),
-                            category:"Feed".into(), kicker:"今日".into(), why:"依你的 Feed brief 產生".into(), ..Default::default()
+                            category:"Feed".into(), kicker:"今日".into(), why, ..Default::default()
                         });
                         store.save();
                     }
                     app.broadcast("*", json!({"type":"inbox"}));
-                    app.broadcast("*", json!({"type":"notify","message":"Feed 已產生新的一則","level":"info"}));
+                    app.broadcast("*", json!({"type":"notify",
+                        "message": if failed { "Feed 產生失敗（見 Feed 帖說明）" } else { "Feed 已產生新的一則" },
+                        "level": if failed { "error" } else { "info" }}));
                 });
                 ok(json!({"ok": true, "message": "已在背景產生 Feed，完成後會通知"}))
             }
@@ -1767,8 +2367,13 @@ impl App {
             }
             ("POST", ["api", "goals"]) => {
                 let mut store = self.store.lock().unwrap();
+                let new_id = util::new_id("goal");
+                if let Err(e) = validate_goal_parent(&store.db.goals, &new_id,
+                    body["parentId"].as_str().unwrap_or("")) {
+                    return err(&e);
+                }
                 let goal = Goal {
-                    id: util::new_id("goal"),
+                    id: new_id,
                     title: body["title"].as_str().unwrap_or("未命名目標").into(),
                     detail: body["detail"].as_str().unwrap_or("").into(),
                     status: "active".into(),
@@ -1784,6 +2389,19 @@ impl App {
             }
             ("PATCH", ["api", "goals", id]) => {
                 let mut store = self.store.lock().unwrap();
+                if !store.db.goals.iter().any(|g| &g.id == id) {
+                    return err("找不到目標");
+                }
+                if let Some(parent) = body["parentId"].as_str() {
+                    if let Err(e) = validate_goal_parent(&store.db.goals, id, parent) {
+                        return err(&e);
+                    }
+                }
+                if let Some(st) = body["status"].as_str() {
+                    if !["active", "done"].contains(&st) {
+                        return err("目標 status 只能是 active / done");
+                    }
+                }
                 if let Some(g) = store.db.goals.iter_mut().find(|g| &g.id == id) {
                     if let Some(t) = body["title"].as_str() { g.title = t.into(); }
                     if let Some(d) = body["detail"].as_str() { g.detail = d.into(); }
@@ -1809,6 +2427,78 @@ impl App {
                     store.save();
                     ok(json!({"ok":true}))
                 } else { err("找不到目標") }
+            }
+            // ---------- v0.7 Tracking（期限追蹤，獨立於目標） ----------
+            ("GET", ["api", "tracking"]) => {
+                let store = self.store.lock().unwrap();
+                let now = util::now_ms();
+                ok(json!(store.db.tracking.iter().map(|t| t.to_json(now)).collect::<Vec<_>>()))
+            }
+            ("POST", ["api", "tracking"]) => {
+                let title = body["title"].as_str().unwrap_or("").trim().to_string();
+                if title.is_empty() { return err("追蹤標題不可為空"); }
+                let mut store = self.store.lock().unwrap();
+                let goal_id = body["goalId"].as_str().unwrap_or("").to_string();
+                if !goal_id.is_empty() && !store.db.goals.iter().any(|g| g.id == goal_id) {
+                    return err("goalId 指向的目標不存在");
+                }
+                let due = match parse_due_at(&body["dueAt"], store.db.config.timezone_offset_minutes) {
+                    Ok(d) => d, Err(e) => return err(&e),
+                };
+                let item = Tracking {
+                    id: util::new_id("track"), title,
+                    detail: body["detail"].as_str().unwrap_or("").into(),
+                    status: "active".into(), due_at: due,
+                    created_at: util::now_ms(),
+                    chat_id: body["chatId"].as_str().unwrap_or("").into(),
+                    goal_id, ..Default::default()
+                };
+                store.db.tracking.insert(0, item.clone());
+                store.save();
+                ok(item.to_json(util::now_ms()))
+            }
+            ("PATCH", ["api", "tracking", id]) => {
+                let mut store = self.store.lock().unwrap();
+                let offset = store.db.config.timezone_offset_minutes;
+                let due = if body.get("dueAt").is_some() {
+                    match parse_due_at(&body["dueAt"], offset) {
+                        Ok(d) => Some(d), Err(e) => return err(&e),
+                    }
+                } else { None };
+                if let Some(t) = store.db.tracking.iter_mut().find(|t| &t.id == id) {
+                    if let Some(v) = body["title"].as_str() { t.title = v.into(); }
+                    if let Some(v) = body["detail"].as_str() { t.detail = v.into(); }
+                    if let Some(d) = due { t.due_at = d; }
+                    if let Some(st) = body["status"].as_str() {
+                        if !["active", "done"].contains(&st) {
+                            return err("tracking status 只能是 active / done");
+                        }
+                        t.status = st.into();
+                        t.completed_at = if st == "done" { Some(util::now_ms()) } else { None };
+                    }
+                    let out = t.to_json(util::now_ms());
+                    store.save();
+                    ok(out)
+                } else { err("找不到追蹤事項") }
+            }
+            ("POST", ["api", "tracking", id, "complete"]) => {
+                let mut store = self.store.lock().unwrap();
+                if let Some(t) = store.db.tracking.iter_mut().find(|t| &t.id == id) {
+                    t.status = "done".into();
+                    t.completed_at = Some(util::now_ms());
+                    t.logs.push(json!({"ts":util::now_ms(),"text":"完成"}));
+                    let out = t.to_json(util::now_ms());
+                    store.save();
+                    ok(out)
+                } else { err("找不到追蹤事項") }
+            }
+            ("DELETE", ["api", "tracking", id]) => {
+                let mut store = self.store.lock().unwrap();
+                let before = store.db.tracking.len();
+                store.db.tracking.retain(|t| &t.id != id);
+                store.save();
+                if store.db.tracking.len() < before { ok(json!({"ok":true})) }
+                else { err("找不到追蹤事項") }
             }
             // ---------- 排程 ----------
             ("GET", ["api", "schedules"]) => {
@@ -1921,6 +2611,9 @@ impl App {
                     .cloned();
                 match sched {
                     Some(s) => {
+                        if self.permission_of("schedules", &s.id) == "deny" {
+                            return err("此排程在 Permissions 設定為 Deny，未執行（到 Settings > Permissions 調整）");
+                        }
                         {
                             let mut running = self.sched_running.lock().unwrap();
                             if running.contains(&s.id) {
@@ -1947,19 +2640,41 @@ impl App {
                     id: util::new_id("feed"),
                     title: body["title"].as_str().unwrap_or("").into(),
                     body: body["body"].as_str().unwrap_or("").into(),
-                    source: "manual".into(),
+                    source: body["source"].as_str().unwrap_or("manual").into(),
                     ts: util::now_ms(), category: body["category"].as_str().unwrap_or("手動").into(),
-                    kicker: body["kicker"].as_str().unwrap_or("").into(), ..Default::default()
+                    kicker: body["kicker"].as_str().unwrap_or("").into(),
+                    why: body["why"].as_str().map(|x| x.to_string()).unwrap_or_else(||
+                        feed_why(&store.db.config.feed_prompt.clone(),
+                            &store.db.config.proactive_topics.clone(),
+                            &store.db.taste.clone(), "手動新增")),
+                    ..Default::default()
                 };
                 store.db.feed.insert(0, item.clone());
                 store.save();
                 ok(serde_json::to_value(item).unwrap())
             }
             ("DELETE", ["api", "feed", id]) => {
+                // v0.7 刪除記 taste（delete 少寫類似）
                 let mut store = self.store.lock().unwrap();
-                store.db.feed.retain(|f| &f.id != id);
-                store.save();
-                ok(json!({"ok":true}))
+                let title = store.db.feed.iter().find(|f| &f.id == id).map(|f| f.title.clone());
+                match title {
+                    Some(t) => {
+                        store.record_taste("delete", &t);
+                        store.db.feed.retain(|f| &f.id != id);
+                        store.save();
+                        ok(json!({"ok":true,"tasteRecorded":"delete"}))
+                    }
+                    None => err("找不到 Feed 帖"),
+                }
+            }
+            ("POST", ["api", "feed", id, "discuss"]) => {
+                // v0.7 Discuss 記 taste（discuss 多寫類似）；UI 開討論對話前呼叫
+                let mut store = self.store.lock().unwrap();
+                match store.db.feed.iter().find(|f| &f.id == id).map(|f| f.title.clone()) {
+                    Some(t) => { store.record_taste("discuss", &t); store.save();
+                        ok(json!({"ok":true,"tasteRecorded":"discuss"})) }
+                    None => err("找不到 Feed 帖"),
+                }
             }
             ("GET", ["api", "ideas"]) => ok(serde_json::to_value(&self.store.lock().unwrap().db.ideas).unwrap()),
             ("POST", ["api", "ideas"]) => {
@@ -2003,8 +2718,11 @@ impl App {
                 match idea {
                     Some((title, body_text)) => {
                         let task = format!("執行這個想法：{}\n\n{}", title, body_text);
-                        let sid = self.spawn_subagent(task, String::new());
-                        ok(json!({"ok":true,"subagentId":sid}))
+                        match self.spawn_subagent(task, String::new()) {
+                            Ok(sid) => ok(json!({"ok":true,"subagentId":sid,
+                                "card":{"type":"subagent","id":sid,"status":"running"}})),
+                            Err(e) => err(&e),
+                        }
                     }
                     None => err("找不到 idea"),
                 }
@@ -2033,13 +2751,23 @@ impl App {
                 if task.is_empty() {
                     return err("任務不可為空");
                 }
-                let sid = self.spawn_subagent(task, body["chatId"].as_str().unwrap_or("").into());
-                ok(json!({"ok":true,"id":sid}))
+                match self.spawn_subagent_ctx(task.clone(),
+                    body["chatId"].as_str().unwrap_or("").into(),
+                    body["context"].as_str().unwrap_or("").into()) {
+                    Ok(sid) => ok(json!({"ok":true,"id":sid,"subagentId":sid,
+                        "card":{"type":"subagent","id":sid,"task":task,"status":"running"}})),
+                    Err(e) => err(&e),
+                }
+            }
+            ("POST", ["api", "subagents", id, "stop"]) => {
+                let v = self.stop_subagent(id);
+                if v["ok"].as_bool() == Some(true) { ok(v) } else { err("找不到子代理") }
             }
             // ---------- 成果庫 ----------
             ("GET", ["api", "spaces"]) => ok(json!(self.list_spaces())),
             ("GET", ["api", "spaces", "file"]) => {
                 let rel = req.query.get("path").cloned().unwrap_or_default();
+                if let Err(e) = self.space_gate(&rel, false) { return err(&e); }
                 let store = self.store.lock().unwrap();
                 match store.safe_path(&rel) {
                     Some(p) if p.is_file() => {
@@ -2053,6 +2781,11 @@ impl App {
                             "gif" => "image/gif",
                             "svg" => "image/svg+xml",
                             "pdf" => "application/pdf",
+                            "webm" => "audio/webm",
+                            "mp3" => "audio/mpeg",
+                            "m4a" => "audio/mp4",
+                            "ogg" => "audio/ogg",
+                            "wav" => "audio/wav",
                             _ => "application/octet-stream",
                         };
                         let mut headers = vec![];
@@ -2183,7 +2916,16 @@ impl App {
                 }
             }
             // ---------- v0.4 本機瀏覽器 ----------
-            ("GET", ["api", "browser"]) => ok(self.browser.status_json()),
+            ("GET", ["api", "browser"]) => {
+                let mut v = self.browser.status_json();
+                let perms = self.browser_permissions_json();
+                v["permissions"] = perms.clone();
+                v["visit"] = perms["visit"].clone();
+                v["download"] = perms["download"].clone();
+                v["upload"] = perms["upload"].clone();
+                v["credentialFill"] = perms["credentialFill"].clone();
+                ok(v)
+            }
             ("POST", ["api", "browser", "start"]) => {
                 match self.browser.start(body["headless"].as_bool(), "user") {
                     Ok(v) => ok(v),
@@ -2229,8 +2971,14 @@ impl App {
             }
             ("PUT", ["api", "browser", "config"])
             | ("POST", ["api", "browser", "config"]) => {
+                if let Err(e) = self.save_browser_permissions(&body) {
+                    return err(&e);
+                }
                 match self.browser.update_config(&body) {
-                    Ok(v) => ok(v),
+                    Ok(mut v) => {
+                        v["permissions"] = self.browser_permissions_json();
+                        ok(v)
+                    }
                     Err(e) => Response::json(400, &e.to_json()),
                 }
             }
@@ -2262,9 +3010,15 @@ impl App {
                     "proactiveEnabled": cfg.proactive_enabled, "proactiveFrequency": cfg.proactive_frequency,
                     "proactiveTopics": cfg.proactive_topics, "quietHours": cfg.quiet_hours,
                     "notifications": cfg.notifications, "tabOrder": cfg.tab_order,
+                    "browserPermissions": {"visit": cfg.browser_visit,
+                        "download": cfg.browser_download, "upload": cfg.browser_upload,
+                        "credentialFill": cfg.browser_credential_fill},
                 }))
             }
             ("PUT", ["api", "config"]) | ("POST", ["api", "onboarding"]) => {
+                if let Err(e) = self.save_browser_permissions(&body) {
+                    return err(&e);
+                }
                 {
                     let mut store = self.store.lock().unwrap();
                     {
@@ -2320,7 +3074,7 @@ impl App {
             ("POST", ["api", "import"]) => {
                 let content = body["content"].as_str().unwrap_or("");
                 match self.import_json(content) {
-                    Ok(()) => ok(json!({"ok":true})),
+                    Ok(v) => ok(v),
                     Err(e) => err(&e),
                 }
             }
@@ -2334,14 +3088,22 @@ impl App {
             }
             ("PATCH", ["api", "feed", id]) => {
                 let mut store = self.store.lock().unwrap();
-                if let Some(f) = store.db.feed.iter_mut().find(|f| &f.id == id) {
-                    if let Some(v) = body["loved"].as_bool() { f.loved = v;
-                        let t=f.title.clone();
-                        store.db.taste.insert(0,json!({"ts":util::now_ms(),"kind":if v{"love"}else{"unlove"},"title":t}));
-                        store.db.taste.truncate(100);
+                let title = store.db.feed.iter().find(|f| &f.id == id).map(|f| f.title.clone());
+                match title {
+                    Some(t) => {
+                        if let Some(v) = body["loved"].as_bool() {
+                            if let Some(f) = store.db.feed.iter_mut().find(|f| &f.id == id) {
+                                f.loved = v;
+                            }
+                            store.record_taste(if v{"love"}else{"unlove"}, &t);
+                        }
+                        if body["discuss"].as_bool() == Some(true) {
+                            store.record_taste("discuss", &t);
+                        }
+                        store.save(); ok(json!({"ok":true}))
                     }
-                    store.save(); ok(json!({"ok":true}))
-                } else { err("找不到 Feed 帖") }
+                    None => err("找不到 Feed 帖"),
+                }
             }
             ("POST", ["api", "ideas", "generate"]) => {
                 let app = self.clone();
@@ -2402,13 +3164,27 @@ impl App {
                     ok(json!({"ok":true,"message":"已在背景產生簡報"}))
                 } None => err("找不到目標") }
             }
+            // ---------- v0.7 桌面常駐設定 / 語音訊息 ----------
+            ("GET", ["api", "desktop"]) => ok(self.desktop_json()),
+            ("PUT", ["api", "desktop"]) | ("POST", ["api", "desktop"]) => {
+                match self.save_desktop(&body) {
+                    Ok(v) => ok(v),
+                    Err(e) => err(&e),
+                }
+            }
+            ("POST", ["api", "voice"]) => match self.save_voice_message(&body) {
+                Ok(v) => ok(v),
+                Err(e) => err(&e),
+            },
             ("GET", ["api", "approvals"]) => {
                 ok(json!({"pending": self.pending_helps.lock().unwrap().values().cloned().collect::<Vec<_>>()}))
             }
             ("GET", ["api", "activity"]) => {
                 let store=self.store.lock().unwrap();
                 ok(json!({"activity":store.db.activity,"subagents":store.db.subagents,
-                          "schedules":store.db.schedules,"inbox":store.db.inbox.iter().take(20).cloned().collect::<Vec<_>>()}))
+                          "schedules":store.db.schedules,"inbox":store.db.inbox.iter().take(20).cloned().collect::<Vec<_>>(),
+                          "notifications": self.recent_notifications.lock().unwrap().clone(),
+                          "tracking": store.db.tracking.iter().map(|t| t.to_json(util::now_ms())).collect::<Vec<_>>()}))
             }
             ("POST", ["api", "activity", "stop"]) => {
                 let chat_id=body["chatId"].as_str().unwrap_or("");
@@ -2417,24 +3193,30 @@ impl App {
                     if let Some(s)=self.sessions.lock().unwrap().get(chat_id){ let _=s.abort(); }
                 }
                 if !sub_id.is_empty() {
-                    let mut store=self.store.lock().unwrap();
-                    if let Some(sa)=store.db.subagents.iter_mut().find(|x|x.id==sub_id && x.status=="running"){
-                        sa.status="failed".into(); sa.result="使用者在 Activity 停止".into();
-                    }
-                    store.save();
+                    return ok(self.stop_subagent(sub_id));
                 }
                 ok(json!({"ok":true}))
             }
             ("GET", ["api", "permissions"]) => {
                 let store=self.store.lock().unwrap();
                 ok(json!({"permissions":store.db.permissions,
-                          "browserSites": self.browser.status_json()["sites"].clone()}))
+                          "browserSites": self.browser.status_json()["sites"].clone(),
+                          "browserPermissions": self.browser_permissions_json()}))
             }
             ("PUT", ["api", "permissions"]) | ("POST", ["api", "permissions"]) => {
                 let mut store=self.store.lock().unwrap();
                 if body["reset"].as_bool()==Some(true){
                     store.db.permissions=json!({"connectors":{},"websites":{},"spaces":{},"schedules":{}});
                 } else if let Some(p)=body.get("permissions") {
+                    for group in ["connectors","websites","spaces","schedules"] {
+                        if let Some(obj) = p[group].as_object() {
+                            for (k, v) in obj {
+                                if !["allow","ask","deny"].contains(&v.as_str().unwrap_or("")) {
+                                    return err(&format!("權限 {}/{} 只能是 allow/ask/deny", group, k));
+                                }
+                            }
+                        }
+                    }
                     store.db.permissions=p.clone();
                 }
                 store.log_activity("permissions","更新權限設定"); store.save();
@@ -2511,6 +3293,7 @@ impl App {
             ("DELETE", ["api", "spaces", "file"]) => {
                 // 移入回收桶（30 天概念；還原/永久刪除見 trash 路由）
                 let rel=req.query.get("path").cloned().unwrap_or_default();
+                if let Err(e) = self.space_gate(&rel, true) { return err(&e); }
                 if !(rel.starts_with("workspace/spaces/")||rel.starts_with("workspace/library/")||rel.starts_with("workspace/uploads/")){
                     return err("只能刪除 Library 內的檔案");
                 }
@@ -2553,6 +3336,8 @@ impl App {
             }
             ("GET", ["api", "spaces", "state"]) => {
                 let rel=req.query.get("path").cloned().unwrap_or_default();
+                if let Err(e) = validate_space_state_path(&rel) { return err(&e); }
+                if let Err(e) = self.space_gate(&rel, false) { return err(&e); }
                 let key=rel.replace(['/', '\\'], "_");
                 let p=self.home.join(format!("workspace/spaces/.state/{}.json",key));
                 let content=fs::read_to_string(&p).unwrap_or_else(|_|"{}".into());
@@ -2561,6 +3346,8 @@ impl App {
             ("PUT", ["api", "spaces", "state"]) | ("POST", ["api", "spaces", "state"]) => {
                 let rel=body["path"].as_str().unwrap_or("").to_string();
                 if rel.is_empty(){ return err("需要 space path"); }
+                if let Err(e) = validate_space_state_path(&rel) { return err(&e); }
+                if let Err(e) = self.space_gate(&rel, true) { return err(&e); }
                 let key=rel.replace(['/', '\\'], "_");
                 let p=self.home.join(format!("workspace/spaces/.state/{}.json",key));
                 let state=body.get("state").cloned().unwrap_or(json!({}));
@@ -2573,6 +3360,7 @@ impl App {
                 if !(rel.starts_with("workspace/spaces/")||rel.starts_with("workspace/library/")){
                     return err("只能寫入 spaces/library");
                 }
+                if let Err(e) = self.space_gate(&rel, true) { return err(&e); }
                 let store=self.store.lock().unwrap();
                 match store.safe_path(&rel){ Some(p)=>{
                     if p.is_file(){
@@ -2630,6 +3418,17 @@ impl App {
             "category": schedule_category(s), "chatId": s.chat_id, "goalId": s.goal_id,
             "runHistory": s.run_history.iter().take(5).cloned().collect::<Vec<_>>(),
         });
+        let push_card = |store: &mut Store, chat_id: &str, text: &str, card: Value| {
+            if chat_id.is_empty() { return; }
+            if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
+                chat.messages.push(Msg {
+                    id: util::new_id("msg"), role: "system".into(),
+                    text: text.to_string(), ts: util::now_ms(),
+                    card: Some(card), ..Default::default()
+                });
+                chat.updated_at = util::now_ms();
+            }
+        };
         match tool {
             "schedule_create" => {
                 let name = args["name"].as_str().unwrap_or("").trim().to_string();
@@ -2742,6 +3541,9 @@ impl App {
             }
             "schedule_run_now" => {
                 let id = args["id"].as_str().unwrap_or("");
+                // v0.7 Permissions 逐排程：deny 擋、ask 跳卡（背景擋）
+                self.gate_permission("schedules", id, &chat_id, background,
+                    &format!("立即執行排程 {}", id))?;
                 let sched = {
                     let store = self.store.lock().unwrap();
                     store.db.schedules.iter().find(|x| x.id == id).cloned()
@@ -2762,6 +3564,304 @@ impl App {
                     app.sched_running.lock().unwrap().retain(|x| x != &sid);
                 });
                 Ok(json!({"ok":true,"message":format!("排程「{}」已在背景執行，結果進 Feed/Inbox/原對話", name)}))
+            }
+            // ---------- v0.7 工具第二波：goal / tracking / subagent / feed / ideas ----------
+            "goal_create" => {
+                let title = args["title"].as_str().unwrap_or("").trim().to_string();
+                if title.is_empty() { return Err("goal_create 需要 title".into()); }
+                let mut store = self.store.lock().unwrap();
+                let new_id = util::new_id("goal");
+                validate_goal_parent(&store.db.goals, &new_id,
+                    args["parentId"].as_str().unwrap_or(""))?;
+                let goal = Goal {
+                    id: new_id, title: title.clone(),
+                    detail: args["detail"].as_str().unwrap_or("").into(),
+                    status: "active".into(), logs: vec![],
+                    created_at: util::now_ms(),
+                    parent_id: args["parentId"].as_str().unwrap_or("").into(),
+                    sort_order: 0, muted: false,
+                };
+                store.db.goals.insert(0, goal.clone());
+                let card = json!({"type":"goal","id":goal.id,"title":goal.title,
+                    "detail":goal.detail,"status":goal.status,"parentId":goal.parent_id});
+                push_card(&mut store, &chat_id, &format!("已建立目標「{}」", title), card.clone());
+                store.log_activity("goal", &format!("agent 建立目標「{}」", title));
+                store.save();
+                drop(store);
+                if !chat_id.is_empty() { self.broadcast(&chat_id, json!({"type":"reload","chatId":chat_id})); }
+                Ok(json!({"ok":true,"goal":serde_json::to_value(&goal).unwrap(),"card":card,
+                          "message":format!("目標「{}」已建立（id {}）", title, goal.id)}))
+            }
+            "goal_list" => {
+                let store = self.store.lock().unwrap();
+                let filter = args["status"].as_str().unwrap_or("");
+                let goals: Vec<Value> = store.db.goals.iter()
+                    .filter(|g| filter.is_empty() || g.status == filter)
+                    .map(|g| json!({"id":g.id,"title":g.title,"detail":g.detail,
+                        "status":g.status,"parentId":g.parent_id,"muted":g.muted,
+                        "logCount":g.logs.len(),
+                        "lastLog":g.logs.last().cloned().unwrap_or(json!(null))}))
+                    .collect();
+                Ok(json!({"ok":true,"goals":goals,
+                          "message":format!("共 {} 個目標", goals.len())}))
+            }
+            "goal_update" => {
+                let id = args["id"].as_str().unwrap_or("");
+                if id.is_empty() { return Err("goal_update 需要 id（先 goal_list）".into()); }
+                let mut store = self.store.lock().unwrap();
+                if !store.db.goals.iter().any(|g| g.id == id) {
+                    return Err(format!("找不到目標 id「{}」，先用 goal_list 確認", id));
+                }
+                if let Some(parent) = args["parentId"].as_str() {
+                    validate_goal_parent(&store.db.goals, id, parent)?;
+                }
+                if let Some(st) = args["status"].as_str() {
+                    if !["active", "done"].contains(&st) {
+                        return Err("目標 status 只能是 active / done".into());
+                    }
+                }
+                let g = store.db.goals.iter_mut().find(|g| g.id == id).unwrap();
+                if let Some(v) = args["title"].as_str() { g.title = v.into(); }
+                if let Some(v) = args["detail"].as_str() { g.detail = v.into(); }
+                if let Some(v) = args["status"].as_str() { g.status = v.into(); }
+                if let Some(v) = args["parentId"].as_str() { g.parent_id = v.into(); }
+                if let Some(v) = args["muted"].as_bool() { g.muted = v; }
+                let out = serde_json::to_value(&*g).unwrap();
+                store.log_activity("goal", "agent 更新目標");
+                store.save();
+                Ok(json!({"ok":true,"goal":out,"message":"目標已更新"}))
+            }
+            "goal_log" => {
+                let id = args["id"].as_str().unwrap_or("");
+                let text = args["text"].as_str().unwrap_or("").trim();
+                if id.is_empty() || text.is_empty() {
+                    return Err("goal_log 需要 id 與 text（先 goal_list）".into());
+                }
+                let mut store = self.store.lock().unwrap();
+                let Some(g) = store.db.goals.iter_mut().find(|g| g.id == id) else {
+                    return Err(format!("找不到目標 id「{}」，先用 goal_list 確認", id));
+                };
+                g.logs.push(json!({"ts":util::now_ms(),"text":text}));
+                let title = g.title.clone();
+                let count = g.logs.len();
+                store.save();
+                Ok(json!({"ok":true,"message":format!("已記錄到目標「{}」（共 {} 筆日誌）", title, count)}))
+            }
+            "goal_complete" => {
+                let id = args["id"].as_str().unwrap_or("");
+                if id.is_empty() { return Err("goal_complete 需要 id（先 goal_list）".into()); }
+                let mut store = self.store.lock().unwrap();
+                let Some(g) = store.db.goals.iter_mut().find(|g| g.id == id) else {
+                    return Err(format!("找不到目標 id「{}」，先用 goal_list 確認", id));
+                };
+                g.status = "done".into();
+                g.logs.push(json!({"ts":util::now_ms(),"text":"完成（agent 標記）"}));
+                let title = g.title.clone();
+                let card = json!({"type":"goal","id":id,"title":title,"status":"done"});
+                push_card(&mut store, &chat_id, &format!("目標「{}」已完成", title), card.clone());
+                store.log_activity("goal", &format!("目標完成「{}」", title));
+                store.save();
+                drop(store);
+                if !chat_id.is_empty() { self.broadcast(&chat_id, json!({"type":"reload","chatId":chat_id})); }
+                Ok(json!({"ok":true,"card":card,"message":format!("目標「{}」已標記完成", title)}))
+            }
+            "tracking_create" => {
+                let title = args["title"].as_str().unwrap_or("").trim().to_string();
+                if title.is_empty() { return Err("tracking_create 需要 title".into()); }
+                let mut store = self.store.lock().unwrap();
+                let goal_id = args["goalId"].as_str().unwrap_or("").to_string();
+                if !goal_id.is_empty() && !store.db.goals.iter().any(|g| g.id == goal_id) {
+                    return Err("goalId 指向的目標不存在（先 goal_list）".into());
+                }
+                let due = parse_due_at(&args["dueAt"], store.db.config.timezone_offset_minutes)?;
+                let item = Tracking {
+                    id: util::new_id("track"), title: title.clone(),
+                    detail: args["detail"].as_str().unwrap_or("").into(),
+                    status: "active".into(), due_at: due,
+                    created_at: util::now_ms(), chat_id: chat_id.clone(),
+                    goal_id, ..Default::default()
+                };
+                store.db.tracking.insert(0, item.clone());
+                let card = json!({"type":"tracking","id":item.id,"title":item.title,
+                    "dueAt":item.due_at,"status":"active","goalId":item.goal_id});
+                push_card(&mut store, &chat_id, &format!("已追蹤「{}」", title), card.clone());
+                store.log_activity("tracking", &format!("agent 建立追蹤「{}」", title));
+                store.save();
+                drop(store);
+                if !chat_id.is_empty() { self.broadcast(&chat_id, json!({"type":"reload","chatId":chat_id})); }
+                Ok(json!({"ok":true,"tracking":item.to_json(util::now_ms()),"card":card,
+                          "message":format!("追蹤「{}」已建立{}", title,
+                              due.map(|d| format!("，期限 {}", util::fmt_local(d, 480)))
+                                 .unwrap_or_default())}))
+            }
+            "tracking_list" => {
+                let store = self.store.lock().unwrap();
+                let now = util::now_ms();
+                let filter = args["status"].as_str().unwrap_or("");
+                let items: Vec<Value> = store.db.tracking.iter()
+                    .map(|t| t.to_json(now))
+                    .filter(|t| filter.is_empty()
+                        || t["effectiveStatus"].as_str() == Some(filter))
+                    .collect();
+                let overdue = items.iter().filter(|t| t["overdue"].as_bool() == Some(true)).count();
+                Ok(json!({"ok":true,"tracking":items,
+                          "message":format!("共 {} 項追蹤（逾期 {}）", items.len(), overdue)}))
+            }
+            "tracking_update" => {
+                let id = args["id"].as_str().unwrap_or("");
+                if id.is_empty() { return Err("tracking_update 需要 id（先 tracking_list）".into()); }
+                let mut store = self.store.lock().unwrap();
+                let offset = store.db.config.timezone_offset_minutes;
+                let due = if args.get("dueAt").is_some() {
+                    Some(parse_due_at(&args["dueAt"], offset)?)
+                } else { None };
+                let Some(t) = store.db.tracking.iter_mut().find(|t| t.id == id) else {
+                    return Err(format!("找不到追蹤 id「{}」，先用 tracking_list 確認", id));
+                };
+                if let Some(v) = args["title"].as_str() { t.title = v.into(); }
+                if let Some(v) = args["detail"].as_str() { t.detail = v.into(); }
+                if let Some(d) = due { t.due_at = d; }
+                if let Some(st) = args["status"].as_str() {
+                    if !["active", "done"].contains(&st) {
+                        return Err("tracking status 只能是 active / done".into());
+                    }
+                    t.status = st.into();
+                    t.completed_at = if st == "done" { Some(util::now_ms()) } else { None };
+                }
+                let out = t.to_json(util::now_ms());
+                store.save();
+                Ok(json!({"ok":true,"tracking":out,"message":"追蹤已更新"}))
+            }
+            "tracking_complete" => {
+                let id = args["id"].as_str().unwrap_or("");
+                if id.is_empty() { return Err("tracking_complete 需要 id（先 tracking_list）".into()); }
+                let mut store = self.store.lock().unwrap();
+                let Some(t) = store.db.tracking.iter_mut().find(|t| t.id == id) else {
+                    return Err(format!("找不到追蹤 id「{}」，先用 tracking_list 確認", id));
+                };
+                t.status = "done".into();
+                t.completed_at = Some(util::now_ms());
+                t.logs.push(json!({"ts":util::now_ms(),"text":"完成（agent 標記）"}));
+                let title = t.title.clone();
+                let card = json!({"type":"tracking","id":id,"title":title,"status":"done"});
+                push_card(&mut store, &chat_id, &format!("追蹤「{}」已完成", title), card.clone());
+                store.save();
+                drop(store);
+                if !chat_id.is_empty() { self.broadcast(&chat_id, json!({"type":"reload","chatId":chat_id})); }
+                Ok(json!({"ok":true,"card":card,"message":format!("追蹤「{}」已完成", title)}))
+            }
+            "subagent_spawn" => {
+                if background {
+                    return Err("背景任務不能再派子代理（防遞迴），請直接完成子任務".into());
+                }
+                let task = args["task"].as_str().unwrap_or("").trim().to_string();
+                if task.is_empty() { return Err("subagent_spawn 需要 task".into()); }
+                let context = args["context"].as_str().unwrap_or("").to_string();
+                let sid = self.spawn_subagent_ctx(task.clone(), chat_id.clone(), context)?;
+                let card = json!({"type":"subagent","id":sid,"task":task,"status":"running"});
+                if !chat_id.is_empty() {
+                    let mut store = self.store.lock().unwrap();
+                    push_card(&mut store, &chat_id,
+                        &format!("已派子代理：{}", task.chars().take(60).collect::<String>()),
+                        card.clone());
+                    store.save();
+                    drop(store);
+                    self.broadcast(&chat_id, json!({"type":"reload","chatId":chat_id}));
+                }
+                Ok(json!({"ok":true,"subagentId":sid,"card":card,
+                          "message":"子代理已在背景執行，結果會 handoff 回主對話/Inbox；不要假裝已完成，使用者可在 Activity 真 Stop"}))
+            }
+            "feed_prompt_get" => {
+                let store = self.store.lock().unwrap();
+                Ok(json!({"ok":true,"feedPrompt":store.db.config.feed_prompt,
+                          "proactiveTopics":store.db.config.proactive_topics,
+                          "taste":store.db.taste.iter().take(10).cloned().collect::<Vec<_>>(),
+                          "message":"這是目前 Feed brief；改口味用 feed_prompt_set 保留其他部分只改相關段落"}))
+            }
+            "feed_prompt_set" => {
+                let prompt = args["prompt"].as_str()
+                    .or_else(|| args["feedPrompt"].as_str())
+                    .or_else(|| args["brief"].as_str())
+                    .unwrap_or("").trim().to_string();
+                if prompt.is_empty() { return Err("feed_prompt_set 需要 prompt（新 brief 全文）".into()); }
+                let mut store = self.store.lock().unwrap();
+                let old = store.db.config.feed_prompt.clone();
+                store.db.config.feed_prompt = prompt.clone();
+                store.log_activity("feed", "agent 更新 Feed brief");
+                store.save();
+                Ok(json!({"ok":true,"feedPrompt":prompt,"previous":old,
+                          "message":"Feed brief 已更新，之後產生帖子依新 brief（少寫/多寫主題已生效）"}))
+            }
+            "feed_unit_create" => {
+                let title = args["title"].as_str().unwrap_or("").trim().to_string();
+                let body_text = args["body"].as_str().unwrap_or("").trim().to_string();
+                if title.is_empty() || body_text.is_empty() {
+                    return Err("feed_unit_create 需要 title 與 body".into());
+                }
+                let mut store = self.store.lock().unwrap();
+                let why = args["why"].as_str().map(|x| x.to_string()).unwrap_or_else(||
+                    feed_why(&store.db.config.feed_prompt.clone(),
+                        &store.db.config.proactive_topics.clone(),
+                        &store.db.taste.clone(), "agent 指定寫帖"));
+                let item = FeedItem {
+                    id: util::new_id("feed"), title: title.clone(), body: body_text,
+                    source: "agent-tool".into(), ts: util::now_ms(),
+                    category: args["category"].as_str().unwrap_or("Feed").into(),
+                    kicker: args["kicker"].as_str().unwrap_or("").into(),
+                    why, ..Default::default()
+                };
+                store.db.feed.insert(0, item.clone());
+                store.log_activity("feed", &format!("agent 寫 Feed 帖「{}」", title));
+                store.save();
+                drop(store);
+                self.broadcast("*", json!({"type":"inbox"}));
+                Ok(json!({"ok":true,"feed":serde_json::to_value(&item).unwrap(),
+                          "message":format!("Feed 帖「{}」已發布", title)}))
+            }
+            "ideas_list" => {
+                let store = self.store.lock().unwrap();
+                let filter = args["status"].as_str().unwrap_or("");
+                let ideas: Vec<Value> = store.db.ideas.iter()
+                    .filter(|i| filter.is_empty() || i.status == filter)
+                    .map(|i| serde_json::to_value(i).unwrap()).collect();
+                Ok(json!({"ok":true,"ideas":ideas,
+                          "message":format!("共 {} 張 Ideas 卡", ideas.len())}))
+            }
+            "ideas_act" => {
+                let id = args["id"].as_str().unwrap_or("");
+                let action = args["action"].as_str().unwrap_or("");
+                if id.is_empty() || !["run", "skip", "done", "open"].contains(&action) {
+                    return Err("ideas_act 需要 id 與 action（run/skip/done/open，先 ideas_list）".into());
+                }
+                if action == "run" && background {
+                    return Err("背景任務不能執行 idea 派子代理，請在主對話處理".into());
+                }
+                let (title, body_text) = {
+                    let mut store = self.store.lock().unwrap();
+                    let Some(i) = store.db.ideas.iter_mut().find(|i| i.id == id) else {
+                        return Err(format!("找不到 idea id「{}」，先用 ideas_list 確認", id));
+                    };
+                    match action {
+                        "skip" => i.status = "skipped".into(),
+                        "done" | "run" => i.status = "done".into(),
+                        _ => i.status = "open".into(),
+                    }
+                    let out = (i.title.clone(), i.body.clone());
+                    if action == "skip" { store.record_taste("idea-skip", &out.0); }
+                    store.save();
+                    out
+                };
+                if action == "run" {
+                    let sid = self.spawn_subagent_ctx(
+                        format!("執行這個想法：{}\n\n{}", title, body_text),
+                        chat_id.clone(), String::new())?;
+                    return Ok(json!({"ok":true,"subagentId":sid,
+                        "card":{"type":"subagent","id":sid,"task":title,"status":"running"},
+                        "message":"已派子代理執行此 idea，結果 handoff 回主對話/Inbox"}));
+                }
+                Ok(json!({"ok":true,"message":format!("idea「{}」已{}", title,
+                    match action { "skip" => "略過（已記口味訊號）",
+                                   "done" => "標記完成", _ => "重新開啟" })}))
             }
             "memory_search" => {
                 let q = args["query"].as_str().unwrap_or("").trim();
@@ -2819,7 +3919,7 @@ impl App {
                           "message":format!("已刪除 {} 處，擴大範圍重掃剩餘 {} 處",
                               report["removed"], report["remaining"])}))
             }
-            other => Err(format!("未知工具「{}」：可用 schedule_create/list/update/delete/run_now、memory_search/save/forget", other)),
+            other => Err(format!("未知工具「{}」：可用 schedule_*/memory_*/goal_*/tracking_*/subagent_spawn/feed_prompt_get/set/feed_unit_create/ideas_list/act", other)),
         }
     }
 
@@ -2895,7 +3995,14 @@ impl App {
             store.save();
         }
 
-        self.refresh_session_if_memory_changed(chat_id);
+        let had_session = self.sessions.lock().unwrap().contains_key(chat_id);
+        let refreshed = self.refresh_session_if_memory_changed(chat_id);
+        if refreshed || !had_session {
+            let replay = self.context_replay_block(chat_id, &text);
+            if !replay.is_empty() {
+                prompt_text = format!("{}{}", replay, prompt_text);
+            }
+        }
         let session = match self.ensure_session(chat_id) {
             Ok(s) => s,
             Err(e) => {
@@ -3046,6 +4153,11 @@ impl App {
         out
     }
 
+    /// v0.7 備份含 workspace：db（含設定）+ 記憶 + workspace/spaces|library|
+    /// uploads|.trash|.versions + skills + memory/ 全部檔案 + desktop 設定。
+    /// 二進位以 base64 打包，逐檔 size+SHA-1 checksum 與整體 checksum 供
+    /// 匯入完整性驗證。密鑰遮罩維持：connectors/MCP 只出遮罩版，$VAR 引用
+    /// 原樣保留（不還原明文，匯入也不寫 mcp.json）。
     pub fn export_json(&self) -> Result<String, String> {
         let store = self.store.lock().unwrap();
         let mut memory = serde_json::Map::new();
@@ -3055,15 +4167,41 @@ impl App {
                 memory.insert(rel, json!(c));
             }
         }
-        // v0.3：MCP 設定只匯出遮罩版（密鑰不進備份）；匯入時不還原 mcp.json
         let mut db_value = serde_json::to_value(&store.db).map_err(|e| e.to_string())?;
         if let Some(conns) = db_value.get_mut("connectors") {
             *conns = mask_value(conns);
+        }
+        drop(store);
+        let files = collect_backup_files(&self.home);
+        let mut entries: Vec<Value> = Vec::new();
+        let mut total: u64 = 0;
+        let mut overall_input: Vec<u8> = Vec::new();
+        for rel in &files {
+            let data = fs::read(self.home.join(rel)).unwrap_or_default();
+            let sum = sha1_hex(&data);
+            total += data.len() as u64;
+            overall_input.extend_from_slice(rel.as_bytes());
+            overall_input.extend_from_slice(sum.as_bytes());
+            entries.push(json!({"path": rel, "size": data.len(),
+                                "checksum": sum,
+                                "data": browser::base64_encode(&data)}));
         }
         let v = json!({
             "app": "meowse", "version": VERSION, "exportedAt": util::now_ms(),
             "db": db_value,
             "memory": memory,
+            "workspace": {
+                "files": entries,
+                "fileCount": files.len(),
+                "totalBytes": total,
+                "checksum": sha1_hex(&overall_input),
+                "note": "含 workspace/spaces、library（含語音）、uploads、.trash、.versions、skills、memory/ 全部檔案。匯入衝突策略：同路徑覆蓋（覆蓋前先把現況完整備份為 backup-before-import-*.json）；本機有、備份沒有的檔案保留不刪。瀏覽器 profile/登入狀態與 Pi session 不在備份內。",
+            },
+            "settings": {
+                "desktop": serde_json::to_value(desktop::load_settings(&self.home))
+                    .unwrap_or(json!({})),
+                "note": "desktop 設定匯入會寫回 desktop.json，但不會自動同步 OS 開機啟動註冊；換機後請在 Settings>General 重新切換開機啟動。",
+            },
             "mcp": self.mcp.list_json(),
             "mcpNote": "MCP 設定為遮罩版，密鑰未匯出；匯入不會還原 mcp.json，請在新機器重新填寫或用 $VAR 引用。",
             "browser": {
@@ -3076,18 +4214,52 @@ impl App {
         serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
     }
 
-    pub fn import_json(&self, content: &str) -> Result<(), String> {
+    /// 匯入還原：先驗證 workspace 完整性（檔案數/逐檔 size+checksum/整體
+    /// checksum），不合格整包拒絕、不動現況；通過後先備份現況，再寫回
+    /// db/記憶/browser/desktop/workspace 檔案。回傳還原摘要。
+    pub fn import_json(&self, content: &str) -> Result<Value, String> {
         let v: Value = serde_json::from_str(content).map_err(|e| format!("備份檔解析失敗：{}", e))?;
         if v["app"].as_str() != Some("meowse") {
             return Err("這不是 Meowse 備份檔".into());
         }
-        // 先備份現況
-        let backup = self.export_json()?;
-        let _ = util::atomic_write(
-            &self.home.join(format!("backup-before-import-{}.json", util::now_ms())),
-            backup.as_bytes(),
-        );
+        // ---- 完整性驗證（舊版備份無 workspace 段：相容還原並明示）----
+        let mut verified: Vec<(String, Vec<u8>)> = Vec::new();
+        let has_workspace = v.get("workspace").is_some();
+        if let Some(ws) = v.get("workspace") {
+            let files = ws["files"].as_array()
+                .ok_or("備份 workspace.files 格式錯誤")?;
+            if ws["fileCount"].as_u64() != Some(files.len() as u64) {
+                return Err(format!("備份完整性驗證失敗：fileCount {} 與實際檔案數 {} 不符，未還原",
+                    ws["fileCount"], files.len()));
+            }
+            let mut overall_input: Vec<u8> = Vec::new();
+            for f in files {
+                let rel = f["path"].as_str().unwrap_or("").to_string();
+                if !backup_path_allowed(&rel) {
+                    return Err(format!("備份含不合法路徑「{}」，未還原", rel));
+                }
+                let data = browser::base64_decode(f["data"].as_str().unwrap_or(""))
+                    .map_err(|e| format!("備份檔案 {} base64 損壞：{}，未還原", rel, e))?;
+                if f["size"].as_u64() != Some(data.len() as u64) {
+                    return Err(format!("備份完整性驗證失敗：{} 大小不符，未還原", rel));
+                }
+                let sum = sha1_hex(&data);
+                if f["checksum"].as_str() != Some(sum.as_str()) {
+                    return Err(format!("備份完整性驗證失敗：{} checksum 不符，未還原", rel));
+                }
+                overall_input.extend_from_slice(rel.as_bytes());
+                overall_input.extend_from_slice(sum.as_bytes());
+                verified.push((rel, data));
+            }
+            if ws["checksum"].as_str() != Some(sha1_hex(&overall_input).as_str()) {
+                return Err("備份完整性驗證失敗：整體 checksum 不符，未還原".into());
+            }
+        }
         let db: Db = serde_json::from_value(v["db"].clone()).map_err(|e| e.to_string())?;
+        // ---- 覆蓋前備份現況（衝突策略：同路徑覆蓋、本機多餘檔案保留）----
+        let backup = self.export_json()?;
+        let backup_name = format!("backup-before-import-{}.json", util::now_ms());
+        let _ = util::atomic_write(&self.home.join(&backup_name), backup.as_bytes());
         {
             let mut store = self.store.lock().unwrap();
             store.db = db;
@@ -3119,8 +4291,80 @@ impl App {
                 }
             }
         }
-        Ok(())
+        // workspace 檔案寫回（已驗證）
+        let mut restored = 0usize;
+        for (rel, data) in &verified {
+            util::atomic_write(&self.home.join(rel), data)
+                .map_err(|e| format!("還原檔案 {} 失敗：{}", rel, e))?;
+            restored += 1;
+        }
+        // desktop 設定寫回（不自動同步 OS 開機啟動，見 export note）
+        if let Some(d) = v["settings"]["desktop"].as_object() {
+            if let Ok(s) = serde_json::from_value::<desktop::DesktopSettings>(
+                Value::Object(d.clone()))
+            {
+                let _ = desktop::save_settings(&self.home, &s);
+                if let Some(shared) = self.desktop_shared.lock().unwrap().as_ref() {
+                    shared.paused.store(s.proactive_paused,
+                        std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        }
+        {
+            let mut store = self.store.lock().unwrap();
+            store.log_activity("backup", &format!(
+                "匯入還原完成：workspace 檔案 {} 個（現況已備份 {}）", restored, backup_name));
+            store.save();
+        }
+        Ok(json!({"ok": true, "restoredFiles": restored,
+                  "hasWorkspace": has_workspace,
+                  "backupBeforeImport": backup_name,
+                  "note": if has_workspace {
+                      "已還原 db/記憶/workspace/skills/desktop 設定；同路徑已覆蓋、本機多餘檔案保留；MCP 密鑰未還原（遮罩版），開機啟動需在 Settings 重新切換。"
+                  } else {
+                      "舊版備份不含 workspace：只還原 db/記憶/設定，交付物檔案未還原。"
+                  }}))
     }
+}
+
+/// 備份收集根目錄（相對 home）；memory/ 全檔、skills 全檔、workspace 五區
+fn collect_backup_files(home: &std::path::Path) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    fn walk(home: &std::path::Path, dir: &std::path::Path,
+            out: &mut Vec<String>, depth: u32) {
+        if depth > 8 { return; }
+        if let Ok(rd) = fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(home, &p, out, depth + 1);
+                } else if let Ok(rel) = p.strip_prefix(home) {
+                    out.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+    }
+    for root in ["workspace/spaces", "workspace/library", "workspace/uploads",
+                 "workspace/.trash", "workspace/.versions", "skills", "memory"] {
+        walk(home, &home.join(root), &mut out, 0);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// 匯入路徑白名單：只允許備份根目錄內的相對路徑
+fn backup_path_allowed(rel: &str) -> bool {
+    if rel.contains("..") || rel.contains('\\') || rel.starts_with('/') {
+        return false;
+    }
+    ["workspace/spaces/", "workspace/library/", "workspace/uploads/",
+     "workspace/.trash/", "workspace/.versions/", "skills/", "memory/"]
+        .iter().any(|p| rel.starts_with(p))
+}
+
+fn sha1_hex(data: &[u8]) -> String {
+    browser::sha1(data).iter().map(|b| format!("{:02x}", b)).collect()
 }
 
 fn parse_skill_frontmatter(content: &str) -> (String, String) {
@@ -3227,6 +4471,19 @@ pub fn parse_fact_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// dueAt 解析：毫秒數字或 "YYYY-MM-DD HH:MM" 本地時間；null/缺省 = 無期限
+pub fn parse_due_at(v: &Value, offset_min: i64) -> Result<Option<i64>, String> {
+    match v {
+        Value::Null => Ok(None),
+        Value::Number(n) => Ok(n.as_i64()),
+        Value::String(s) if s.trim().is_empty() => Ok(None),
+        Value::String(s) => util::parse_local(s.trim(), offset_min)
+            .map(Some)
+            .ok_or_else(|| format!("dueAt「{}」無法解析：用毫秒或「YYYY-MM-DD HH:MM」", s)),
+        _ => Err("dueAt 需為毫秒數字或「YYYY-MM-DD HH:MM」".into()),
+    }
+}
+
 /// 排程參數驗證（白話錯誤）；回傳 next_run
 pub fn validate_schedule(kind: &str, expr: &str, offset_min: i64) -> Result<Option<i64>, String> {
     if expr.trim().is_empty() {
@@ -3257,4 +4514,38 @@ pub fn validate_schedule(kind: &str, expr: &str, offset_min: i64) -> Result<Opti
         }
         other => Err(format!("排程類型「{}」不支援：只能是 once / interval / cron / hook", other)),
     }
+}
+
+/// v0.7 Space 狀態路徑驗證：只允許 workspace/spaces/ 下的 HTML space，
+/// 防 bridge/呼叫端把 state 寫到任意檔案。bridge 內 space 不傳 path，
+/// 由 parent 以自己開啟的 space 路徑為準（見 docs/parity 與 UI bridge）。
+pub fn validate_space_state_path(rel: &str) -> Result<(), String> {
+    let lower = rel.to_lowercase();
+    if rel.contains("..") || rel.contains('\\') || rel.starts_with('/')
+        || !rel.starts_with("workspace/spaces/")
+        || !(lower.ends_with(".html") || lower.ends_with(".htm"))
+    {
+        return Err(format!(
+            "space state 路徑不合法「{}」：只允許 workspace/spaces/ 下的 .html space", rel));
+    }
+    Ok(())
+}
+
+/// v0.7 Space postMessage bridge 協定解析（UI parent 端同形狀）：
+/// space 送 {meowse:"space-state", id, op:"get"|"set", state?}；
+/// 不接受 space 自報 path（parent 用自己開啟的路徑，防冒名讀寫別的 space）。
+/// 回傳 (request id, op)。
+pub fn space_bridge_op(msg: &Value) -> Result<(String, String), String> {
+    if msg["meowse"].as_str() != Some("space-state") {
+        return Err("不是 space-state bridge 訊息".into());
+    }
+    let id = msg["id"].as_str().unwrap_or("");
+    if id.is_empty() || id.len() > 128 {
+        return Err("bridge 訊息缺 request id".into());
+    }
+    let op = msg["op"].as_str().unwrap_or("");
+    if !["get", "set"].contains(&op) {
+        return Err(format!("bridge op「{}」不支援：只能 get / set", op));
+    }
+    Ok((id.to_string(), op.to_string()))
 }

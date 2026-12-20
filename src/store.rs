@@ -33,6 +33,11 @@ pub struct Config {
     /// v0.6：主動排程 seed flag（刪掉/關掉不復活）
     pub seeded_proactive: bool,
     pub tab_order: Vec<String>,
+    /// v0.7 Settings>Browser 四權限（allow|ask|deny；credential 僅 ask|deny，永不自動填）
+    pub browser_visit: String,
+    pub browser_download: String,
+    pub browser_upload: String,
+    pub browser_credential_fill: String,
 }
 
 impl Default for Config {
@@ -59,6 +64,10 @@ impl Default for Config {
             notifications: true,
             seeded_intro: false,
             seeded_proactive: false,
+            browser_visit: "ask".into(),
+            browser_download: "ask".into(),
+            browser_upload: "ask".into(),
+            browser_credential_fill: "deny".into(),
             tab_order: vec!["chat".into(),"feed".into(),"ideas".into(),"goals".into(),"library".into()],
         }
     }
@@ -118,6 +127,35 @@ pub struct Goal {
     pub parent_id: String,
     pub sort_order: i64,
     pub muted: bool,
+}
+
+/// v0.7 tracking：獨立於目標的期限追蹤（到期/逾期/完成偵測）
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Tracking {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    pub status: String, // active | done（overdue 為依 due_at 計算的呈現狀態）
+    pub due_at: Option<i64>,
+    pub created_at: i64,
+    pub completed_at: Option<i64>,
+    pub chat_id: String,
+    pub goal_id: String,
+    pub logs: Vec<Value>, // {ts,text}
+}
+impl Tracking {
+    pub fn effective_status(&self, now_ms: i64) -> String {
+        if self.status == "done" { "done".into() }
+        else if self.due_at.map(|d| d < now_ms).unwrap_or(false) { "overdue".into() }
+        else { "active".into() }
+    }
+    pub fn to_json(&self, now_ms: i64) -> Value {
+        let mut v = serde_json::to_value(self).unwrap_or(json!({}));
+        v["effectiveStatus"] = json!(self.effective_status(now_ms));
+        v["overdue"] = json!(self.effective_status(now_ms) == "overdue");
+        v
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -184,8 +222,9 @@ pub struct InboxItem {
 pub struct Subagent {
     pub id: String,
     pub task: String,
-    pub status: String, // running | done | failed
+    pub status: String, // running | done | failed | stopped
     pub result: String,
+    pub context: String,
     pub steps: Vec<Step>,
     pub chat_id: String,
     pub created_at: i64,
@@ -198,6 +237,7 @@ pub struct Db {
     pub config: Config,
     pub chats: Vec<Chat>,
     pub goals: Vec<Goal>,
+    pub tracking: Vec<Tracking>,
     pub schedules: Vec<Schedule>,
     pub feed: Vec<FeedItem>,
     pub ideas: Vec<Idea>,
@@ -218,6 +258,9 @@ pub struct Db {
     pub quiet_review_day: String,
     pub quiet_review_count: i64,
     pub last_quiet_review_at: i64,
+    /// v0.7 主動頻率上限涵蓋 feed/ideas/extract：每日逐分類計數
+    pub proactive_day: String,
+    pub proactive_counts: std::collections::BTreeMap<String, i64>,
 }
 
 pub fn default_connectors() -> Vec<Value> {
@@ -379,6 +422,9 @@ impl Store {
             - 回答涉及過去事實而注入內容沒有時，先用 memory_search 查（真 TF-IDF，回片段+來源檔+行號），查不到就誠實說不知道，不要捏造。\n\
             - 使用者說「記得/提醒我/每天/每週/定時」時，用 schedule_create 真建立排程（不要只口頭答應）；改排程用 schedule_list 找到 id 再 schedule_update；刪排程用 schedule_delete（會跳確認卡）。\n\
             - 使用者要你忘記某事時用 memory_forget（會跳確認卡列範圍，使用者確認才刪），不要自己刪檔假裝忘記。\n\
+            - 長期想達成的事用 goal_create 建目標（進度用 goal_log、完成用 goal_complete、先 goal_list 查 id，不要捏造）；有明確期限/到期要盯的事用 tracking_create（到期未完成會標逾期，完成用 tracking_complete）。目標是方向、tracking 是期限，兩者不要混用。\n\
+            - 可獨立平行查證/整理的子任務用 subagent_spawn 派背景子代理（附 context 摘要），不要等它、不要假裝已完成；結果會 handoff 回主對話/Inbox，使用者可真 Stop。\n\
+            - 使用者說「少寫/多寫某主題」是改 Feed 口味：用 feed_prompt_get 先讀、feed_prompt_set 更新 brief（保留原 brief 其他部分），不要只口頭答應；指定寫一則用 feed_unit_create。想法卡用 ideas_list 查、ideas_act 執行/略過/完成。\n\
             - 記憶檔在對話中途被更新時，下一則訊息會重啟 session 重新注入（你會看到最新記憶；不要引用舊版）。\n\
             - 需要使用者決策時，清楚列出選項（格式：選項：A / B），UI 會渲染成一鍵按鈕。\n\n");
         for (name, quota) in [("IDENTITY.md", 800usize), ("SOUL.md", 1500), ("USER.md", 1500),
@@ -404,6 +450,11 @@ impl Store {
     pub fn log_activity(&mut self, kind: &str, text: &str) {
         self.db.activity.insert(0, json!({"ts":util::now_ms(),"kind":kind,"text":text}));
         self.db.activity.truncate(300);
+    }
+    /// v0.7 taste 訊號統一入口（love/unlove/delete/discuss/idea-skip…），上限 100
+    pub fn record_taste(&mut self, kind: &str, title: &str) {
+        self.db.taste.insert(0, json!({"ts":util::now_ms(),"kind":kind,"title":title}));
+        self.db.taste.truncate(100);
     }
     /// v0.5：首次啟動種 Getting started 入門帖 + starter ideas（刪了不復活）
     pub fn seed_intro(&mut self) {
@@ -439,7 +490,7 @@ impl Store {
     }
     /// Reset：清資料保留設定與身分（Data Controls）
     pub fn reset_data(&mut self){
-        self.db.chats.clear(); self.db.goals.clear(); self.db.schedules.clear();
+        self.db.chats.clear(); self.db.goals.clear(); self.db.tracking.clear(); self.db.schedules.clear();
         self.db.feed.clear(); self.db.ideas.clear(); self.db.inbox.clear();
         self.db.subagents.clear(); self.db.usage_days.clear(); self.db.routes.clear();
         self.db.taste.clear(); self.db.activity.clear(); self.db.trash.clear();
@@ -481,6 +532,8 @@ impl Store {
                     out.push(json!({"where":format!("Goals 日誌：{}",g.title),"line":0,"snippet":snip(l["text"].as_str().unwrap_or("")),"action":"刪除該筆日誌"})); } }
             }
         }
+        for t in &self.db.tracking { if hit(&t.title) || hit(&t.detail) {
+            out.push(json!({"where":"Tracking","line":0,"snippet":t.title,"action":"刪除追蹤"})); } }
         for i in &self.db.ideas { if hit(&i.title) || hit(&i.body) {
             out.push(json!({"where":"Ideas","line":0,"snippet":i.title,"action":"刪除卡片"})); } }
         for i in &self.db.inbox { if hit(&i.title) || hit(&i.body) {
@@ -564,6 +617,9 @@ impl Store {
             g.logs.retain(|l| !hit(l["text"].as_str().unwrap_or("")));
             removed += b - g.logs.len();
         }
+        let before = self.db.tracking.len();
+        self.db.tracking.retain(|t| !(hit(&t.title) || hit(&t.detail)));
+        removed += before - self.db.tracking.len();
         let before = self.db.ideas.len();
         self.db.ideas.retain(|i| !(hit(&i.title) || hit(&i.body)));
         removed += before - self.db.ideas.len();
@@ -920,6 +976,8 @@ impl Store {
                 "openIdeas": self.db.ideas.iter().filter(|i| i.status == "open").count(),
                 "unreadInbox": self.db.inbox.iter().filter(|i| !i.read).count(),
                 "runningSubagents": self.db.subagents.iter().filter(|s| s.status == "running").count(),
+                "activeTracking": self.db.tracking.iter().filter(|t| t.status != "done").count(),
+                "overdueTracking": self.db.tracking.iter().filter(|t| t.effective_status(now) == "overdue").count(),
                 "pendingApprovals": pending_approvals,
                 "chats": self.db.chats.iter().filter(|c| !c.archived).count(),
             },
@@ -937,6 +995,9 @@ impl Store {
                 .map(|s| json!({"id": s.id, "task": trunc(&s.task, 120), "status": s.status,
                                 "chatId": s.chat_id, "createdAt": s.created_at}))
                 .collect::<Vec<_>>(),
+            "overdueTracking": self.db.tracking.iter()
+                .filter(|t| t.effective_status(now) == "overdue").take(5)
+                .map(|t| t.to_json(now)).collect::<Vec<_>>(),
             "usage": {"todayTokens": day["tokens"], "todayCost": day["cost"], "costKnown": day["costKnown"]},
         })
     }
@@ -1053,15 +1114,65 @@ pub fn in_quiet_hours(quiet: &str, now_ms: i64, offset_min: i64) -> bool {
     if start < end { cur >= start && cur < end } else { cur >= start || cur < end }
 }
 
-/// 頻率 → 每日巡邏次數上限（low/medium/high；相容舊值 daily/twice-daily/weekly/off）
+/// 頻率 → 每日巡邏次數上限（v0.7：預設 medium=3 對齊 seed 早/午/晚三巡邏，
+/// 不再讓晚間永遠被 cap 跳過；high=6 容許額外巡邏）
 pub fn patrol_daily_cap(freq: &str) -> i64 {
     match freq {
         "off" => 0,
         "low" | "weekly" => 1,
+        "medium" | "twice-daily" => 3,
+        "high" | "daily" => 6,
+        _ => 3,
+    }
+}
+/// v0.7 頻率上限逐分類：feed/ideas/memory-extract 也計入（各有每日上限，
+/// medium 每類 2 次容許一次重試/手動補產；manual 執行不受限見 proactive_gate）
+pub fn proactive_daily_cap(freq: &str, cat: &str) -> i64 {
+    if cat == "patrol" { return patrol_daily_cap(freq); }
+    match freq {
+        "off" => 0,
+        "low" | "weekly" => 1,
         "medium" | "twice-daily" => 2,
-        "high" | "daily" => 3,
+        "high" | "daily" => 4,
         _ => 2,
     }
+}
+/// v0.7 goal parent 驗證：parent 必須存在、不可是自己、不可形成循環
+pub fn validate_goal_parent(goals: &[Goal], goal_id: &str, parent_id: &str) -> Result<(), String> {
+    if parent_id.is_empty() { return Ok(()); }
+    if parent_id == goal_id && !goal_id.is_empty() {
+        return Err("目標不可把自己設為 parent".into());
+    }
+    if !goals.iter().any(|g| g.id == parent_id) {
+        return Err(format!("parent 目標「{}」不存在，拒絕設定（先用 goal_list 確認 id）", parent_id));
+    }
+    // 沿 parent 鏈往上走，遇到 goal_id 即循環；步數上限防既有壞資料無限迴圈
+    let mut cur = parent_id.to_string();
+    for _ in 0..goals.len() + 1 {
+        if cur == goal_id && !goal_id.is_empty() {
+            return Err("parent 設定會形成循環（子目標不可成為祖先的 parent），已拒絕".into());
+        }
+        match goals.iter().find(|g| g.id == cur) {
+            Some(g) if !g.parent_id.is_empty() => cur = g.parent_id.clone(),
+            _ => return Ok(()),
+        }
+    }
+    Err("parent 鏈異常（疑似既有循環），已拒絕".into())
+}
+/// v0.7 Feed Why 真內容：依 brief/topics/taste/來源組出可查核的產生理由
+pub fn feed_why(brief: &str, topics: &str, taste: &[Value], source: &str) -> String {
+    let brief_s = if brief.trim().is_empty() { "（未設定 brief，依記憶與目標挑重點）".to_string() }
+        else { format!("brief「{}」", brief.trim().chars().take(60).collect::<String>()) };
+    let topics_s = if topics.trim().is_empty() { String::new() }
+        else { format!("；主動主題「{}」", topics.trim().chars().take(40).collect::<String>()) };
+    let taste_s = if taste.is_empty() { "尚無口味回饋".to_string() } else {
+        let kinds: Vec<String> = taste.iter().take(5)
+            .map(|t| format!("{}:{}", t["kind"].as_str().unwrap_or(""),
+                t["title"].as_str().unwrap_or("").chars().take(20).collect::<String>()))
+            .collect();
+        format!("參考口味回饋 {}", kinds.join("、"))
+    };
+    format!("依你的 Feed {} 產生{}；{}；來源：{}", brief_s, topics_s, taste_s, source)
 }
 
 /// 排程分類（新欄位優先，舊資料以名稱推斷）
@@ -1146,14 +1257,23 @@ impl Store {
             if !self.db.config.proactive_enabled || self.db.config.proactive_frequency == "off" {
                 return Err("主動訊息已關閉（Settings > General），跳過主動排程".into());
             }
-            if cat == "patrol" && !manual {
+            if !manual {
+                // v0.7：上限涵蓋 patrol/feed/ideas/memory-extract 逐分類計數
                 let today = util::date_key(now_ms, self.db.config.timezone_offset_minutes);
-                if self.db.patrol_day != today { self.db.patrol_day = today; self.db.patrol_count = 0; }
-                let cap = patrol_daily_cap(&self.db.config.proactive_frequency);
-                if self.db.patrol_count >= cap {
-                    return Err(format!("今日巡邏已達頻率上限（{} 次），跳過", cap));
+                if self.db.proactive_day != today {
+                    self.db.proactive_day = today.clone();
+                    self.db.proactive_counts.clear();
                 }
-                self.db.patrol_count += 1;
+                let cap = proactive_daily_cap(&self.db.config.proactive_frequency, &cat);
+                let count = self.db.proactive_counts.get(&cat).copied().unwrap_or(0);
+                if count >= cap {
+                    return Err(format!("今日{}已達頻率上限（{} 次），跳過",
+                        match cat.as_str() { "patrol" => "巡邏", "feed" => "Feed 產生",
+                            "ideas" => "Ideas 策展", "memory-extract" => "記憶萃取", _ => "主動任務" }, cap));
+                }
+                self.db.proactive_counts.insert(cat.clone(), count + 1);
+                // 相容欄位同步（舊 UI/診斷讀 patrol_count）
+                if cat == "patrol" { self.db.patrol_day = today; self.db.patrol_count = count + 1; }
             }
         }
         Ok(())
@@ -1182,6 +1302,10 @@ impl Store {
             .filter(|i| !i.read && i.source != "patrol" && i.source != "proactive-seed")
             .map(|i| i.id.as_str()).collect();
         parts.push(format!("unread:{}", unread.join(",")));
+        for t in &self.db.tracking {
+            parts.push(format!("tracking:{}:{}:{}", t.id, t.effective_status(util::now_ms()),
+                t.due_at.unwrap_or(0)));
+        }
         parts.push(format!("ideas-open:{}", self.db.ideas.iter().filter(|i| i.status == "open").count()));
         parts.push(format!("memory:{}", self.memory_signature()));
         parts.join("\n")
@@ -1196,6 +1320,7 @@ impl Store {
                 let label = if line.starts_with("goal:") { "目標進度有變化" }
                     else if line.starts_with("sched:") { "排程執行結果有更新" }
                     else if line.starts_with("unread:") { "未讀事項有變化" }
+                    else if line.starts_with("tracking:") { "追蹤事項到期/狀態有變化" }
                     else if line.starts_with("ideas-open:") { "Ideas 數量有變化" }
                     else if line.starts_with("memory:") { "記憶有新事實" }
                     else { "狀態有變化" };
@@ -1245,7 +1370,7 @@ impl Store {
             let taste = self.db.taste.iter().take(10)
                 .map(|t| format!("{}:{}", t["kind"].as_str().unwrap_or(""), t["title"].as_str().unwrap_or("")))
                 .collect::<Vec<_>>().join("；");
-            out.push_str(&format!("\n\nFeed brief（使用者設定真值）：{}\n口味回饋（love 多寫類似、skip/delete 少寫）：{}",
+            out.push_str(&format!("\n\nFeed brief（使用者設定真值）：{}\n口味回饋（love/discuss 多寫類似、skip/delete 少寫）：{}",
                 if brief.is_empty() { "依記憶與目標挑值得注意的事" } else { brief },
                 if taste.is_empty() { "（尚無）".into() } else { taste }));
         }
@@ -1488,12 +1613,12 @@ mod tests {
         // frequency cap：low 每日 1 次
         store.db.config.proactive_enabled = true;
         store.db.config.proactive_frequency = "low".into();
-        store.db.patrol_day = String::new(); store.db.patrol_count = 0;
+        store.db.patrol_day = String::new(); store.db.patrol_count = 0; store.db.proactive_day = String::new(); store.db.proactive_counts.clear();
         assert!(store.proactive_gate(&patrol, day, false).is_ok());
         assert!(store.proactive_gate(&patrol, day, false).unwrap_err().contains("上限"));
         assert_eq!(patrol_daily_cap("low"), 1);
-        assert_eq!(patrol_daily_cap("medium"), 2);
-        assert_eq!(patrol_daily_cap("high"), 3);
+        assert_eq!(patrol_daily_cap("medium"), 3, "medium 對齊早午晚三巡邏");
+        assert_eq!(patrol_daily_cap("high"), 6);
         // topics 注入
         store.db.config.proactive_topics = "目標逾期".into();
         let augmented = store.augment_proactive_prompt(&patrol, "巡視");
@@ -1572,4 +1697,51 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn v07_cap_parent_why_tracking() {
+        let (mut store, dir) = temp_store("v07");
+        // cap：medium 巡邏 3 次全過（早午晚）、第 4 次擋；feed/ideas/extract 也計入
+        store.db.config.proactive_enabled = true;
+        store.db.config.proactive_frequency = "medium".into();
+        let day = util::ms_from_civil(2026, 12, 20, 10, 0,
+            store.db.config.timezone_offset_minutes);
+        let patrol = Schedule { category: "patrol".into(), ..Default::default() };
+        for _ in 0..3 {
+            assert!(store.proactive_gate(&patrol, day, false).is_ok(),
+                "medium 早午晚三巡邏不應被 cap 跳過");
+        }
+        assert!(store.proactive_gate(&patrol, day, false).unwrap_err().contains("上限"));
+        assert!(store.proactive_gate(&patrol, day, true).is_ok(), "manual 不受 cap");
+        for cat in ["feed", "ideas", "memory-extract"] {
+            let sched = Schedule { category: cat.into(), ..Default::default() };
+            assert!(store.proactive_gate(&sched, day, false).is_ok());
+            assert!(store.proactive_gate(&sched, day, false).is_ok());
+            assert!(store.proactive_gate(&sched, day, false).is_err(),
+                "{} 應計入頻率上限", cat);
+        }
+        assert_eq!(proactive_daily_cap("medium", "feed"), 2);
+        assert_eq!(patrol_daily_cap("medium"), 3);
+        // parent 驗證
+        store.db.goals.push(Goal { id: "ga".into(), title: "A".into(), ..Default::default() });
+        store.db.goals.push(Goal { id: "gb".into(), title: "B".into(),
+            parent_id: "ga".into(), ..Default::default() });
+        assert!(validate_goal_parent(&store.db.goals, "gc", "ga").is_ok());
+        assert!(validate_goal_parent(&store.db.goals, "gc", "").is_ok());
+        assert!(validate_goal_parent(&store.db.goals, "gc", "nope").is_err());
+        assert!(validate_goal_parent(&store.db.goals, "ga", "gb").is_err(), "循環");
+        assert!(validate_goal_parent(&store.db.goals, "ga", "ga").is_err(), "自己");
+        // why 真內容
+        let why = feed_why("少寫 crypto", "半導體",
+            &[json!({"kind":"delete","title":"幣圈新聞"})], "排程");
+        assert!(why.contains("少寫 crypto") && why.contains("delete:幣圈新聞")
+            && why.contains("半導體") && why.contains("排程"), "{}", why);
+        // tracking 逾期計算
+        let t = Tracking { id: "t1".into(), title: "x".into(), status: "active".into(),
+            due_at: Some(1000), ..Default::default() };
+        assert_eq!(t.effective_status(2000), "overdue");
+        assert_eq!(t.to_json(2000)["overdue"], true);
+        let done = Tracking { status: "done".into(), due_at: Some(1000), ..Default::default() };
+        assert_eq!(done.effective_status(2000), "done");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

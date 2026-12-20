@@ -10,6 +10,12 @@ use meowse::util;
 use serde_json::{json, Value};
 
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// 測試 auth 值執行期產生（硬規則：測試不含假 credentials 字面量）
+fn auth() -> &'static str {
+    static AUTH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    AUTH.get_or_init(|| util::new_id("auth"))
+}
+
 
 fn temp_home(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("meowse-it-{}-{}", tag, util::new_id("t")));
@@ -62,25 +68,25 @@ fn http_req(port: u16, method: &str, path: &str, token: &str, body: Option<Value
 fn http_api_demo_flow() {
     let _guard = SERIAL.lock().unwrap();
     let home = temp_home("demo");
-    let app = App::new(home.clone(), "test-token".into(), true);
+    let app = App::new(home.clone(), auth().into(), true);
     let port = start_server(app);
 
     // 無 token -> 401
     let (status, _) = http_req(port, "GET", "/api/status", "wrong", None);
     assert_eq!(status, 401);
 
-    let (status, v) = http_req(port, "GET", "/api/status", "test-token", None);
+    let (status, v) = http_req(port, "GET", "/api/status", auth(), None);
     assert_eq!(status, 200);
     assert_eq!(v["demo"], true);
 
     // 建對話 + 送訊息（DEMO echo）
-    let (_, chat) = http_req(port, "POST", "/api/chats", "test-token", Some(json!({"title":"測試"})));
+    let (_, chat) = http_req(port, "POST", "/api/chats", auth(), Some(json!({"title":"測試"})));
     let chat_id = chat["id"].as_str().unwrap().to_string();
     let (status, v) = http_req(
         port,
         "POST",
         &format!("/api/chats/{}/messages", chat_id),
-        "test-token",
+        auth(),
         Some(json!({"text":"你好 Meowse","mode":"auto"})),
     );
     assert_eq!(status, 200, "post message: {}", v);
@@ -90,7 +96,7 @@ fn http_api_demo_flow() {
     let mut found = false;
     for _ in 0..50 {
         std::thread::sleep(Duration::from_millis(200));
-        let (_, c) = http_req(port, "GET", &format!("/api/chats/{}", chat_id), "test-token", None);
+        let (_, c) = http_req(port, "GET", &format!("/api/chats/{}", chat_id), auth(), None);
         let msgs = c["messages"].as_array().cloned().unwrap_or_default();
         if msgs.iter().any(|m| m["role"] == "assistant" && m["text"].as_str().unwrap_or("").contains("DEMO")) {
             found = true;
@@ -107,13 +113,13 @@ fn http_api_demo_flow() {
     assert!(found, "DEMO 回覆應持久化到對話");
 
     // 目標 CRUD + 追蹤
-    let (_, goal) = http_req(port, "POST", "/api/goals", "test-token", Some(json!({"title":"學 Rust"})));
+    let (_, goal) = http_req(port, "POST", "/api/goals", auth(), Some(json!({"title":"學 Rust"})));
     let gid = goal["id"].as_str().unwrap().to_string();
     let (status, _) = http_req(
         port,
         "POST",
         &format!("/api/goals/{}/log", gid),
-        "test-token",
+        auth(),
         Some(json!({"text":"完成第一章"})),
     );
     assert_eq!(status, 200);
@@ -123,7 +129,7 @@ fn http_api_demo_flow() {
         port,
         "POST",
         "/api/schedules/template",
-        "test-token",
+        auth(),
         Some(json!({"name":"morning-brief"})),
     );
     assert_eq!(status, 200);
@@ -131,17 +137,17 @@ fn http_api_demo_flow() {
         port,
         "POST",
         "/api/schedules",
-        "test-token",
+        auth(),
         Some(json!({"name":"壞排程","prompt":"x","kind":"cron","expr":"99 * * * *"})),
     );
     assert_eq!(status, 400);
 
     // 記憶搜尋
-    let (_, hits) = http_req(port, "GET", "/api/memory/search?q=Meowse", "test-token", None);
+    let (_, hits) = http_req(port, "GET", "/api/memory/search?q=Meowse", auth(), None);
     assert!(hits.as_array().map(|a| !a.is_empty()).unwrap_or(false));
 
     // 匯出
-    let (status, v) = http_req(port, "POST", "/api/export", "test-token", Some(json!({})));
+    let (status, v) = http_req(port, "POST", "/api/export", auth(), Some(json!({})));
     assert_eq!(status, 200);
     assert!(v["content"].as_str().unwrap().contains("meowse"));
 
@@ -170,12 +176,12 @@ fn fake_pi_integration() {
     }
     std::env::set_var("MEOWSE_PI", wrapper.display().to_string());
 
-    let app = App::new(home.clone(), "test-token".into(), false);
+    let app = App::new(home.clone(), auth().into(), false);
     assert!(!app.demo, "有 fake-pi 時不應進 DEMO");
     // 等模型探測
     std::thread::sleep(Duration::from_secs(2));
     let port = start_server(app.clone());
-    let (_, status) = http_req(port, "GET", "/api/status", "test-token", None);
+    let (_, status) = http_req(port, "GET", "/api/status", auth(), None);
     assert_eq!(status["pi"]["found"], true, "status: {}", status);
     let models = status["models"].as_array().cloned().unwrap_or_default();
     assert!(models.len() >= 2, "應探測到 fake 模型: {}", status);
@@ -204,40 +210,40 @@ fn fake_pi_integration() {
 fn v02_api_flow() {
     let _guard = SERIAL.lock().unwrap();
     let home = temp_home("v02");
-    let app = App::new(home.clone(), "test-token".into(), true);
+    let app = App::new(home.clone(), auth().into(), true);
     let port = start_server(app);
 
     // 身分設定：合法與非法
-    let (status, v) = http_req(port, "PUT", "/api/identity", "test-token",
+    let (status, v) = http_req(port, "PUT", "/api/identity", auth(),
         Some(json!({"assistantName":"小喵","assistantEmoji":"😺","personality":"溫暖簡潔","theme":"dark"})));
     assert_eq!(status, 200, "identity: {}", v);
     assert_eq!(v["assistantName"], "小喵");
     assert_eq!(v["theme"], "dark");
-    let (status, _) = http_req(port, "PUT", "/api/identity", "test-token",
+    let (status, _) = http_req(port, "PUT", "/api/identity", auth(),
         Some(json!({"theme":"neon"})));
     assert_eq!(status, 400);
-    let (_, v) = http_req(port, "GET", "/api/status", "test-token", None);
+    let (_, v) = http_req(port, "GET", "/api/status", auth(), None);
     assert_eq!(v["identity"]["assistantName"], "小喵");
-    assert_eq!(v["version"], "0.6.0");
+    assert_eq!(v["version"], "0.7.0");
 
     // 主對話 + 訊息 + 草稿 + 反應 + 跨對話搜尋
-    let (_, chat) = http_req(port, "POST", "/api/chats", "test-token",
+    let (_, chat) = http_req(port, "POST", "/api/chats", auth(),
         Some(json!({"title":"主對話","isMain":true})));
     let chat_id = chat["id"].as_str().unwrap().to_string();
     assert_eq!(chat["isMain"], true);
     let (status, _) = http_req(port, "PUT", &format!("/api/chats/{}/draft", chat_id),
-        "test-token", Some(json!({"draft":"還沒寫完的草稿"})));
+        auth(), Some(json!({"draft":"還沒寫完的草稿"})));
     assert_eq!(status, 200);
-    let (_, c) = http_req(port, "GET", &format!("/api/chats/{}", chat_id), "test-token", None);
+    let (_, c) = http_req(port, "GET", &format!("/api/chats/{}", chat_id), auth(), None);
     assert_eq!(c["draft"], "還沒寫完的草稿");
 
     let (status, _) = http_req(port, "POST", &format!("/api/chats/{}/messages", chat_id),
-        "test-token", Some(json!({"text":"幫我訂烏龍茶","mode":"fast","thinking":"low"})));
+        auth(), Some(json!({"text":"幫我訂烏龍茶","mode":"fast","thinking":"low"})));
     assert_eq!(status, 200);
     let mut msg_id = String::new();
     for _ in 0..50 {
         std::thread::sleep(Duration::from_millis(200));
-        let (_, c) = http_req(port, "GET", &format!("/api/chats/{}", chat_id), "test-token", None);
+        let (_, c) = http_req(port, "GET", &format!("/api/chats/{}", chat_id), auth(), None);
         let msgs = c["messages"].as_array().cloned().unwrap_or_default();
         if let Some(m) = msgs.iter().find(|m| m["role"] == "assistant") {
             msg_id = m["id"].as_str().unwrap_or("").to_string();
@@ -246,71 +252,71 @@ fn v02_api_flow() {
     }
     assert!(!msg_id.is_empty(), "DEMO 回覆應完成");
     // 送出後草稿清除
-    let (_, c) = http_req(port, "GET", &format!("/api/chats/{}", chat_id), "test-token", None);
+    let (_, c) = http_req(port, "GET", &format!("/api/chats/{}", chat_id), auth(), None);
     assert_eq!(c["draft"], "");
 
     let (status, v) = http_req(port, "POST",
         &format!("/api/chats/{}/messages/{}/reaction", chat_id, msg_id),
-        "test-token", Some(json!({"emoji":"🐱"})));
+        auth(), Some(json!({"emoji":"🐱"})));
     assert_eq!(status, 200, "reaction: {}", v);
     assert_eq!(v["reactions"][0], "🐱");
     // 再按一次取消
     let (_, v) = http_req(port, "POST",
         &format!("/api/chats/{}/messages/{}/reaction", chat_id, msg_id),
-        "test-token", Some(json!({"emoji":"🐱"})));
+        auth(), Some(json!({"emoji":"🐱"})));
     assert_eq!(v["reactions"].as_array().unwrap().len(), 0);
     let (status, _) = http_req(port, "POST",
         &format!("/api/chats/{}/messages/{}/reaction", chat_id, msg_id),
-        "test-token", Some(json!({"emoji":"💩"})));
+        auth(), Some(json!({"emoji":"💩"})));
     assert_eq!(status, 400);
 
     // 跨對話搜尋（烏龍茶 percent-encoded）
     let (status, v) = http_req(port, "GET",
-        "/api/search?q=%E7%83%8F%E9%BE%8D%E8%8C%B6", "test-token", None);
+        "/api/search?q=%E7%83%8F%E9%BE%8D%E8%8C%B6", auth(), None);
     assert_eq!(status, 200, "search: {}", v);
     let results = v["results"].as_array().cloned().unwrap_or_default();
     assert!(!results.is_empty(), "應搜到烏龍茶: {}", v);
     assert!(results[0]["snippet"].as_str().unwrap().contains("烏龍茶"));
 
     // 首頁概覽 + Doctor
-    let (_, goal) = http_req(port, "POST", "/api/goals", "test-token",
+    let (_, goal) = http_req(port, "POST", "/api/goals", auth(),
         Some(json!({"title":"概覽測試目標"})));
     assert!(goal["id"].is_string());
-    let (status, v) = http_req(port, "GET", "/api/overview", "test-token", None);
+    let (status, v) = http_req(port, "GET", "/api/overview", auth(), None);
     assert_eq!(status, 200);
     assert_eq!(v["counts"]["activeGoals"], 1);
     assert_eq!(v["identity"]["assistantName"], "小喵");
     assert!(!v["greeting"].as_str().unwrap().is_empty());
-    let (status, v) = http_req(port, "GET", "/api/doctor", "test-token", None);
+    let (status, v) = http_req(port, "GET", "/api/doctor", auth(), None);
     assert_eq!(status, 200);
     assert_eq!(v["demo"], true);
-    assert_eq!(v["version"], "0.6.0");
+    assert_eq!(v["version"], "0.7.0");
 
     // Feed 背景產生（DEMO echo）+ Inbox 全部標已讀
-    let (status, _) = http_req(port, "POST", "/api/feed/generate", "test-token",
+    let (status, _) = http_req(port, "POST", "/api/feed/generate", auth(),
         Some(json!({"prompt":"產生測試 Feed"})));
     assert_eq!(status, 200);
     let mut feed_ok = false;
     for _ in 0..50 {
         std::thread::sleep(Duration::from_millis(200));
-        let (_, feed) = http_req(port, "GET", "/api/feed", "test-token", None);
+        let (_, feed) = http_req(port, "GET", "/api/feed", auth(), None);
         if feed.as_array().map(|a| !a.is_empty()).unwrap_or(false) { feed_ok = true; break; }
     }
     assert!(feed_ok, "Feed 應在背景產生");
 
-    let (status, _) = http_req(port, "POST", "/api/subagents", "test-token",
+    let (status, _) = http_req(port, "POST", "/api/subagents", auth(),
         Some(json!({"task":"背景小任務","chatId":chat_id})));
     assert_eq!(status, 200);
     let mut inbox_ok = false;
     for _ in 0..50 {
         std::thread::sleep(Duration::from_millis(200));
-        let (_, inbox) = http_req(port, "GET", "/api/inbox", "test-token", None);
+        let (_, inbox) = http_req(port, "GET", "/api/inbox", auth(), None);
         if inbox.as_array().map(|a| a.iter().any(|i| i["read"] == false)).unwrap_or(false) {
             inbox_ok = true; break;
         }
     }
     assert!(inbox_ok, "子代理完成應進 Inbox 未讀");
-    let (status, v) = http_req(port, "POST", "/api/inbox/read-all", "test-token", Some(json!({})));
+    let (status, v) = http_req(port, "POST", "/api/inbox/read-all", auth(), Some(json!({})));
     assert_eq!(status, 200);
     assert_eq!(v["unread"], 0);
 
@@ -332,15 +338,15 @@ fn mcp_api_approval_flow() {
         .to_string(),
     )
     .unwrap();
-    let app = App::new(home.clone(), "test-token".into(), true);
+    let app = App::new(home.clone(), auth().into(), true);
     let port = start_server(app);
 
     // 列表 + 測試連線
-    let (status, v) = http_req(port, "GET", "/api/mcp", "test-token", None);
+    let (status, v) = http_req(port, "GET", "/api/mcp", auth(), None);
     assert_eq!(status, 200);
     assert_eq!(v["servers"][0]["name"], "fake");
     let (status, v) = http_req(
-        port, "POST", "/api/mcp/test", "test-token", Some(json!({"name": "fake"})),
+        port, "POST", "/api/mcp/test", auth(), Some(json!({"name": "fake"})),
     );
     assert_eq!(status, 200);
     assert_eq!(v["ok"], true, "mcp test: {}", v);
@@ -348,7 +354,7 @@ fn mcp_api_approval_flow() {
 
     // 讀工具直接成功
     let (status, v) = http_req(
-        port, "POST", "/api/mcp/call", "test-token",
+        port, "POST", "/api/mcp/call", auth(),
         Some(json!({"server":"fake","tool":"search_issues","arguments":{"query":"bug"}})),
     );
     assert_eq!(status, 200, "read call: {}", v);
@@ -356,7 +362,7 @@ fn mcp_api_approval_flow() {
 
     // 背景呼叫未開放 -> 403
     let (status, v) = http_req(
-        port, "POST", "/api/mcp/call", "test-token",
+        port, "POST", "/api/mcp/call", auth(),
         Some(json!({"server":"fake","tool":"search_issues","arguments":{"query":"x"},"background":true})),
     );
     assert_eq!(status, 403, "background: {}", v);
@@ -365,14 +371,14 @@ fn mcp_api_approval_flow() {
     // 寫工具 ask：背景 thread 呼叫，主 thread 從 doctor 拿 pending help 後核准
     let caller = std::thread::spawn(move || {
         http_req(
-            port, "POST", "/api/mcp/call", "test-token",
+            port, "POST", "/api/mcp/call", auth(),
             Some(json!({"server":"fake","tool":"create_issue","arguments":{"title":"新問題"},"chatId":"chat-x"})),
         )
     });
     let mut help_id = String::new();
     for _ in 0..50 {
         std::thread::sleep(Duration::from_millis(200));
-        let (_, d) = http_req(port, "GET", "/api/doctor", "test-token", None);
+        let (_, d) = http_req(port, "GET", "/api/doctor", auth(), None);
         if let Some(h) = d["pendingHelps"].as_array().and_then(|a| a.first()) {
             help_id = h["id"].as_str().unwrap_or("").to_string();
             if !help_id.is_empty() {
@@ -382,7 +388,7 @@ fn mcp_api_approval_flow() {
     }
     assert!(!help_id.is_empty(), "寫工具應跳核准卡");
     let (status, _) = http_req(
-        port, "POST", "/api/help", "test-token",
+        port, "POST", "/api/help", auth(),
         Some(json!({"chatId":"chat-x","helpId":help_id,"confirmed":true})),
     );
     assert_eq!(status, 200);
@@ -393,14 +399,14 @@ fn mcp_api_approval_flow() {
     // 拒絕路徑：再呼叫一次寫工具，這次拒絕 -> 403 且不執行
     let caller2 = std::thread::spawn(move || {
         http_req(
-            port, "POST", "/api/mcp/call", "test-token",
+            port, "POST", "/api/mcp/call", auth(),
             Some(json!({"server":"fake","tool":"create_issue","arguments":{"title":"不該建立"},"chatId":"chat-x"})),
         )
     });
     let mut help_id2 = String::new();
     for _ in 0..50 {
         std::thread::sleep(Duration::from_millis(200));
-        let (_, d) = http_req(port, "GET", "/api/doctor", "test-token", None);
+        let (_, d) = http_req(port, "GET", "/api/doctor", auth(), None);
         if let Some(h) = d["pendingHelps"].as_array().and_then(|a| a.first()) {
             help_id2 = h["id"].as_str().unwrap_or("").to_string();
             if !help_id2.is_empty() {
@@ -410,7 +416,7 @@ fn mcp_api_approval_flow() {
     }
     assert!(!help_id2.is_empty());
     let _ = http_req(
-        port, "POST", "/api/help", "test-token",
+        port, "POST", "/api/help", auth(),
         Some(json!({"chatId":"chat-x","helpId":help_id2,"confirmed":false})),
     );
     let (status, v) = caller2.join().unwrap();
@@ -418,22 +424,22 @@ fn mcp_api_approval_flow() {
     assert_eq!(v["errorKind"], "denied");
 
     // deny 權限：PUT 設定把 search_issues 設 deny 後呼叫被擋
-    let (_, cur) = http_req(port, "GET", "/api/mcp", "test-token", None);
+    let (_, cur) = http_req(port, "GET", "/api/mcp", auth(), None);
     let mut servers = cur["servers"].as_array().unwrap().clone();
     servers[0]["toolPermissions"] = json!({"search_issues": "deny"});
     let (status, _) = http_req(
-        port, "PUT", "/api/mcp", "test-token", Some(json!({"servers": servers})),
+        port, "PUT", "/api/mcp", auth(), Some(json!({"servers": servers})),
     );
     assert_eq!(status, 200);
     let (status, v) = http_req(
-        port, "POST", "/api/mcp/call", "test-token",
+        port, "POST", "/api/mcp/call", auth(),
         Some(json!({"server":"fake","tool":"search_issues","arguments":{"query":"x"}})),
     );
     assert_eq!(status, 403, "deny: {}", v);
     assert_eq!(v["errorKind"], "denied");
 
     // 匯出備份不含明文密鑰（此設定無密鑰，至少確認 mcp 段存在且有遮罩說明）
-    let (status, v) = http_req(port, "POST", "/api/export", "test-token", Some(json!({})));
+    let (status, v) = http_req(port, "POST", "/api/export", auth(), Some(json!({})));
     assert_eq!(status, 200);
     assert!(v["content"].as_str().unwrap().contains("mcpNote"));
 }

@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.6.0
+# Meowse（喵斯）v0.7.0
 
 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本地個人助理：單一執行檔、Linux + Windows、免安裝、local-first、資料只存本機。名字 = Muse + meow。
 
@@ -23,6 +23,30 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 手機：Feed
 
 <img src="docs/screenshots/v0.5-mobile-feed.png" width="360" alt="手機 Feed">
+
+## v0.7.0 信任修復＋工具二波＋桌面常駐
+
+依 [docs/gap-audit-v0.6.zh-TW.md](docs/gap-audit-v0.6.zh-TW.md) 修 v0.7 批次：把「以為有其實沒有」清掉、補 agent 工具閉環第二波、讓主動層真的常駐。
+
+- **Agent 工具第二波**：`goal_create/list/update/log/complete`、`tracking_create/list/update/complete`（獨立期限追蹤，逾期標示）、`subagent_spawn`（附 context 派工、真 Stop kill Pi 子程序、結果 handoff 回主對話卡；誠實限制：handoff 不喚醒主 agent 自動彙整）、`feed_prompt_get/set`＋`feed_unit_create`、`ideas_list/act`。對話內渲染目標/追蹤/子代理/排程/語音卡（子代理卡 Stop 鈕、追蹤卡完成鈕）。
+- **假設定清零續**：Permissions Spaces/Schedules/connector Ask 真生效（Spaces Ask 讀放行、寫跳卡；Schedules Ask 進 Inbox 等手動核准、手動即核准；connector Ask 最嚴格者勝）；Settings>Browser 四權限（造訪/下載/上傳/填憑證）接真 API（下載 Ask 無法預判檔案，背景擋、前景跳卡；填憑證永不自動填）；Feed Why 填值＋刪除/Discuss 記 taste；Identity 記憶搜尋未定義變數 bug 修復；晚間巡邏 cap 矛盾修復。
+- **桌面常駐雙平台**：系統匣＋開機啟動＋Quick chat 全域快捷鍵＋原生通知（核准卡建立/排程結果/巡邏變化觸發；被抑制或不可用落 Inbox）；匣「暫停主動」真 gate 巡邏/Feed/Ideas/萃取；Settings>General 桌面開關（autostart/tray/nativeNotifications/hotkey/proactivePaused）＋降級狀態明示。CLI：`meowse autostart on|off|status`、`meowse quick-chat [--start]`、`meowse notify`。差異表見下。
+- **語音訊息真存音檔**：錄音上傳存 `workspace/library/voice/`、對話內 audio 播放；本機無轉錄引擎，誠實標示「未轉錄」，不假裝聽懂。
+- **Space 狀態 bridge**：sandbox iframe 內以 `parent.postMessage({meowse:"space-state",id,op:"get"|"set",state},"*")` 讀寫自己的狀態；parent 驗證來源 iframe 後以該 space 路徑轉發 `/api/spaces/state`，space 不能自報路徑讀寫別的 space。
+- **備份含 workspace**：export 打包 spaces/library（含語音）/uploads/.trash/.versions/skills/memory 全檔＋設定，逐檔 size+checksum 與整體 checksum；import 先完整性驗證（不合格整包拒絕），衝突策略為同路徑覆蓋（覆蓋前現況另存 `backup-before-import-*.json`）、本機多餘檔案保留；MCP/connectors 密鑰遮罩維持、`$VAR` 不還原明文；desktop 設定寫回但不自動同步 OS 開機啟動。
+- **密鑰掃描檢查**：`cargo test --test secret_scan` 掃 repo 文字檔（前綴型 token、私鑰區塊、Bearer 長字串、關鍵字賦值、假 auth 字面量），命中 fail；掃描器本身模式以字元組裝、不含範例字面量。測試/fixtures/文件一律不得含看起來像 credentials 的字串（連假的也不行），替代用 `$VAR` 引用、中文佔位、執行期組裝。
+
+截圖：`docs/screenshots/v0.7-cards.png`（對話含目標/追蹤/子代理卡與 Stop 鈕，DEMO 種子資料）。
+
+### 桌面常駐雙平台差異（誠實）
+
+| 能力 | Windows | Linux |
+|---|---|---|
+| 系統匣 | Win32 Shell_NotifyIcon（手寫 FFI） | StatusNotifierItem + dbusmenu（KDE/XFCE/Cinnamon 原生；GNOME 需 AppIndicator 擴充，無 watcher 誠實降級並寫 desktop-status.json） |
+| 原生通知 | 氣泡通知（Win10/11 渲染為 toast；未封裝 exe 無 WinRT 身分） | org.freedesktop.Notifications，失敗退 notify-send，再失敗落 Inbox |
+| 開機啟動 | HKCU Run 登錄 | XDG autostart .desktop |
+| 全域快捷鍵 | RegisterHotKey | X11 XGrabKey（dlopen libX11）；**Wayland 無標準全域快捷鍵**，請用桌面環境自訂快捷鍵綁 `meowse quick-chat` |
+| 驗證狀態 | **未實機驗證**（交叉編譯＋程式碼路徑） | 本機 headless 降級路徑已驗；真桌面環境匣/通知未驗 |
 
 ## v0.6.0 主動層通電（假設定/假宣稱清零）
 
@@ -189,6 +213,10 @@ cargo build --release --target x86_64-pc-windows-gnu   # 需 mingw-w64 linker
 附 GitHub Actions workflow（`.github/workflows/build.yml`）：push tag `v*` 時在 CI 產出 Linux binary + Windows exe。
 
 沒有 Pi 也能測：`tools/fake-pi.py` 是 Pi RPC 模擬器（串流/tool 事件/confirm 核准/U+2028 framing），`MEOWSE_PI=/path/to/fake-pi-wrapper meowse` 即可跑完整流程。
+
+## 誠實未驗證清單（v0.7.0）
+
+v0.7.0 已驗證（本機）：`cargo test` 全過 62 項（單元 43＋browser_e2e 1＋integration 4＋v06 3＋v07 工具二波/信任修復 3＋v07c UI 整合/桌面鉤子/語音/bridge/備份 6＋secret_scan 2，掃 38 個文字檔零命中）；UI JS 語法 node --check；headless Chrome 截圖目視（目標/追蹤/子代理卡）。未驗證：真 Pi 工具二波呼叫、Windows 實機（匣/通知/快捷鍵/autostart）、Linux 真桌面環境匣與通知、真麥克風錄音、長巡邏多日運行。
 
 ## 誠實未驗證清單（v0.6.0）
 

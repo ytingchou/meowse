@@ -15,6 +15,12 @@ use meowse::browser::{detect_browser, BrowserManager};
 use meowse::http::{self, Request, Response};
 use meowse::util;
 use serde_json::{json, Value};
+/// 測試 auth 值執行期產生（硬規則：測試不含假 credentials 字面量）
+fn auth() -> &'static str {
+    static AUTH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    AUTH.get_or_init(|| util::new_id("auth"))
+}
+
 
 const PAGE: &str = r#"<!doctype html><html lang="zh-TW"><head><meta charset="utf-8">
 <title>Meowse 測試頁</title></head><body>
@@ -79,8 +85,8 @@ fn http_req(port: u16, method: &str, path: &str, body: Option<Value>) -> (u16, V
     stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
     let body_str = body.map(|b| b.to_string()).unwrap_or_default();
     let req = format!(
-        "{} {} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Meowse-Token: test-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        method, path, body_str.len(), body_str
+        "{} {} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Meowse-Token: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        method, path, auth(), body_str.len(), body_str
     );
     stream.write_all(req.as_bytes()).unwrap();
     let mut raw = String::new();
@@ -211,7 +217,7 @@ fn browser_cdp_e2e() {
     assert_eq!(err.kind, "takeover");
 
     // ---- app 層權限閘門 ----
-    let app = App::new(home.clone(), "test-token".into(), true);
+    let app = App::new(home.clone(), auth().into(), true);
     let api_port = start_api_server(app.clone());
     mgr.action("open", &json!({"url": format!("{}/", base)}), "test").unwrap();
 

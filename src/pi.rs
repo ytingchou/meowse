@@ -16,33 +16,171 @@ pub path: String,
 pub version: String,
 pub error: String,
 pub hint: String,
+/// v0.7: exe | cmd | bat | script | unknown（doctor 顯示解析結果）
+pub kind: String,
+/// v0.7: 解析來源 MEOWSE_PI | piPath | PATH | common-dir
+pub via: String,
+/// v0.7: 實際 spawn 方式預覽（.cmd/.bat 會走 cmd.exe /D /S /C 包裝）
+pub spawn_preview: String,
 }
 
 impl PiInfo {
 pub fn to_json(&self) -> Value {
 json!({"found": self.found, "path": self.path, "version": self.version,
-"error": self.error, "hint": self.hint})
+"error": self.error, "hint": self.hint, "kind": self.kind, "via": self.via,
+"spawnPreview": self.spawn_preview})
 }
 }
 
-fn pi_names() -> Vec<&'static str> {
-#[cfg(windows)]
-{
-vec!["pi.exe", "pi.cmd", "pi.bat", "pi"]
+/// v0.7 pi 發現/spawn 修復（公司機器門檻）：
+/// - Windows：依 PATHEXT 解析 pi.exe/pi.cmd/pi.bat（npm 全域安裝的 pi 是 pi.cmd shim，
+///   Rust 直接 spawn .cmd 在舊版 std 會失敗、新版雖有包裝但引號規則不透明）；
+///   spawn 統一走 `cmd.exe /D /S /C "<prog>" "<args...>"` 明確包裝（見 pi_command）。
+/// - Linux/macOS：PATH 之外補 ~/.local/bin、npm global（~/.npm-global、~/node_modules/.bin
+///   不算）、volta（~/.volta/bin）、fnm（~/.local/share/fnm/aliases/default/bin 與
+///   $FNM_DIR/aliases/default/bin）、nvm 目前版（$NVM_BIN）、bun、pnpm。
+/// 解析邏輯（PATHEXT/candidate 產生/引號）抽成純函式，Linux 上可單元測試 Windows 行為。
+
+pub fn pi_kind(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("exe") | Some("com") => "exe",
+        Some("cmd") => "cmd",
+        Some("bat") => "bat",
+        Some(_) => "script",
+        None => "unknown",
+    }
 }
-#[cfg(not(windows))]
-{
-vec!["pi"]
+
+pub fn is_batch(path: &Path) -> bool {
+    matches!(pi_kind(path), "cmd" | "bat")
 }
+
+/// 解析 PATHEXT（".COM;.EXE;.BAT;.CMD"）→ 小寫副檔名清單（含點）。
+/// 缺省/空值用 Windows 預設；只保留我們能 spawn 的 .exe/.cmd/.bat/.com 順序照 PATHEXT。
+pub fn parse_pathext(raw: Option<&str>) -> Vec<String> {
+    let src = raw.map(|s| s.trim()).filter(|s| !s.is_empty())
+        .unwrap_or(".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WSF;.MSC");
+    let mut out: Vec<String> = Vec::new();
+    for part in src.split(';') {
+        let mut ext = part.trim().to_ascii_lowercase();
+        if ext.is_empty() { continue; }
+        if !ext.starts_with('.') { ext = format!(".{}", ext); }
+        if matches!(ext.as_str(), ".exe" | ".cmd" | ".bat" | ".com") && !out.contains(&ext) {
+            out.push(ext);
+        }
+    }
+    if out.is_empty() { out = vec![".exe".into(), ".cmd".into(), ".bat".into()]; }
+    out
+}
+
+/// 某目錄下 pi 的候選檔名（依 PATHEXT 順序；Windows 另加無副檔名 shim 墊底）。
+pub fn candidate_names(windows: bool, pathext: &[String]) -> Vec<String> {
+    if windows {
+        let mut v: Vec<String> = pathext.iter().map(|e| format!("pi{}", e)).collect();
+        v.push("pi".into());
+        v
+    } else {
+        vec!["pi".into()]
+    }
+}
+
+/// 明確路徑（MEOWSE_PI / piPath）的候選展開：Windows 且無副檔名時依 PATHEXT 補。
+/// 純函式：exists 由呼叫端注入，方便測試。
+pub fn expand_explicit(raw: &str, windows: bool, pathext: &[String]) -> Vec<PathBuf> {
+    let p = PathBuf::from(raw.trim().trim_matches('"'));
+    let has_ext = p.extension().map(|e| !e.is_empty()).unwrap_or(false);
+    if windows && !has_ext {
+        let mut v: Vec<PathBuf> = pathext.iter()
+            .map(|e| PathBuf::from(format!("{}{}", p.display(), e))).collect();
+        v.push(p);
+        v
+    } else {
+        vec![p]
+    }
+}
+
+/// 在 dirs 依序找第一個存在的候選（dir 優先於副檔名，與 Windows PATH 語意一致）。
+pub fn resolve_in_dirs<F: Fn(&Path) -> bool>(
+    dirs: &[PathBuf], names: &[String], exists: F,
+) -> Option<PathBuf> {
+    for dir in dirs {
+        for name in names {
+            let cand = dir.join(name);
+            if exists(&cand) { return Some(cand); }
+        }
+    }
+    None
+}
+
+/// cmd.exe 引號：永遠加雙引號；內部 " 以 \" 傳給下游 MSVC 解析（npm shim 用 %* 轉給 node），
+/// 結尾反斜線加倍；& | < > ^ 在引號內對 cmd 是字面值。%VAR% 在 cmd 仍會展開——
+/// 已知限制（system prompt 含 %字串% 時可能被展開），無法在 cmd /C 層完全避免，
+/// 故 spawn_preview 明示包裝方式，doctor 可查。純函式，Linux 可測。
+pub fn quote_cmd_arg(arg: &str) -> String {
+    let mut out = String::from("\"");
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => { backslashes += 1; out.push(ch); }
+            '"' => {
+                for _ in 0..backslashes { out.push('\\'); }
+                backslashes = 0;
+                out.push_str("\\\"");
+            }
+            _ => { backslashes = 0; out.push(ch); }
+        }
+    }
+    for _ in 0..backslashes { out.push('\\'); }
+    out.push('"');
+    out
+}
+
+/// 組 cmd /C 的完整命令列：/D（不跑 AutoRun）/S（只剝最外層引號）/C ""prog" "args""。
+pub fn build_cmd_c_line(program: &str, args: &[&str]) -> String {
+    let mut inner = quote_cmd_arg(program);
+    for a in args {
+        inner.push(' ');
+        inner.push_str(&quote_cmd_arg(a));
+    }
+    format!("/D /S /C \"{}\"", inner)
+}
+
+pub fn spawn_preview(path: &Path) -> String {
+    if is_batch(path) {
+        format!("cmd.exe {}", build_cmd_c_line(&path.display().to_string(), &["--mode", "rpc", "..."]))
+    } else {
+        format!("{} --mode rpc ...", path.display())
+    }
+}
+
+/// 建構 spawn pi 的 Command：.cmd/.bat 走 cmd.exe /D /S /C 包裝（raw_arg 避免
+/// std 再加工引號）；其餘直接 spawn。args 以閉包加入，呼叫端照常 .arg() 串接前
+/// 必須先把全部參數傳進來（raw_arg 需一次組完整行）。
+pub fn pi_command(path: &str, args: &[&str]) -> Command {
+    #[cfg(windows)]
+    let p = Path::new(path);
+    #[cfg(windows)]
+    {
+        if is_batch(p) {
+            use std::os::windows::process::CommandExt;
+            let comspec = std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".into());
+            let mut cmd = Command::new(comspec);
+            cmd.raw_arg(build_cmd_c_line(path, args));
+            return cmd;
+        }
+    }
+    let mut cmd = Command::new(path);
+    cmd.args(args);
+    cmd
 }
 
 fn is_executable(p: &Path) -> bool {
-if!p.is_file() {
+if !p.is_file() {
 return false;
 }
 #[cfg(unix)]
 {
-fs_mode(p) & 0o111!= 0
+fs_mode(p) & 0o111 != 0
 }
 #[cfg(not(unix))]
 {
@@ -56,89 +194,132 @@ use std::os::unix::fs::PermissionsExt;
 std::fs::metadata(p).map(|m| m.permissions().mode()).unwrap_or(0)
 }
 
-/// 找 Pi：MEOWSE_PI 環境變數 > 設定檔 piPath > PATH > 常見安裝路徑。
-/// 找不到時回傳明確原因與修法，絕不靜默降級。
-pub fn find_pi(config_path: &str) -> PiInfo {
-let mut tried: Vec<String> = Vec::new();
-let mut candidates: Vec<PathBuf> = Vec::new();
-if let Ok(p) = std::env::var("MEOWSE_PI") {
-if!p.trim().is_empty() {
-candidates.push(PathBuf::from(p));
-}
-}
-if!config_path.trim().is_empty() {
-candidates.push(PathBuf::from(config_path));
-}
-if let Ok(path_var) = std::env::var("PATH") {
-for dir in std::env::split_paths(&path_var) {
-for name in pi_names() {
-candidates.push(dir.join(name));
-}
-}
-}
-let home = util::user_home();
-#[allow(unused_mut)]
-let mut common = vec![
-home.join(".local/bin"),
-home.join(".npm-global/bin"),
-home.join(".bun/bin"),
-PathBuf::from("/usr/local/bin"),
-PathBuf::from("/opt/homebrew/bin"),
-];
-#[cfg(windows)]
-{
-if let Ok(appdata) = std::env::var("APPDATA") {
-common.push(PathBuf::from(&appdata).join("npm"));
-}
-if let Ok(pf) = std::env::var("ProgramFiles") {
-common.push(PathBuf::from(pf).join("nodejs"));
-}
-common.push(home.join("AppData/Roaming/npm"));
-common.push(home.join(".bun/bin"));
-}
-for dir in common {
-for name in pi_names() {
-candidates.push(dir.join(name));
-}
+fn common_dirs() -> Vec<PathBuf> {
+    let home = util::user_home();
+    let mut dirs = vec![
+        home.join(".local/bin"),
+        home.join(".npm-global/bin"),
+        home.join(".volta/bin"),
+        home.join(".local/share/fnm/aliases/default/bin"),
+        home.join(".bun/bin"),
+        home.join(".local/share/pnpm"),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/opt/homebrew/bin"),
+    ];
+    if let Ok(fnm) = std::env::var("FNM_DIR") {
+        if !fnm.trim().is_empty() {
+            dirs.push(PathBuf::from(fnm).join("aliases/default/bin"));
+        }
+    }
+    if let Ok(nvm_bin) = std::env::var("NVM_BIN") {
+        if !nvm_bin.trim().is_empty() {
+            dirs.push(PathBuf::from(nvm_bin));
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            dirs.push(PathBuf::from(&appdata).join("npm"));
+        }
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(&local).join("Volta/bin"));
+            dirs.push(PathBuf::from(&local).join("fnm_multishells"));
+        }
+        if let Ok(pf) = std::env::var("ProgramFiles") {
+            dirs.push(PathBuf::from(pf).join("nodejs"));
+        }
+        dirs.push(home.join("AppData/Roaming/npm"));
+        dirs.push(home.join(".volta/bin"));
+    }
+    dirs
 }
 
-for cand in &candidates {
-tried.push(cand.display().to_string());
-if is_executable(cand) {
-let version = pi_version(cand);
-return PiInfo {
-found: true,
-path: cand.display().to_string(),
-version,
-error: String::new(),
-hint: String::new(),
-};
-}
-}
-PiInfo {
-found: false,
-path: String::new(),
-version: String::new(),
-error: format!(
-"找不到 Pi Coding Agent 執行檔（已查 PATH 與常見路徑共 {} 個位置）",
-tried.len()
-),
-hint: "修法：1) 安裝 Pi（npm install -g @earendil-works/pi-coding-agent）並確認 `pi --version` 可執行；2) 或在設定頁填 piPath 完整路徑；3) 或設定環境變數 MEOWSE_PI=/path/to/pi。公司環境若 Pi 在非 PATH 目錄，請用第 2 或 3 種。".into(),
-}
+/// 找 Pi：MEOWSE_PI > 設定 piPath > PATH（Windows 依 PATHEXT）> 常見安裝路徑。
+/// 明確路徑若是裸名稱（無路徑分隔）也走 PATH 解析；無副檔名自動補 PATHEXT。
+pub fn find_pi(config_path: &str) -> PiInfo {
+    let windows = cfg!(windows);
+    let pathext = parse_pathext(std::env::var("PATHEXT").ok().as_deref());
+    let names = candidate_names(windows, &pathext);
+    let path_dirs: Vec<PathBuf> = std::env::var("PATH")
+        .map(|v| std::env::split_paths(&v).collect()).unwrap_or_default();
+    let tried = std::cell::Cell::new(0usize);
+
+    let check = |cand: &Path, via: &str| -> Option<PiInfo> {
+        tried.set(tried.get() + 1);
+        if is_executable(cand) {
+            Some(PiInfo {
+                found: true,
+                path: cand.display().to_string(),
+                version: pi_version(cand),
+                error: String::new(),
+                hint: String::new(),
+                kind: pi_kind(cand).into(),
+                via: via.into(),
+                spawn_preview: spawn_preview(cand),
+            })
+        } else { None }
+    };
+
+    // 1) 明確指定（MEOWSE_PI / piPath）
+    let explicit: Vec<(String, &str)> = [
+        (std::env::var("MEOWSE_PI").unwrap_or_default(), "MEOWSE_PI"),
+        (config_path.to_string(), "piPath"),
+    ].into_iter().filter(|(v, _)| !v.trim().is_empty()).collect();
+    for (raw, via) in &explicit {
+        let raw = raw.trim();
+        let has_sep = raw.contains('/') || raw.contains('\\');
+        if has_sep {
+            for cand in expand_explicit(raw, windows, &pathext) {
+                if let Some(info) = check(&cand, via) { return info; }
+            }
+        } else {
+            // 裸名稱：先以該名稱為基底在 PATH 找（補 PATHEXT），再找 pi 本名
+            let base_names: Vec<String> = if windows && !raw.contains('.') {
+                pathext.iter().map(|e| format!("{}{}", raw, e)).collect()
+            } else { vec![raw.to_string()] };
+            if let Some(found) = resolve_in_dirs(&path_dirs, &base_names, |p| is_executable(p)) {
+                if let Some(info) = check(&found, via) { return info; }
+            }
+            tried.set(tried.get() + path_dirs.len() * base_names.len());
+        }
+    }
+    // 2) PATH
+    if let Some(found) = resolve_in_dirs(&path_dirs, &names, |p| is_executable(p)) {
+        if let Some(info) = check(&found, "PATH") { return info; }
+    }
+    tried.set(tried.get() + path_dirs.len() * names.len());
+    // 3) 常見路徑
+    let common = common_dirs();
+    if let Some(found) = resolve_in_dirs(&common, &names, |p| is_executable(p)) {
+        if let Some(info) = check(&found, "common-dir") { return info; }
+    }
+    tried.set(tried.get() + common.len() * names.len());
+
+    PiInfo {
+        found: false,
+        path: String::new(),
+        version: String::new(),
+        error: format!("找不到 Pi Coding Agent 執行檔（已查 PATH 與常見路徑共 {} 個位置，PATHEXT={}）",
+            tried.get(), pathext.join(";")),
+        hint: "修法：1) 安裝 Pi（npm install -g @earendil-works/pi-coding-agent）並確認 `pi --version` 可執行（Windows 會是 pi.cmd，Meowse 會自動以 cmd /C 包裝 spawn）；2) 或在設定頁填 piPath 完整路徑（可省略 .cmd 副檔名）；3) 或設定環境變數 MEOWSE_PI。公司環境若 Pi 在非 PATH 目錄，請用第 2 或 3 種。".into(),
+        kind: String::new(),
+        via: String::new(),
+        spawn_preview: String::new(),
+    }
 }
 
 pub fn pi_version(path: &Path) -> String {
-match Command::new(path).arg("--version").output() {
-Ok(out) => {
-let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-if s.is_empty() {
-String::from_utf8_lossy(&out.stderr).trim().lines().next().unwrap_or("").to_string()
-} else {
-s.lines().next().unwrap_or("").to_string()
-}
-}
-Err(e) => format!("（--version 執行失敗：{}）", e),
-}
+    match pi_command(&path.display().to_string(), &["--version"]).output() {
+        Ok(out) => {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if s.is_empty() {
+                String::from_utf8_lossy(&out.stderr).trim().lines().next().unwrap_or("").to_string()
+            } else {
+                s.lines().next().unwrap_or("").to_string()
+            }
+        }
+        Err(e) => format!("（--version 執行失敗：{}）", e),
+    }
 }
 
 /// JSONL framing：只以 LF(\n) 切分，U+2028/U+2029 是 JSON 字串內合法字元，不可切。
@@ -200,14 +381,10 @@ envs: &[(String, String)],
 ) -> Result<Session, String> {
 let _ = std::fs::create_dir_all(home.join("workspace"));
 let _ = std::fs::create_dir_all(home.join("pi-sessions"));
-let mut cmd = Command::new(pi_path);
-cmd.arg("--mode")
-.arg("rpc")
-.arg("--append-system-prompt")
-.arg(system_prompt)
-.arg("--session-dir")
-.arg(home.join("pi-sessions"))
-.current_dir(home.join("workspace"))
+let session_dir = home.join("pi-sessions");
+let session_dir_s = session_dir.display().to_string();
+let mut cmd = pi_command(pi_path, &["--mode", "rpc", "--append-system-prompt", system_prompt, "--session-dir", &session_dir_s]);
+cmd.current_dir(home.join("workspace"))
 .stdin(Stdio::piped())
 .stdout(Stdio::piped())
 .stderr(Stdio::piped());
@@ -477,5 +654,50 @@ assert_eq!(rest, "{\"partial\"");
 // CRLF 容忍
 let (records, _) = split_records("{\"a\":1}\r\n");
 assert_eq!(records[0], "{\"a\":1}");
+}
+
+#[test]
+fn pathext_parse_and_candidates() {
+assert_eq!(parse_pathext(Some(".COM;.EXE;.BAT;.CMD;.VBS")), vec![".com", ".exe", ".bat", ".cmd"]);
+assert_eq!(parse_pathext(None), vec![".com", ".exe", ".bat", ".cmd"]);
+assert_eq!(parse_pathext(Some("")), vec![".com", ".exe", ".bat", ".cmd"]);
+// PATHEXT 順序決定優先序：.CMD 在 .EXE 前就先找 pi.cmd
+let exts = parse_pathext(Some(".CMD;.EXE"));
+assert_eq!(candidate_names(true, &exts), vec!["pi.cmd", "pi.exe", "pi"]);
+assert_eq!(candidate_names(false, &exts), vec!["pi"]);
+}
+
+#[test]
+fn explicit_expand_and_resolve() {
+let exts = parse_pathext(Some(".EXE;.CMD;.BAT"));
+let v = expand_explicit(r"C:\Users\u\AppData\Roaming\npm\pi", true, &exts);
+assert_eq!(v[1].display().to_string(), r"C:\Users\u\AppData\Roaming\npm\pi.cmd");
+assert_eq!(expand_explicit("/home/u/.local/bin/pi", false, &exts).len(), 1);
+assert_eq!(expand_explicit(r"C:\npm\pi.cmd", true, &exts).len(), 1);
+// dir 優先於副檔名：第一個 dir 的 pi.bat 勝過第二個 dir 的 pi.exe
+let dirs = vec![PathBuf::from("/a"), PathBuf::from("/b")];
+let names = candidate_names(true, &exts);
+let found = resolve_in_dirs(&dirs, &names, |p| {
+p == Path::new("/a/pi.bat") || p == Path::new("/b/pi.exe")
+});
+assert_eq!(found.unwrap(), PathBuf::from("/a/pi.bat"));
+assert!(resolve_in_dirs(&dirs, &names, |_| false).is_none());
+}
+
+#[test]
+fn cmd_quoting() {
+assert_eq!(quote_cmd_arg("plain"), "\"plain\"");
+assert_eq!(quote_cmd_arg(r"C:\Program Files\pi.cmd"), "\"C:\\Program Files\\pi.cmd\"");
+assert_eq!(quote_cmd_arg("a & b | c"), "\"a & b | c\"");
+assert_eq!(quote_cmd_arg("say \"hi\""), "\"say \\\"hi\\\"\"");
+assert_eq!(quote_cmd_arg(""), "\"\"");
+assert_eq!(
+build_cmd_c_line(r"C:\npm\pi.cmd", &["--mode", "rpc"]),
+"/D /S /C \"\"C:\\npm\\pi.cmd\" \"--mode\" \"rpc\"\""
+);
+assert_eq!(pi_kind(Path::new("pi.CMD")), "cmd");
+assert!(is_batch(Path::new("pi.bat")));
+assert!(!is_batch(Path::new("pi.exe")));
+assert!(spawn_preview(Path::new(r"C:\npm\pi.cmd")).starts_with("cmd.exe /D /S /C"));
 }
 }

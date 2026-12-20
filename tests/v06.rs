@@ -12,6 +12,12 @@ use meowse::util;
 use serde_json::{json, Value};
 
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// 測試 auth 值執行期產生（硬規則：測試不含假 credentials 字面量）
+fn auth() -> &'static str {
+    static AUTH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    AUTH.get_or_init(|| util::new_id("auth"))
+}
+
 
 fn temp_home(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("meowse-v06it-{}-{}", tag, util::new_id("t")));
@@ -62,23 +68,23 @@ fn fake_pi_app(home: &PathBuf) -> Arc<App> {
         std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     std::env::set_var("MEOWSE_PI", wrapper.display().to_string());
-    let app = App::new(home.clone(), "test-token".into(), false);
+    let app = App::new(home.clone(), auth().into(), false);
     assert!(!app.demo, "fake-pi 應被偵測");
     app
 }
 
 fn tool(port: u16, name: &str, args: Value, chat_id: &str, background: bool) -> (u16, Value) {
-    http_req(port, "POST", "/api/agent/tools", "test-token",
+    http_req(port, "POST", "/api/agent/tools", auth(),
         Some(json!({"tool": name, "arguments": args, "chatId": chat_id, "background": background})))
 }
 
 /// 回答下一個 pending help（確認卡）
 fn answer_next_help(port: u16, chat_id: &str) {
     for _ in 0..100 {
-        let (_, v) = http_req(port, "GET", "/api/approvals", "test-token", None);
+        let (_, v) = http_req(port, "GET", "/api/approvals", auth(), None);
         if let Some(h) = v["pending"].as_array().and_then(|a| a.first()) {
             let id = h["id"].as_str().unwrap().to_string();
-            http_req(port, "POST", "/api/help", "test-token",
+            http_req(port, "POST", "/api/help", auth(),
                 Some(json!({"chatId": chat_id, "helpId": id, "confirmed": true})));
             return;
         }
@@ -104,7 +110,7 @@ fn v06_agent_tools_crud_and_memory_e2e() {
     assert_eq!(status, 400, "{}", v);
     assert!(v["error"].as_str().unwrap().contains("歸屬"));
 
-    let (_, chat) = http_req(port, "POST", "/api/chats", "test-token", Some(json!({"title": "工具測試"})));
+    let (_, chat) = http_req(port, "POST", "/api/chats", auth(), Some(json!({"title": "工具測試"})));
     let chat_id = chat["id"].as_str().unwrap().to_string();
 
     // schedule_create（參數驗證 + 排程卡進對話）
@@ -118,7 +124,7 @@ fn v06_agent_tools_crud_and_memory_e2e() {
     assert_eq!(status, 200, "{}", v);
     let sched_id = v["schedule"]["id"].as_str().unwrap().to_string();
     assert!(v["schedule"]["nextRun"].as_i64().unwrap() > util::now_ms());
-    let (_, c) = http_req(port, "GET", &format!("/api/chats/{}", chat_id), "test-token", None);
+    let (_, c) = http_req(port, "GET", &format!("/api/chats/{}", chat_id), auth(), None);
     let card_msg = c["messages"].as_array().unwrap().iter()
         .find(|m| m["card"]["type"] == "schedule").expect("對話應出現排程卡");
     assert_eq!(card_msg["card"]["name"], "每日晨報測試");
@@ -206,18 +212,18 @@ fn v06_patrol_change_detection_ideas_and_failure_retry() {
     let app = fake_pi_app(&home);
     let port = start_server(app.clone());
     // 高頻率 + 無免打擾，避免 cap/時段干擾
-    http_req(port, "PUT", "/api/config", "test-token",
+    http_req(port, "PUT", "/api/config", auth(),
         Some(json!({"proactiveFrequency": "high", "quietHours": "00:00-00:00",
                     "proactiveTopics": "目標逾期", "feedPrompt": "AI 與半導體"})));
 
     let get_sched = |cat: &str| -> Schedule {
-        let (_, v) = http_req(port, "GET", "/api/schedules", "test-token", None);
+        let (_, v) = http_req(port, "GET", "/api/schedules", auth(), None);
         let s = v.as_array().unwrap().iter()
             .find(|s| s["category"] == cat).expect("seed 排程存在").clone();
         serde_json::from_value(s).unwrap()
     };
     let inbox_count = |source: &str| -> usize {
-        let (_, v) = http_req(port, "GET", "/api/inbox", "test-token", None);
+        let (_, v) = http_req(port, "GET", "/api/inbox", auth(), None);
         v.as_array().unwrap().iter().filter(|i| i["source"] == source).count()
     };
 
@@ -230,23 +236,23 @@ fn v06_patrol_change_detection_ideas_and_failure_retry() {
     let patrol2 = get_sched("patrol");
     assert_eq!(patrol2.run_history[0]["status"], "skipped");
     // 有變化（新目標）-> 再通知
-    http_req(port, "POST", "/api/goals", "test-token", Some(json!({"title": "新目標觸發巡邏"})));
+    http_req(port, "POST", "/api/goals", auth(), Some(json!({"title": "新目標觸發巡邏"})));
     app.execute_schedule_opts(&patrol, false, false);
     assert_eq!(inbox_count("patrol"), 2, "有變化才通知");
 
     // proactive 關閉：巡邏不跑
-    http_req(port, "PUT", "/api/config", "test-token", Some(json!({"proactiveEnabled": false})));
-    http_req(port, "POST", "/api/goals", "test-token", Some(json!({"title": "又一個目標"})));
+    http_req(port, "PUT", "/api/config", auth(), Some(json!({"proactiveEnabled": false})));
+    http_req(port, "POST", "/api/goals", auth(), Some(json!({"title": "又一個目標"})));
     app.execute_schedule_opts(&patrol, false, false);
     assert_eq!(inbox_count("patrol"), 2, "proactive 關閉巡邏不跑");
-    http_req(port, "PUT", "/api/config", "test-token", Some(json!({"proactiveEnabled": true})));
+    http_req(port, "PUT", "/api/config", auth(), Some(json!({"proactiveEnabled": true})));
 
     // ideas-daily 產卡 + 去重（第二次全重複 -> 誠實失敗進 Inbox）
     let ideas = get_sched("ideas");
-    let before = http_req(port, "GET", "/api/ideas", "test-token", None).1
+    let before = http_req(port, "GET", "/api/ideas", auth(), None).1
         .as_array().unwrap().len();
     app.execute_schedule_opts(&ideas, false, false);
-    let after = http_req(port, "GET", "/api/ideas", "test-token", None).1;
+    let after = http_req(port, "GET", "/api/ideas", auth(), None).1;
     assert!(after.as_array().unwrap().len() >= before + 3, "ideas-daily 應產卡");
     assert!(after.as_array().unwrap().iter().any(|i| i["title"] == "整理記憶筆記"));
     app.execute_schedule_opts(&ideas, false, false);
@@ -256,21 +262,21 @@ fn v06_patrol_change_detection_ideas_and_failure_retry() {
     // feed-daily 產 Feed
     let feed = get_sched("feed");
     app.execute_schedule_opts(&feed, false, false);
-    let (_, v) = http_req(port, "GET", "/api/feed", "test-token", None);
+    let (_, v) = http_req(port, "GET", "/api/feed", auth(), None);
     assert!(v.as_array().unwrap().iter().any(|f| f["body"].as_str().unwrap_or("").contains("fake")),
         "feed-daily 應產帖");
 
     // 失敗重試一次 + 誠實通知文案 + history attempt
-    let (_, v) = http_req(port, "POST", "/api/schedules", "test-token",
+    let (_, v) = http_req(port, "POST", "/api/schedules", auth(),
         Some(json!({"name": "必失敗排程", "prompt": "[[meowse-fail]] 做事",
                     "kind": "interval", "expr": "1d", "target": "chat", "chatId": "chat-deleted"})));
     let fail_sched: Schedule = serde_json::from_value(v).unwrap();
     app.execute_schedule_opts(&fail_sched, false, false);
-    let (_, v) = http_req(port, "GET", "/api/schedules", "test-token", None);
+    let (_, v) = http_req(port, "GET", "/api/schedules", auth(), None);
     let fs = v.as_array().unwrap().iter().find(|s| s["id"] == fail_sched.id).unwrap();
     assert_eq!(fs["runHistory"][0]["status"], "failed");
     assert_eq!(fs["runHistory"][0]["attempt"], 2, "重試一次共 2 次嘗試");
-    let (_, v) = http_req(port, "GET", "/api/inbox", "test-token", None);
+    let (_, v) = http_req(port, "GET", "/api/inbox", auth(), None);
     let fail_item = v.as_array().unwrap().iter()
         .find(|i| i["title"].as_str().unwrap_or("").contains("必失敗排程"))
         .expect("失敗應 fallback Inbox（target chat 不存在）");
@@ -278,9 +284,9 @@ fn v06_patrol_change_detection_ideas_and_failure_retry() {
     assert!(fail_item["body"].as_str().unwrap().contains("執行失敗"));
 
     // 每日萃取（fake-pi）：事實寫入 + 去重
-    let (_, chat) = http_req(port, "POST", "/api/chats", "test-token", Some(json!({"title": "萃取來源"})));
+    let (_, chat) = http_req(port, "POST", "/api/chats", auth(), Some(json!({"title": "萃取來源"})));
     let cid = chat["id"].as_str().unwrap().to_string();
-    http_req(port, "POST", &format!("/api/chats/{}/messages", cid), "test-token",
+    http_req(port, "POST", &format!("/api/chats/{}/messages", cid), auth(),
         Some(json!({"text": "我喜歡烏龍茶，每週五做回顧", "mode": "fast"})));
     std::thread::sleep(Duration::from_millis(800));
     let extract = get_sched("memory-extract");
@@ -290,22 +296,22 @@ fn v06_patrol_change_detection_ideas_and_failure_retry() {
 
     // 安靜後回顧（fake-pi）：結果進 Inbox + 事實萃取
     app.run_quiet_review();
-    let (_, v) = http_req(port, "GET", "/api/inbox", "test-token", None);
+    let (_, v) = http_req(port, "GET", "/api/inbox", auth(), None);
     assert!(v.as_array().unwrap().iter().any(|i| i["source"] == "quiet-review"),
         "安靜回顧應進 Inbox");
 
     // 目標 mute：check-in 執行被 gate 跳過
-    let (_, goal) = http_req(port, "POST", "/api/goals", "test-token",
+    let (_, goal) = http_req(port, "POST", "/api/goals", auth(),
         Some(json!({"title": "靜音目標測試"})));
     let gid = goal["id"].as_str().unwrap().to_string();
-    http_req(port, "PATCH", &format!("/api/goals/{}", gid), "test-token",
+    http_req(port, "PATCH", &format!("/api/goals/{}", gid), auth(),
         Some(json!({"muted": true})));
-    let (_, v) = http_req(port, "POST", "/api/schedules", "test-token",
+    let (_, v) = http_req(port, "POST", "/api/schedules", auth(),
         Some(json!({"name": "目標 check-in：靜音目標測試", "prompt": "檢查進度",
                     "kind": "cron", "expr": "0 10 * * *", "target": "inbox", "goalId": gid})));
     let checkin: Schedule = serde_json::from_value(v).unwrap();
     app.execute_schedule_opts(&checkin, false, false);
-    let (_, v) = http_req(port, "GET", "/api/schedules", "test-token", None);
+    let (_, v) = http_req(port, "GET", "/api/schedules", auth(), None);
     let cs = v.as_array().unwrap().iter().find(|s| s["id"] == checkin.id).unwrap();
     assert_eq!(cs["runHistory"][0]["status"], "skipped", "mute 應跳過 check-in");
     assert!(cs["runHistory"][0]["summary"].as_str().unwrap().contains("靜音"));
@@ -330,12 +336,12 @@ fn v06_once_missed_late_rerun_and_badge_rendering() {
         ..Default::default()
     });
     std::fs::write(home.join("data.json"), serde_json::to_string_pretty(&db).unwrap()).unwrap();
-    let app = App::new(home.clone(), "test-token".into(), true); // DEMO
+    let app = App::new(home.clone(), auth().into(), true); // DEMO
     let port = start_server(app);
     let mut found = false;
     for _ in 0..50 {
         std::thread::sleep(Duration::from_millis(200));
-        let (_, v) = http_req(port, "GET", "/api/inbox", "test-token", None);
+        let (_, v) = http_req(port, "GET", "/api/inbox", auth(), None);
         if v.as_array().unwrap().iter().any(|i|
             i["title"].as_str().unwrap_or("").contains("遲到補跑")) {
             found = true;
@@ -343,25 +349,25 @@ fn v06_once_missed_late_rerun_and_badge_rendering() {
         }
     }
     assert!(found, "once 錯過應補跑一次並標示遲到");
-    let (_, v) = http_req(port, "GET", "/api/schedules", "test-token", None);
+    let (_, v) = http_req(port, "GET", "/api/schedules", auth(), None);
     let s = v.as_array().unwrap().iter().find(|s| s["id"] == "sched-late").unwrap();
     assert_eq!(s["enabled"], false);
     assert_eq!(s["missed"], 1);
     assert_eq!(s["runHistory"][0]["late"], true);
 
     // session 記憶刷新：改 MEMORY 後下一則訊息重啟並記 Activity
-    let (_, chat) = http_req(port, "POST", "/api/chats", "test-token", Some(json!({"title": "刷新測試"})));
+    let (_, chat) = http_req(port, "POST", "/api/chats", auth(), Some(json!({"title": "刷新測試"})));
     let cid = chat["id"].as_str().unwrap().to_string();
-    http_req(port, "POST", &format!("/api/chats/{}/messages", cid), "test-token",
+    http_req(port, "POST", &format!("/api/chats/{}/messages", cid), auth(),
         Some(json!({"text": "第一則", "mode": "fast"})));
     std::thread::sleep(Duration::from_millis(1200));
     std::fs::write(home.join("MEMORY.md"), "# MEMORY\n新事實：改喝綠茶\n").unwrap();
     // 確保 mtime 明顯變化
     std::thread::sleep(Duration::from_millis(50));
-    http_req(port, "POST", &format!("/api/chats/{}/messages", cid), "test-token",
+    http_req(port, "POST", &format!("/api/chats/{}/messages", cid), auth(),
         Some(json!({"text": "第二則", "mode": "fast"})));
     std::thread::sleep(Duration::from_millis(800));
-    let (_, v) = http_req(port, "GET", "/api/activity", "test-token", None);
+    let (_, v) = http_req(port, "GET", "/api/activity", auth(), None);
     assert!(v["activity"].as_array().unwrap().iter().any(|a|
         a["text"].as_str().unwrap_or("").contains("session 將於下一則訊息重啟")),
         "記憶變更應觸發 session 刷新: {}", v["activity"]);
