@@ -3,6 +3,8 @@ use std::sync::Arc;
 
 use meowse::app::{App, VERSION};
 use meowse::http::{self, Request, Response};
+use meowse::browser;
+use meowse::mcp;
 use meowse::pi;
 use meowse::util;
 
@@ -14,9 +16,18 @@ fn print_help() {
          meowse ask \"問題\" [--deep|--fast]        一次性 prompt，串流輸出到終端\n  \
          meowse export [路徑]                     匯出備份（記憶/目標/排程/對話）\n  \
          meowse import <路徑>                     從備份還原（會先備份現況）\n  \
-         meowse install-extension                 安裝核准閘門 extension 到 ~/.pi/agent/extensions/\n  \
+         meowse install-extension                 安裝核准閘門 + MCP + 瀏覽器 extension 到 ~/.pi/agent/extensions/\n  \
+         meowse mcp list                          列出公司內 MCP server 與狀態\n  \
+         meowse mcp test <name>                   測試連線並列工具\n  \
+         meowse mcp tools <name>                  列某 server 工具與權限\n  \
+         meowse mcp call <name> <tool> '<json>'   呼叫工具（寫入類需 --yes）\n  \
+         meowse browser status                    本機瀏覽器狀態（Chrome/Edge、CDP、分頁）\n  \
+         meowse browser open <url> [--headless]   開啟網頁（預設 headed 可見視窗）\n  \
+         meowse browser extract                   擷取目前頁面文字與元素\n  \
+         meowse browser screenshot                截圖存 Library\n  \
+         meowse browser close                     關閉瀏覽器（登入狀態保留在獨立 profile）\n  \
          meowse --version                         版本\n\n\
-         環境變數：MEOWSE_HOME（資料目錄）、MEOWSE_PI（pi 路徑）、MEOWSE_PORT、MEOWSE_TOKEN、MEOWSE_DEMO=1",
+         環境變數：MEOWSE_HOME（資料目錄）、MEOWSE_PI（pi 路徑）、MEOWSE_PORT、MEOWSE_TOKEN、MEOWSE_DEMO=1、MEOWSE_BROWSER（Chrome/Edge 路徑）",
         VERSION
     );
 }
@@ -53,9 +64,10 @@ fn main() {
             if app.demo {
                 eprintln!("⚠️ DEMO 模式（找不到 Pi 或指定 --demo）：echo agent，非真 Pi。跑 `meowse doctor` 看修法。");
             }
+            start_ephemeral_api(&app);
             // 等模型探測完成（最多 5 秒）再路由
             std::thread::sleep(std::time::Duration::from_millis(300));
-            match app.run_oneshot(&text.join(" "), mode) {
+            match app.run_oneshot_ctx(&text.join(" "), mode, false, "") {
                 Ok((out, steps)) => {
                     if !steps.is_empty() {
                         eprintln!("（已完成 {} 個步驟）", steps.len());
@@ -113,18 +125,25 @@ fn main() {
         Some("install-extension") => {
             let dir = util::user_home().join(".pi/agent/extensions");
             let _ = std::fs::create_dir_all(&dir);
-            let dest = dir.join("meowse-approval.ts");
-            match std::fs::write(&dest, include_str!("../extensions/meowse-approval.ts")) {
-                Ok(()) => println!(
-                    "已安裝核准閘門 extension：{}\n之後 Pi 執行危險 bash / 寫敏感檔案前，會跳「需要你幫忙」核准卡。",
-                    dest.display()
-                ),
-                Err(e) => {
-                    eprintln!("安裝失敗：{}", e);
-                    std::process::exit(1);
+            let files: [(&str, &str); 3] = [
+                ("meowse-approval.ts", include_str!("../extensions/meowse-approval.ts")),
+                ("meowse-mcp.ts", include_str!("../extensions/meowse-mcp.ts")),
+                ("meowse-browser.ts", include_str!("../extensions/meowse-browser.ts")),
+            ];
+            for (name, content) in files {
+                let dest = dir.join(name);
+                match std::fs::write(&dest, content) {
+                    Ok(()) => println!("已安裝 extension：{}", dest.display()),
+                    Err(e) => {
+                        eprintln!("安裝 {} 失敗：{}", name, e);
+                        std::process::exit(1);
+                    }
                 }
             }
+            println!("之後 Pi 執行危險指令前會跳核准卡；agent 可用 mcp_list / mcp_call 呼叫公司內 MCP、用 browser_* 操作本機 Chrome/Edge（權限與接管都由 Meowse 把關）。");
         }
+        Some("mcp") => mcp_cli(&home, &args[1..]),
+        Some("browser") => browser_cli(&home, &args[1..]),
         _ => serve(home, token, force_demo, &args),
     }
 }
@@ -155,6 +174,7 @@ fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[Stri
             std::process::exit(1);
         }
     };
+    app.set_api_base(format!("http://127.0.0.1:{}", port));
     let url = format!("http://127.0.0.1:{}/?token={}", port, token);
     println!("🐱 Meowse v{} 啟動", VERSION);
     println!("   資料目錄：{}", home.display());
@@ -267,5 +287,304 @@ fn doctor(home: &std::path::Path) {
             "被占用（啟動時會自動往上找）"
         }
     );
+    // v0.3 公司內 MCP
+    let mgr = mcp::McpManager::new(home.to_path_buf());
+    let mcp_doc = mgr.doctor_json(true);
+    println!(
+        "MCP 設定檔：{}（{}）",
+        mcp_doc["configPath"].as_str().unwrap_or(""),
+        if mcp_doc["exists"].as_bool().unwrap_or(false) { "存在" } else { "不存在，尚無 MCP server" }
+    );
+    if let Some(rows) = mcp_doc["servers"].as_array() {
+        for r in rows {
+            println!(
+                "  - {}（{}）{} 狀態={} 工具={} {}",
+                r["name"].as_str().unwrap_or("?"),
+                r["transport"].as_str().unwrap_or("?"),
+                if r["enabled"].as_bool().unwrap_or(false) { "已啟用" } else { "未啟用" },
+                r["status"].as_str().unwrap_or("?"),
+                r["toolCount"],
+                r["detail"].as_str().unwrap_or("")
+            );
+        }
+    }
+    let mcp_ext = util::user_home().join(".pi/agent/extensions/meowse-mcp.ts");
+    println!(
+        "MCP extension：{}",
+        if mcp_ext.exists() { "已安裝" } else { "未安裝（跑 `meowse install-extension`）" }
+    );
+    // v0.4 本機瀏覽器
+    let bmgr = browser::BrowserManager::new(home.to_path_buf());
+    let bdoc = bmgr.doctor_json();
+    if bdoc["browserFound"].as_bool().unwrap_or(false) {
+        println!(
+            "瀏覽器：找到 {} {}（{}）",
+            bdoc["browser"]["kind"].as_str().unwrap_or(""),
+            bdoc["browser"]["version"].as_str().unwrap_or(""),
+            bdoc["browser"]["path"].as_str().unwrap_or("")
+        );
+    } else {
+        println!("瀏覽器：找不到 Chrome/Edge ⚠️");
+        println!("  {}", bdoc["hint"].as_str().unwrap_or(""));
+    }
+    println!(
+        "瀏覽器 profile：{}（{}，登入狀態只存這裡，不碰日常 profile）",
+        bdoc["profileDir"].as_str().unwrap_or(""),
+        if bdoc["profileExists"].as_bool().unwrap_or(false) { "已建立" } else { "尚未建立，首次啟動會建立" }
+    );
+    println!(
+        "瀏覽器狀態：{}（CDP port：{}，evaluate={}，attach={}）",
+        bdoc["state"].as_str().unwrap_or("?"),
+        bdoc["cdpPort"],
+        bdoc["evaluate"].as_str().unwrap_or("ask"),
+        if bdoc["attach"].as_str().unwrap_or("").is_empty() { "無（Meowse 自己啟動）" } else { bdoc["attach"].as_str().unwrap_or("") }
+    );
+    let browser_ext = util::user_home().join(".pi/agent/extensions/meowse-browser.ts");
+    println!(
+        "瀏覽器 extension：{}",
+        if browser_ext.exists() { "已安裝" } else { "未安裝（跑 `meowse install-extension`）" }
+    );
     println!("真 Pi 整合狀態：{}", if info.found { "已偵測到 Pi，RPC 探測結果如上" } else { "未驗證（本機沒有 Pi）" });
+}
+
+/// ask 模式起一個臨時本機 API，讓 Pi 的 MCP extension 能回呼 Meowse（核准卡需 UI，ask 模式 ask 工具會逾時被擋並誠實回報）
+fn start_ephemeral_api(app: &Arc<App>) {
+    for port in 17788..17808u16 {
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            app.set_api_base(format!("http://127.0.0.1:{}", port));
+            let handler_app = app.clone();
+            let handler: http::Handler =
+                Arc::new(move |req: Request| -> Response { handler_app.handle(req) });
+            std::thread::spawn(move || {
+                let _ = http::serve(port, handler);
+            });
+            return;
+        }
+    }
+}
+
+fn mcp_cli(home: &std::path::Path, args: &[String]) {
+    let mgr = mcp::McpManager::new(home.to_path_buf());
+    match args.first().map(|s| s.as_str()) {
+        Some("list") | None => {
+            let v = mgr.list_json();
+            println!("設定檔：{}（{}）", v["configPath"].as_str().unwrap_or(""),
+                if v["exists"].as_bool().unwrap_or(false) { "存在" } else { "不存在" });
+            if !v["parseError"].as_str().unwrap_or("").is_empty() {
+                eprintln!("解析錯誤：{}", v["parseError"].as_str().unwrap_or(""));
+                std::process::exit(1);
+            }
+            let servers = v["servers"].as_array().cloned().unwrap_or_default();
+            if servers.is_empty() {
+                println!("尚無 MCP server。到 Meowse 的 Skills/MCP 分頁新增，或編輯 mcp.json（格式見 docs/mcp.zh-TW.md）。");
+            }
+            for s in &servers {
+                println!("- {}（{}）{} 狀態={} 工具={} 背景={}",
+                    s["name"].as_str().unwrap_or("?"),
+                    s["transport"].as_str().unwrap_or("?"),
+                    if s["enabled"].as_bool().unwrap_or(false) { "已啟用" } else { "未啟用" },
+                    s["status"].as_str().unwrap_or("?"),
+                    s["toolCount"],
+                    if s["allowBackground"].as_bool().unwrap_or(false) { "可" } else { "不可" });
+            }
+        }
+        Some("test") => {
+            let Some(name) = args.get(1) else {
+                eprintln!("用法：meowse mcp test <name>");
+                std::process::exit(2);
+            };
+            let v = mgr.test(name);
+            println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+            if v["ok"].as_bool() != Some(true) {
+                std::process::exit(1);
+            }
+        }
+        Some("tools") => {
+            let Some(name) = args.get(1) else {
+                eprintln!("用法：meowse mcp tools <name>");
+                std::process::exit(2);
+            };
+            match mgr.tools(name, true) {
+                Ok(tools) => {
+                    for t in &tools {
+                        println!("- {} [{}] 權限={} {}",
+                            t["name"].as_str().unwrap_or("?"),
+                            if t["readOnly"].as_bool().unwrap_or(false) { "讀" } else { "寫" },
+                            t["permission"].as_str().unwrap_or("?"),
+                            t["description"].as_str().unwrap_or(""));
+                    }
+                }
+                Err(e) => {
+                    eprintln!("失敗：{}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some("call") => {
+            let (Some(name), Some(tool)) = (args.get(1), args.get(2)) else {
+                eprintln!("用法：meowse mcp call <name> <tool> '<json>' [--yes]");
+                std::process::exit(2);
+            };
+            let yes = args.iter().any(|a| a == "--yes");
+            let json_arg = args.get(3).filter(|a| !a.starts_with("--")).cloned().unwrap_or_else(|| "{}".into());
+            let arguments: serde_json::Value = match serde_json::from_str(&json_arg) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("arguments 不是合法 JSON：{}", e);
+                    std::process::exit(2);
+                }
+            };
+            let cfg = match mgr.find(name) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("失敗：{}", e);
+                    std::process::exit(1);
+                }
+            };
+            if !cfg.enabled {
+                eprintln!("server「{}」未啟用，先在 UI 啟用。", name);
+                std::process::exit(1);
+            }
+            let tools = match mgr.tools(name, false) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("失敗：{}", e);
+                    std::process::exit(1);
+                }
+            };
+            let Some(def) = tools.iter().find(|t| t["name"].as_str() == Some(tool.as_str())) else {
+                eprintln!("server「{}」沒有工具「{}」", name, tool);
+                std::process::exit(1);
+            };
+            match def["permission"].as_str().unwrap_or("ask") {
+                "deny" => {
+                    eprintln!("工具 {}.{} 權限為 deny，已阻擋。", name, tool);
+                    std::process::exit(1);
+                }
+                "ask" if !yes => {
+                    eprint!("工具 {}.{} 是寫入/需核准類，確定執行？[y/N] ", name, tool);
+                    let _ = std::io::stdout().flush();
+                    let mut line = String::new();
+                    let _ = std::io::stdin().read_line(&mut line);
+                    if !matches!(line.trim().to_lowercase().as_str(), "y" | "yes") {
+                        eprintln!("已取消，未執行。");
+                        std::process::exit(1);
+                    }
+                }
+                _ => {}
+            }
+            match mgr.call_raw(&cfg, tool, arguments) {
+                Ok(v) => println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default()),
+                Err(e) => {
+                    eprintln!("失敗：{}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+        _ => {
+            eprintln!("用法：meowse mcp list|test <name>|tools <name>|call <name> <tool> '<json>' [--yes]");
+            std::process::exit(2);
+        }
+    }
+}
+
+fn browser_cli(home: &std::path::Path, args: &[String]) {
+    let mgr = browser::BrowserManager::new(home.to_path_buf());
+    let print_result = |v: &serde_json::Value| {
+        println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+    };
+    let fail = |e: browser::BrowserError| -> ! {
+        eprintln!("失敗：{}", e.message);
+        eprintln!("修法：{}", e.hint);
+        std::process::exit(1);
+    };
+    match args.first().map(|s| s.as_str()) {
+        Some("status") | None => {
+            let v = mgr.status_json();
+            match v["browser"].as_object() {
+                Some(b) => println!(
+                    "瀏覽器：{} {}（{}）",
+                    b["kind"].as_str().unwrap_or(""),
+                    b["version"].as_str().unwrap_or(""),
+                    b["path"].as_str().unwrap_or("")
+                ),
+                None => println!("瀏覽器：找不到 Chrome/Edge（跑 `meowse doctor` 看修法）"),
+            }
+            println!(
+                "狀態：{}（headless={}，CDP port={}，profile={}）",
+                v["state"].as_str().unwrap_or("?"),
+                v["headless"],
+                v["port"],
+                v["profileDir"].as_str().unwrap_or("")
+            );
+            if let Some(tabs) = v["tabs"].as_array() {
+                for t in tabs {
+                    println!(
+                        "  {} {} — {}",
+                        if t["active"].as_bool().unwrap_or(false) { "*" } else { "-" },
+                        t["title"].as_str().unwrap_or(""),
+                        t["url"].as_str().unwrap_or("")
+                    );
+                }
+            }
+            if !v["lastError"].as_str().unwrap_or("").is_empty() {
+                println!("最近錯誤：{}（{}）", v["lastError"], v["lastHint"]);
+            }
+        }
+        Some("open") => {
+            let Some(url) = args.get(1).filter(|a| !a.starts_with("--")) else {
+                eprintln!("用法：meowse browser open <url> [--headless] [--yes]");
+                std::process::exit(2);
+            };
+            let headless = args.iter().any(|a| a == "--headless");
+            let yes = args.iter().any(|a| a == "--yes");
+            // per-site 權限：deny 擋、ask 在終端問（--yes 跳過）
+            let cfg = browser::load_config(home);
+            let (host, permission) =
+                browser::permission_for_url(&cfg, &browser::normalize_url(url));
+            match permission.as_str() {
+                "deny" => {
+                    eprintln!("網站 {} 權限為 deny，已阻擋。到 Meowse 瀏覽器分頁調整權限。", host);
+                    std::process::exit(1);
+                }
+                "ask" if !yes => {
+                    eprint!("首次造訪 {}，允許瀏覽器開啟？[y/N] ", host);
+                    let _ = std::io::stdout().flush();
+                    let mut line = String::new();
+                    let _ = std::io::stdin().read_line(&mut line);
+                    if !matches!(line.trim().to_lowercase().as_str(), "y" | "yes") {
+                        eprintln!("已取消，未開啟。");
+                        std::process::exit(1);
+                    }
+                }
+                _ => {}
+            }
+            if let Err(e) = mgr.start(Some(headless), "cli") {
+                fail(e);
+            }
+            match mgr.action("open", &serde_json::json!({"url": url}), "cli") {
+                Ok(v) => print_result(&v),
+                Err(e) => fail(e),
+            }
+        }
+        Some("extract") => match mgr.action("extract", &serde_json::json!({}), "cli") {
+            Ok(v) => print_result(&v),
+            Err(e) => fail(e),
+        },
+        Some("screenshot") => match mgr.action("screenshot", &serde_json::json!({}), "cli") {
+            Ok(v) => {
+                println!("截圖已存 Library：{}", v["path"].as_str().unwrap_or(""));
+                print_result(&v);
+            }
+            Err(e) => fail(e),
+        },
+        Some("close") => match mgr.stop("cli") {
+            Ok(v) => println!("{}", v["message"].as_str().unwrap_or("已關閉")),
+            Err(e) => fail(e),
+        },
+        _ => {
+            eprintln!("用法：meowse browser status|open <url> [--headless] [--yes]|extract|screenshot|close");
+            std::process::exit(2);
+        }
+    }
 }

@@ -6,7 +6,9 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::browser::{self, BrowserError, BrowserManager};
 use crate::http::{Request, Response};
+use crate::mcp::{self, McpError, McpManager};
 use crate::pi::{self, EventCb, HelpWaiters, PiInfo, Session};
 use crate::store::*;
 use crate::util;
@@ -37,6 +39,13 @@ pub struct App {
     sched_running: Mutex<Vec<String>>,
     /// v0.2：等待使用者回覆的核准/選擇/輸入卡（helpId -> 卡片內容）
     pending_helps: Mutex<HashMap<String, Value>>,
+    /// v0.3：公司內 MCP client + 核准等待者 + 本機 API base（給 Pi extension）
+    pub mcp: Arc<McpManager>,
+    /// v0.4：本機瀏覽器自動化（CDP 直連 Chrome/Edge）
+    pub browser: Arc<BrowserManager>,
+    /// 核准卡等待者（MCP ask / 瀏覽器 per-site / evaluate / upload / 接管共用）
+    gated_waiters: Mutex<HashMap<String, Sender<String>>>,
+    api_base: Mutex<String>,
 }
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -54,7 +63,7 @@ impl App {
         let pi_info = pi::find_pi(&store.db.config.pi_path);
         let demo = force_demo || !pi_info.found;
         let app = Arc::new(App {
-            home,
+            home: home.clone(),
             token,
             store: Mutex::new(store),
             sessions: Mutex::new(HashMap::new()),
@@ -67,6 +76,10 @@ impl App {
             demo,
             sched_running: Mutex::new(Vec::new()),
             pending_helps: Mutex::new(HashMap::new()),
+            mcp: Arc::new(McpManager::new(home.clone())),
+            browser: Arc::new(BrowserManager::new(home.clone())),
+            gated_waiters: Mutex::new(HashMap::new()),
+            api_base: Mutex::new(String::new()),
         });
         app.check_missed_schedules();
         app.refresh_models_async();
@@ -154,6 +167,315 @@ impl App {
         }
     }
 
+
+    pub fn set_api_base(&self, base: String) {
+        *self.api_base.lock().unwrap() = base;
+    }
+
+    fn pi_envs(&self, chat_id: &str, background: bool) -> Vec<(String, String)> {
+        vec![
+            ("MEOWSE_API".into(), self.api_base.lock().unwrap().clone()),
+            ("MEOWSE_TOKEN".into(), self.token.clone()),
+            ("MEOWSE_CHAT_ID".into(), chat_id.to_string()),
+            ("MEOWSE_BACKGROUND".into(), if background { "1".into() } else { "0".into() }),
+        ]
+    }
+
+    /// system prompt + MCP / 瀏覽器使用說明
+    fn prompt_with_mcp(&self) -> String {
+        let mut prompt = self.store.lock().unwrap().system_prompt();
+        if let Ok((servers, _)) = self.mcp.servers() {
+            let enabled: Vec<&str> = servers
+                .iter()
+                .filter(|s| s.enabled)
+                .map(|s| s.name.as_str())
+                .collect();
+            if !enabled.is_empty() {
+                prompt.push_str(&format!(
+                    "\n公司內 MCP：已啟用 server：{}。需要公司內系統資料/操作時，先用 mcp_list 確認工具與 inputSchema，再用 mcp_call 呼叫；不要捏造工具名。寫入類工具會跳核准卡，被拒絕就停下說明，不要重試。\n",
+                    enabled.join("、")
+                ));
+            }
+        }
+        prompt.push_str(
+            "\n本機瀏覽器：你有 browser_* 工具（browser_open/navigate/extract/screenshot/click/type/select/scroll/key/tabs/close/upload/evaluate），             驅動使用者自己的 Chrome/Edge（獨立 profile，登入狀態存本機）。需要看網站、查內網系統、填表時用它；先 browser_extract 看實際文字與元素 selector，             引用頁面內容要引實際擷取文字，不要捏造頁面內容；截圖存 Library，你看不到圖片內容，不要假裝看過。             邊界：絕不輸入密碼、驗證碼、信用卡——遇到登入/驗證/結帳頁，工具會停下跳「需要你幫忙」卡請使用者接管可見視窗，你等使用者完成後重新 extract 再繼續，不要繞過。             新網站首次造訪會跳權限卡（allow/ask/deny），被拒絕就停下說明，不要重試同一動作。上傳檔案每次都要使用者核准；下載會進 Library 並告知使用者。             evaluate 預設需核准且擋 cookie/localStorage/sessionStorage，不要試圖讀登入憑證。\n",
+        );
+        prompt
+    }
+
+    /// 跳「需要你幫忙」卡等使用者回覆（confirm 回 allow/deny；select 回選項文字；逾時/取消回 deny）
+    fn ask_help(&self, chat_id: &str, title: &str, message: &str, options: Option<Vec<&str>>) -> String {
+        let help_id = util::new_id("help");
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        self.gated_waiters.lock().unwrap().insert(help_id.clone(), tx);
+        let (method, opts) = match &options {
+            Some(o) => ("select", o.iter().map(|x| json!(x)).collect::<Vec<_>>()),
+            None => ("confirm", vec![]),
+        };
+        let help = json!({
+            "id": help_id, "chatId": chat_id, "method": method,
+            "title": title, "message": message,
+            "options": opts, "ts": util::now_ms(),
+        });
+        self.pending_helps.lock().unwrap().insert(help_id.clone(), help.clone());
+        self.broadcast(
+            if chat_id.is_empty() { "*" } else { chat_id },
+            json!({"type":"help","chatId":chat_id,"help":help}),
+        );
+        self.broadcast("*", json!({"type":"notify","message": title, "level":"warning"}));
+        let answer = rx.recv_timeout(Duration::from_secs(600)).unwrap_or_else(|_| "deny".into());
+        self.gated_waiters.lock().unwrap().remove(&help_id);
+        self.pending_helps.lock().unwrap().remove(&help_id);
+        answer
+    }
+
+    /// 瀏覽器動作（含權限閘門）：per-site allow/ask/deny、evaluate 模式、上傳必核准、
+    /// password/結帳接管卡。manual=true 為使用者在 UI 親自操作，跳過 per-site ask（deny 仍擋 agent，不擋本人）。
+    pub fn browser_action_gated(
+        self: &Arc<Self>,
+        action: &str,
+        params: Value,
+        chat_id: &str,
+        background: bool,
+        manual: bool,
+    ) -> Result<Value, BrowserError> {
+        let cfg = browser::load_config(&self.home);
+        // 目標 URL：導航類看參數，其餘看目前分頁
+        let target_url = match action {
+            "open" | "navigate" | "new_tab" => params["url"]
+                .as_str()
+                .map(|u| browser::normalize_url(u)),
+            _ => self.browser.current_url(),
+        };
+        let (host, permission) = match &target_url {
+            Some(u) => browser::permission_for_url(&cfg, u),
+            None => (String::new(), "allow".to_string()),
+        };
+        if !manual && permission == "deny" {
+            return Err(BrowserError::denied(format!(
+                "網站 {} 權限為 deny，已阻擋瀏覽器動作 {}",
+                host, action
+            )));
+        }
+        // evaluate / upload 有自己的核准規則（涵蓋 per-site ask，不重複跳卡）
+        let mut card_shown = false;
+        if !manual && action == "evaluate" {
+            match cfg.evaluate.as_str() {
+                "off" => {
+                    return Err(BrowserError::denied(
+                        "browser_evaluate 已停用（瀏覽器分頁 evaluate 設定為 off）".into(),
+                    ))
+                }
+                "allow" => {}
+                _ => {
+                    if background {
+                        return Err(BrowserError::denied(
+                            "browser_evaluate 需要核准，背景任務不能跳核准卡，已阻擋".into(),
+                        ));
+                    }
+                    let expr = params["expression"].as_str().unwrap_or("");
+                    let answer = self.ask_help(
+                        chat_id,
+                        "核准 browser_evaluate？",
+                        &format!(
+                            "agent 想在 {} 執行 JS（cookie/localStorage 已擋）：\n\n{}",
+                            if host.is_empty() { "目前頁面" } else { &host },
+                            expr.chars().take(600).collect::<String>()
+                        ),
+                        None,
+                    );
+                    card_shown = true;
+                    if answer != "allow" {
+                        return Err(BrowserError::denied("使用者未核准 evaluate，未執行".into()));
+                    }
+                }
+            }
+        }
+        if !manual && action == "upload" {
+            if background {
+                return Err(BrowserError::denied(
+                    "上傳檔案需要核准，背景任務不能跳核准卡，已阻擋".into(),
+                ));
+            }
+            let answer = self.ask_help(
+                chat_id,
+                "核准上傳檔案？",
+                &format!(
+                    "agent 想把本機檔案上傳到 {}：\n{}",
+                    if host.is_empty() { "目前頁面" } else { &host },
+                    params["path"].as_str().unwrap_or("")
+                ),
+                None,
+            );
+            card_shown = true;
+            if answer != "allow" {
+                return Err(BrowserError::denied("使用者未核准上傳，未執行".into()));
+            }
+        }
+        if !manual && !card_shown && permission == "ask" && !host.is_empty() {
+            if background {
+                return Err(BrowserError::denied(format!(
+                    "網站 {} 尚未授權（ask），背景任務不能跳核准卡，已阻擋",
+                    host
+                )));
+            }
+            let answer = self.ask_help(
+                chat_id,
+                &format!("允許瀏覽器造訪 {}？", host),
+                &format!(
+                    "agent 想對 {} 執行 {}。首次造訪新網站預設需要你同意；之後可在「瀏覽器」分頁改權限或撤銷。{}",
+                    host,
+                    action,
+                    target_url.as_deref().map(|u| format!("\n\n{}", browser::url_for_log(u))).unwrap_or_default()
+                ),
+                Some(vec!["允許這次", "永遠允許此網站", "拒絕"]),
+            );
+            match answer.as_str() {
+                "允許這次" => {}
+                "永遠允許此網站" => {
+                    let _ = self.browser.set_permission(&host, Some("allow"));
+                }
+                _ => {
+                    return Err(BrowserError::denied(format!(
+                        "使用者未允許造訪 {}，未執行",
+                        host
+                    )))
+                }
+            }
+        }
+        let source = if manual { "user" } else { "agent" };
+        match self.browser.action(action, &params, source) {
+            Ok(v) => {
+                if let Some(downloads) = v.get("downloads") {
+                    self.broadcast("*", json!({"type":"notify",
+                        "message": format!("瀏覽器下載完成進 Library：{}", downloads),
+                        "level":"info"}));
+                }
+                self.broadcast("*", json!({"type":"browser","action":action}));
+                Ok(v)
+            }
+            Err(e) if e.kind == "takeover" && !manual => {
+                if background {
+                    self.broadcast("*", json!({"type":"notify",
+                        "message": format!("瀏覽器需要你接管：{}", e.message),
+                        "level":"warning"}));
+                    return Err(e);
+                }
+                let answer = self.ask_help(
+                    chat_id,
+                    "🙋 需要你幫忙：請接管瀏覽器",
+                    &format!(
+                        "{}\n\n請切換到瀏覽器視窗自己完成（登入/驗證碼/付款 agent 不碰）。完成後按「允許」我再繼續；按「拒絕」就停在這裡。",
+                        e.message
+                    ),
+                    None,
+                );
+                if answer == "allow" {
+                    Ok(json!({"ok": true, "takeover": true,
+                              "message": "使用者已接管並表示完成。請先 browser_extract 重新確認頁面狀態（是否已登入/已完成），再決定下一步；不要假設已成功。"}))
+                } else {
+                    Err(e)
+                }
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// MCP 呼叫（含權限閘門）：deny 擋、ask 跳需要你幫忙卡等待、背景 ask 直接擋
+    pub fn mcp_call_gated(
+        self: &Arc<Self>,
+        server: &str,
+        tool: &str,
+        arguments: Value,
+        chat_id: &str,
+        background: bool,
+    ) -> Result<Value, McpError> {
+        let cfg = self.mcp.find(server)?;
+        if !cfg.enabled {
+            return Err(McpError {
+                kind: "disabled".into(),
+                message: format!("MCP server「{}」未啟用", server),
+                hint: "到 Skills/MCP 分頁啟用後再試。".into(),
+            });
+        }
+        if background && !cfg.allow_background {
+            return Err(McpError {
+                kind: "background_denied".into(),
+                message: format!("MCP server「{}」未開放背景排程使用", server),
+                hint: "在 MCP 管理頁開啟「背景排程可用」才允許排程/子代理呼叫。".into(),
+            });
+        }
+        let tools = self.mcp.tools(server, false)?;
+        let tool_def = tools
+            .iter()
+            .find(|t| t["name"].as_str() == Some(tool))
+            .cloned()
+            .ok_or_else(|| McpError {
+                kind: "not_found".into(),
+                message: format!("server「{}」沒有工具「{}」", server, tool),
+                hint: "先用 mcp_list 確認工具名，不要捏造。".into(),
+            })?;
+        let permission = tool_def["permission"].as_str().unwrap_or("ask").to_string();
+        match permission.as_str() {
+            "deny" => {
+                return Err(McpError {
+                    kind: "denied".into(),
+                    message: format!("工具 {}.{} 權限為 deny，已阻擋", server, tool),
+                    hint: "到 MCP 管理頁調整該工具權限。".into(),
+                })
+            }
+            "ask" => {
+                if background {
+                    return Err(McpError {
+                        kind: "background_denied".into(),
+                        message: format!(
+                            "工具 {}.{} 需要核准，背景任務不能跳核准卡，已阻擋",
+                            server, tool
+                        ),
+                        hint: "在主對話手動執行，或把該工具權限改為 allow（請評估風險）。".into(),
+                    });
+                }
+                let help_id = util::new_id("mcp-help");
+                let (tx, rx) = std::sync::mpsc::channel::<String>();
+                self.gated_waiters.lock().unwrap().insert(help_id.clone(), tx);
+                let args_preview: String =
+                    arguments.to_string().chars().take(500).collect();
+                let help = json!({
+                    "id": help_id, "chatId": chat_id, "method": "confirm",
+                    "title": format!("核准 MCP 工具 {}.{}？", server, tool),
+                    "message": format!("{}（{}）\n\n參數：{}",
+                        tool_def["description"].as_str().unwrap_or(""),
+                        if tool_def["readOnly"].as_bool().unwrap_or(false) { "唯讀" } else { "寫入類" },
+                        args_preview),
+                    "options": [], "ts": util::now_ms(),
+                });
+                self.pending_helps
+                    .lock()
+                    .unwrap()
+                    .insert(help_id.clone(), help.clone());
+                self.broadcast(
+                    if chat_id.is_empty() { "*" } else { chat_id },
+                    json!({"type":"help","chatId":chat_id,"help":help}),
+                );
+                self.broadcast("*", json!({"type":"notify",
+                    "message": format!("等待核准 MCP 工具 {}.{}", server, tool),
+                    "level":"warning"}));
+                let approved = rx.recv_timeout(Duration::from_secs(600)).map(|v| v == "allow").unwrap_or(false);
+                self.gated_waiters.lock().unwrap().remove(&help_id);
+                self.pending_helps.lock().unwrap().remove(&help_id);
+                if !approved {
+                    return Err(McpError {
+                        kind: "denied".into(),
+                        message: format!("使用者未核准 {}.{}，未執行", server, tool),
+                        hint: "不要重試同一呼叫；先向使用者說明再決定下一步。".into(),
+                    });
+                }
+            }
+            _ => {}
+        }
+        self.mcp.call_raw(&cfg, tool, arguments)
+    }
+
     fn ensure_session(self: &Arc<Self>, chat_id: &str) -> Result<Arc<Session>, String> {
         if let Some(s) = self.sessions.lock().unwrap().get(chat_id) {
             return Ok(s.clone());
@@ -165,8 +487,8 @@ impl App {
             Session::spawn_demo(cb, self.help_waiters.clone())
         } else {
             let path = self.pi_info.lock().unwrap().path.clone();
-            let prompt = self.store.lock().unwrap().system_prompt();
-            Session::spawn_pi(&path, &self.home, &prompt, cb)?
+            let prompt = self.prompt_with_mcp();
+            Session::spawn_pi_env(&path, &self.home, &prompt, cb, &self.pi_envs(chat_id, false))?
         };
         let session = Arc::new(session);
         self.sessions
@@ -426,6 +748,16 @@ impl App {
 
     /// 一次性任務（排程/子代理/CLI ask）：獨立 session，核准卡自動取消並記錄
     pub fn run_oneshot(self: &Arc<Self>, task: &str, mode: &str) -> Result<(String, Vec<Step>), String> {
+        self.run_oneshot_ctx(task, mode, true, "")
+    }
+
+    pub fn run_oneshot_ctx(
+        self: &Arc<Self>,
+        task: &str,
+        mode: &str,
+        background: bool,
+        chat_id: &str,
+    ) -> Result<(String, Vec<Step>), String> {
         #[derive(Default)]
         struct Collect {
             text: String,
@@ -509,8 +841,14 @@ impl App {
             Arc::new(Session::spawn_demo(cb, self.help_waiters.clone()))
         } else {
             let path = self.pi_info.lock().unwrap().path.clone();
-            let prompt = self.store.lock().unwrap().system_prompt();
-            Arc::new(Session::spawn_pi(&path, &self.home, &prompt, cb)?)
+            let prompt = self.prompt_with_mcp();
+            Arc::new(Session::spawn_pi_env(
+                &path,
+                &self.home,
+                &prompt,
+                cb,
+                &self.pi_envs(chat_id, background),
+            )?)
         };
         *holder.lock().unwrap() = Some(session.clone());
         let (provider, model_id, _name, _reason) = self.resolve_model(mode, task);
@@ -984,6 +1322,20 @@ impl App {
                     resp["value"] = json!(v);
                 }
                 self.pending_helps.lock().unwrap().remove(help_id);
+                // v0.3 MCP 核准 waiter 優先
+                if let Some(tx) = self.gated_waiters.lock().unwrap().remove(help_id) {
+                    let answer = if body["cancelled"].as_bool() == Some(true) {
+                        "deny".to_string()
+                    } else if let Some(v) = body["value"].as_str() {
+                        v.to_string()
+                    } else if body["confirmed"].as_bool().unwrap_or(false) {
+                        "allow".to_string()
+                    } else {
+                        "deny".to_string()
+                    };
+                    let _ = tx.send(answer);
+                    return ok(json!({"ok":true}));
+                }
                 // DEMO waiter 優先
                 if let Some(tx) = self.help_waiters.lock().unwrap().remove(help_id) {
                     let _ = tx.send(resp);
@@ -1072,6 +1424,12 @@ impl App {
                     "unreadInbox": unread,
                     "pendingApprovals": self.pending_helps.lock().unwrap().len(),
                     "pendingHelps": self.pending_helps.lock().unwrap().values().cloned().collect::<Vec<_>>(),
+                    "mcp": self.mcp.doctor_json(false),
+                    "mcpExtensionInstalled": util::user_home()
+                        .join(".pi/agent/extensions/meowse-mcp.ts").exists(),
+                    "browser": self.browser.doctor_json(),
+                    "browserExtensionInstalled": util::user_home()
+                        .join(".pi/agent/extensions/meowse-browser.ts").exists(),
                 }))
             }
             ("POST", ["api", "feed", "generate"]) => {
@@ -1408,6 +1766,133 @@ impl App {
                 }
                 ok(json!(self.store.lock().unwrap().memory_search(&q)))
             }
+
+            // ---------- v0.3 公司內 MCP ----------
+            ("GET", ["api", "mcp"]) => ok(self.mcp.list_json()),
+            ("PUT", ["api", "mcp"]) | ("POST", ["api", "mcp"]) => {
+                let Some(list) = body["servers"].as_array() else {
+                    return err("格式錯誤：需要 {servers:[...]}");
+                };
+                let (old, _) = self.mcp.servers().unwrap_or_default();
+                let servers = mcp::servers_from_ui(list, &old);
+                // 名稱重複檢查
+                let mut names: Vec<&str> = servers.iter().map(|x| x.name.as_str()).collect();
+                names.sort();
+                if names.windows(2).any(|w| w[0] == w[1]) {
+                    return err("MCP server 名稱不可重複");
+                }
+                match mcp::save_config(&self.home, &servers) {
+                    Ok(()) => {
+                        self.mcp.invalidate();
+                        ok(self.mcp.list_json())
+                    }
+                    Err(e) => err(&e),
+                }
+            }
+            ("POST", ["api", "mcp", "test"]) => {
+                let name = body["name"].as_str().unwrap_or("");
+                if name.is_empty() {
+                    err("需要 server 名稱")
+                } else {
+                    ok(self.mcp.test(name))
+                }
+            }
+            ("GET", ["api", "mcp", "tools"]) => {
+                match req.query.get("server") {
+                    Some(name) if !name.is_empty() => match self.mcp.tools(name, false) {
+                        Ok(tools) => ok(json!({"servers": [{
+                            "server": name, "tools": tools,
+                        }]})),
+                        Err(e) => Response::json(400, &e.to_json()),
+                    },
+                    _ => ok(self.mcp.all_tools()),
+                }
+            }
+            ("POST", ["api", "mcp", "call"]) => {
+                let server = body["server"].as_str().unwrap_or("").to_string();
+                let tool = body["tool"].as_str().unwrap_or("").to_string();
+                let arguments = body.get("arguments").cloned().unwrap_or(json!({}));
+                let chat_id = body["chatId"].as_str().unwrap_or("").to_string();
+                let background = body["background"].as_bool().unwrap_or(false);
+                if server.is_empty() || tool.is_empty() {
+                    err("需要 server 與 tool")
+                } else {
+                    match self.mcp_call_gated(&server, &tool, arguments, &chat_id, background) {
+                        Ok(v) => ok(v),
+                        Err(e) => {
+                            let status = if e.kind == "denied" || e.kind == "background_denied" {
+                                403
+                            } else {
+                                400
+                            };
+                            Response::json(status, &e.to_json())
+                        }
+                    }
+                }
+            }
+            ("DELETE", ["api", "mcp", "servers", name]) => {
+                let (old, _) = self.mcp.servers().unwrap_or_default();
+                let servers: Vec<_> = old.into_iter().filter(|x| &x.name != name).collect();
+                match mcp::save_config(&self.home, &servers) {
+                    Ok(()) => {
+                        self.mcp.invalidate();
+                        ok(self.mcp.list_json())
+                    }
+                    Err(e) => err(&e),
+                }
+            }
+            // ---------- v0.4 本機瀏覽器 ----------
+            ("GET", ["api", "browser"]) => ok(self.browser.status_json()),
+            ("POST", ["api", "browser", "start"]) => {
+                match self.browser.start(body["headless"].as_bool(), "user") {
+                    Ok(v) => ok(v),
+                    Err(e) => Response::json(400, &e.to_json()),
+                }
+            }
+            ("POST", ["api", "browser", "stop"]) => {
+                match self.browser.stop("user") {
+                    Ok(v) => ok(v),
+                    Err(e) => Response::json(400, &e.to_json()),
+                }
+            }
+            ("POST", ["api", "browser", "action"]) => {
+                let action = body["action"].as_str().unwrap_or("").to_string();
+                if action.is_empty() {
+                    err("需要 action")
+                } else {
+                    let params = body.get("params").cloned().unwrap_or(json!({}));
+                    let chat_id = body["chatId"].as_str().unwrap_or("").to_string();
+                    let background = body["background"].as_bool().unwrap_or(false);
+                    let manual = body["manual"].as_bool().unwrap_or(false);
+                    match self.browser_action_gated(&action, params, &chat_id, background, manual) {
+                        Ok(v) => ok(v),
+                        Err(e) => {
+                            let status = if e.kind == "denied" || e.kind == "takeover" {
+                                403
+                            } else {
+                                400
+                            };
+                            Response::json(status, &e.to_json())
+                        }
+                    }
+                }
+            }
+            ("PUT", ["api", "browser", "permissions"])
+            | ("POST", ["api", "browser", "permissions"]) => {
+                let host = body["host"].as_str().unwrap_or("");
+                let permission = body["permission"].as_str();
+                match self.browser.set_permission(host, permission) {
+                    Ok(v) => ok(v),
+                    Err(e) => Response::json(400, &e.to_json()),
+                }
+            }
+            ("PUT", ["api", "browser", "config"])
+            | ("POST", ["api", "browser", "config"]) => {
+                match self.browser.update_config(&body) {
+                    Ok(v) => ok(v),
+                    Err(e) => Response::json(400, &e.to_json()),
+                }
+            }
             // ---------- Skills / Connectors / 設定 ----------
             ("GET", ["api", "skills"]) => ok(json!(self.list_skills())),
             ("GET", ["api", "connectors"]) => {
@@ -1705,10 +2190,23 @@ impl App {
                 memory.insert(rel, json!(c));
             }
         }
+        // v0.3：MCP 設定只匯出遮罩版（密鑰不進備份）；匯入時不還原 mcp.json
+        let mut db_value = serde_json::to_value(&store.db).map_err(|e| e.to_string())?;
+        if let Some(conns) = db_value.get_mut("connectors") {
+            *conns = mask_value(conns);
+        }
         let v = json!({
             "app": "meowse", "version": VERSION, "exportedAt": util::now_ms(),
-            "db": serde_json::to_value(&store.db).map_err(|e| e.to_string())?,
+            "db": db_value,
             "memory": memory,
+            "mcp": self.mcp.list_json(),
+            "mcpNote": "MCP 設定為遮罩版，密鑰未匯出；匯入不會還原 mcp.json，請在新機器重新填寫或用 $VAR 引用。",
+            "browser": {
+                "sites": browser::load_config(&self.home).sites,
+                "evaluate": browser::load_config(&self.home).evaluate,
+                "headless": browser::load_config(&self.home).headless,
+            },
+            "browserNote": "只匯出 per-site 權限與 evaluate/headless 設定；瀏覽器 profile 與登入狀態不匯出（留在本機 browser-profile）。",
         });
         serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
     }
@@ -1729,6 +2227,24 @@ impl App {
             let mut store = self.store.lock().unwrap();
             store.db = db;
             store.save();
+        }
+        if let Some(b) = v.get("browser") {
+            let mut cfg = browser::load_config(&self.home);
+            if let Some(sites) = b["sites"].as_object() {
+                cfg.sites = sites
+                    .iter()
+                    .filter_map(|(k, val)| val.as_str().map(|p| (k.clone(), p.to_string())))
+                    .collect();
+            }
+            if let Some(e) = b["evaluate"].as_str() {
+                if ["ask", "off", "allow"].contains(&e) {
+                    cfg.evaluate = e.to_string();
+                }
+            }
+            if let Some(h) = b["headless"].as_bool() {
+                cfg.headless = h;
+            }
+            let _ = browser::save_config(&self.home, &cfg);
         }
         if let Some(memory) = v["memory"].as_object() {
             let store = self.store.lock().unwrap();

@@ -1,10 +1,10 @@
-# Meowse（喵斯）v0.2.0
+# Meowse（喵斯）v0.4.0
 
 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本地個人助理：單一執行檔、Linux + Windows、免安裝、local-first、資料只存本機。名字 = Muse + meow。
 
 底層 agent 是 Pi 正式 RPC 模式（`pi --mode rpc`，JSONL over stdin/stdout）。Meowse 負責 UI、記憶、目標、排程、子代理、成果庫、核准卡與模型路由；模型推理與工具執行由 Pi 負責。
 
-> 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。
+> 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
 
 ## v0.2.0 UI/UX 對齊改版
 
@@ -19,6 +19,28 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 - **Onboarding**：首次選助理名字／頭像／個性／主題、偵測 Pi 與模型 pattern；找不到 Pi 明確橫幅＋修法＋標示 DEMO。
 - **細節**：Cmd/Ctrl+K 跨對話搜尋（後端 `/api/search`，點結果跳到訊息）、Cmd/Ctrl+N 新對話、Esc 關閉、toast、loading skeleton、繁中空狀態、aria-label／focus、prefers-reduced-motion。
 - **新 API**：`GET /api/overview`、`GET /api/search`、`GET/PUT /api/identity`、`POST /api/chats/:id/messages/:msgId/reaction`、`PUT /api/chats/:id/draft`、`POST /api/inbox/read-all`、`GET /api/doctor`、`POST /api/feed/generate`；舊 data.json 自動補新欄位（身分／反應／草稿／主對話標記）。
+
+## v0.3.0 公司內 MCP
+
+MCP 只連**公司內網／本機** server（內網 GitLab、Jira Data Center、檔案系統、資料庫唯讀等），不做外部雲端 connectors／OAuth 目錄。支援 stdio 本機程序與 streamable HTTP 內網 endpoint，`protocolVersion 2025-03-26` 握手，只做 tools（resources／prompts 未支援）。
+
+- **UI**：「Skills/MCP」頁管理 server 卡片（狀態、啟用、背景排程可用、測試連線、刪除）、編輯表單、範本（只填形狀、預設停用，placeholder 須改成公司實際位址）、工具清單（唯讀／可寫徽章、權限 select、inputSchema、試呼叫）。
+- **設定檔**：`~/.meowse/mcp.json`（Windows `%APPDATA%\Meowse\mcp.json`），`mcpServers` 格式；密鑰用 `$VAR` 引用環境變數，不寫明文、不進匯出備份。
+- **權限**：唯讀工具預設 `allow`、可寫預設 `ask`（跳「需要你幫忙」卡）、可設 `deny`；背景排程預設不可用（`allowBackground` 逐台開），`ask` 在背景直接擋下。
+- **Agent／CLI**：`meowse install-extension` 後 Pi 多了 `mcp_list`／`mcp_call` 工具；CLI 有 `meowse mcp list|test|tools|call`，`meowse doctor` 含 MCP 狀態段。
+- ⚠️ **HTTPS 限制**：v0.3 手寫 HTTP client 不支援 TLS，只能連 `http://` 內網；`https://` endpoint 請用 stdio 包裝或等後續版本。詳見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)。
+
+## v0.4.0 本機瀏覽器自動化
+
+CDP 直連你自己的 Chrome/Edge（不用 Playwright/Puppeteer，公司離線可用），
+WebSocket client 手寫、無新依賴。登入狀態存獨立 profile
+（`~/.meowse/browser-profile`，Windows `%APPDATA%\Meowse\browser-profile`），不碰日常 profile。
+
+- **UI**：「瀏覽器」分頁看狀態（未啟動/執行中/錯誤+修法）、啟動/停止、headed/headless 切換、分頁列表（切換/關閉）、網址列、截圖預覽、per-site 權限（allow/ask/deny 可撤銷）、最近動作紀錄。
+- **Agent**：`meowse install-extension` 後 Pi 多了 `browser_open/navigate/extract/screenshot/click/type/select/scroll/key/tabs/close/upload/evaluate` 工具；權限閘門在 Meowse 端，首次新網站跳卡問你。
+- **安全邊界**：agent 絕不輸入密碼/驗證碼/信用卡——password 欄位或結帳頁停下跳「需要你幫忙」卡請你接管可見視窗；evaluate 預設 ask 且擋 cookie/localStorage/sessionStorage；上傳必核准；下載進 Library 並告知；CDP 只連 localhost（attach 非 localhost 拒絕）。
+- **CLI**：`meowse browser status|open <url> [--headless]|extract|screenshot|close`，`meowse doctor` 含瀏覽器段（路徑/版本/CDP 狀態）。
+- 誠實限制：無 CAPTCHA 代解、無雲端同步、網站可能擋自動化、agent 看不到截圖內容。詳見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
 
 ## 快速開始
 
@@ -46,10 +68,12 @@ meowse-windows-x86_64.exe doctor
 | `meowse doctor` | 檢查 Pi 路徑/版本/可用模型/路由結果/資料目錄/埠/extension |
 | `meowse ask "問題" [--deep\|--fast]` | 一次性 prompt，輸出到終端 |
 | `meowse export [路徑]` / `meowse import <路徑>` | 備份匯出/還原（含記憶、目標、排程、對話） |
-| `meowse install-extension` | 安裝核准閘門 extension 到 `~/.pi/agent/extensions/` |
+| `meowse install-extension` | 安裝核准閘門＋MCP（`mcp_list`／`mcp_call`）＋瀏覽器（`browser_*`）extension 到 `~/.pi/agent/extensions/` |
+| `meowse browser status` / `open <url> [--headless]` / `extract` / `screenshot` / `close` | 本機瀏覽器自動化（CDP 直連 Chrome/Edge，獨立 profile） |
+| `meowse mcp list` / `test <name>` / `tools <name>` / `call <name> <tool> '<json>'` | 公司內 MCP 管理與呼叫（遵守 allow/ask/deny 權限） |
 | `meowse --version` | 版本 |
 
-環境變數：`MEOWSE_HOME`（資料目錄）、`MEOWSE_PI`（pi 完整路徑）、`MEOWSE_PORT`、`MEOWSE_TOKEN`、`MEOWSE_DEMO=1`。
+環境變數：`MEOWSE_HOME`（資料目錄）、`MEOWSE_PI`（pi 完整路徑）、`MEOWSE_PORT`、`MEOWSE_TOKEN`、`MEOWSE_DEMO=1`、`MEOWSE_BROWSER`（Chrome/Edge 執行檔路徑）。
 
 ## 模型設定（Opus 5.5 / Sonnet 5.5）
 
@@ -69,6 +93,8 @@ Meowse 不發明 provider model ID。啟動時用 Pi RPC `get_available_models` 
 - `SOUL.md` / `USER.md` / `MEMORY.md` / `AGENTS.md` + `memory/`（每日筆記、people/、groups/）：啟動 session 時以 `--append-system-prompt` 注入；UI 可看/編輯/搜尋
 - `workspace/spaces/`、`workspace/library/`：agent 交付物（HTML/Markdown/檔案），UI 內預覽/下載
 - `skills/`：內建 5 個 skill 範本（晨報、週報、檔案整理、網頁研究、記憶整理），可自行修改/新增
+- `mcp.json`：公司內 MCP server 設定（密鑰以 `$VAR` 引用，不進匯出備份；見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)）
+- `browser.json`：per-site 權限/evaluate/headless/attach 設定；`browser-profile/`：瀏覽器獨立 profile（登入狀態只存這裡，不進匯出備份）；`browser-activity.jsonl`：瀏覽器動作紀錄
 - `pi-sessions/`：Pi session 檔
 
 ## 功能對照表
@@ -83,7 +109,8 @@ Meowse 不發明 provider model ID。啟動時用 Pi RPC `get_available_models` 
 | 子代理 | 背景 spawn 獨立 Pi session、平行執行、狀態板、結果回主對話 + Inbox | ✅ 已實作，fake-pi 驗證路徑 |
 | Spaces/成果庫 | workspace/spaces + library，UI 列表/iframe sandbox 預覽/下載 | ✅ 已實作 |
 | Feed 與 Ideas | Feed 單位手動/排程產生；Ideas 執行（變子代理任務）/略過 | ✅ 已實作 |
-| Skills/Connectors | 掃描 Pi skills 目錄 + `~/.meowse/skills` 列表；5 個內建範本；connector 設定框架（MCP 範本，誠實標示未連接） | ⚠️ Skills 列表 ✅；Connectors 僅設定框架，尚未真的接 MCP |
+| Skills／公司內 MCP | 掃描 Pi skills 目錄 + `~/.meowse/skills` 列表、5 個內建範本；MCP 真連公司內網／本機 server（stdio＋streamable HTTP、tools/list+call、allow/ask/deny 權限、背景開關、UI 管理＋範本＋試呼叫、CLI＋doctor） | ✅ v0.3 公司內 MCP 真連；外部雲端 connectors／OAuth 目錄刻意不做；HTTPS（TLS）與 resources/prompts 未支援，見 docs/mcp.zh-TW.md |
+| 本機瀏覽器 | CDP 直連 Chrome/Edge（手寫 WebSocket、獨立 profile、headed 接管、per-site allow/ask/deny、password/結帳停下跳卡、evaluate 擋 cookie/storage、上傳核准、下載進 Library、UI 分頁＋CLI＋doctor） | ✅ v0.4 headless Chrome 真測 E2E；無 CAPTCHA 代解/雲端同步，見 docs/browser.zh-TW.md |
 | 核准與安全 | Pi extension 攔截危險 bash/敏感寫檔 → extension UI confirm 核准卡；localhost + 隨機 token；密鑰欄位遮罩、不進記憶/日誌 | ⚠️ extension 已附、核准卡流程 fake-pi 驗證；真 Pi 上 extension 攔截未實機驗證 |
 | 成本與 token | Pi usage 累計每對話/每日 token 與成本（無 cost 欄位標示未知）、context 用量條、compact 按鈕、路由紀錄；步驟摺疊 masking | ✅ 已實作 |
 | 語音 | Web Speech API STT 輸入 + TTS 朗讀，不支援時隱藏/標示 | ⚠️ 已實作，依瀏覽器支援，未實機驗證 |
@@ -119,7 +146,9 @@ cargo build --release --target x86_64-pc-windows-gnu   # 需 mingw-w64 linker
 
 沒有 Pi 也能測：`tools/fake-pi.py` 是 Pi RPC 模擬器（串流/tool 事件/confirm 核准/U+2028 framing），`MEOWSE_PI=/path/to/fake-pi-wrapper meowse` 即可跑完整流程。
 
-## 誠實未驗證清單（v0.2.0）
+## 誠實未驗證清單（v0.4.0）
+
+v0.4.0 已驗證（本機 headless Chrome for Testing 真測）：CDP 啟動→開本機測試頁→extract（元素/敏感欄位/console）→click→type→select/scroll/key→screenshot PNG 存 Library→password 觸發接管卡→per-site ask/deny 擋下與允許這次→evaluate 擋 cookie/off→結帳頁 click 停下→下載進 Library→分頁開/關→停止；WebSocket frame 編解碼（masking/fragmentation/ping-pong）、權限判定、password 偵測單元測試；`cargo test` 全過。未驗證：Windows Edge 實機、真 Pi extension、公司內網網站、真實登入接管流程（headed 視窗互動）。
 
 v0.1.0 已完成並驗證（本機）：Linux release build、Windows 交叉編譯出 exe（PE32+）、`cargo test` 全過（framing U+2028、模型匹配、cron、記憶搜尋、HTTP API、fake-pi 串流+tool+confirm 往返）、DEMO 模式與 fake-pi 模式 HTTP/SSE E2E、doctor/ask/export CLI。
 
@@ -132,7 +161,8 @@ v0.2.0 已驗證（本機）：`cargo test` 全過（新增反應 toggle、跨�
 - 語音 STT/TTS（依瀏覽器）、排程長時間運行、圖片附件送真模型
 
 未做（含原因）：
-- Connectors 真連接（MCP client）：v0.1 先給設定框架，避免假裝已連；後續版本接
+- 外部雲端 connectors／OAuth 目錄：刻意不做，MCP 只連公司內網／本機（v0.3 已真連，見上）
+- MCP resources／prompts、HTTPS（TLS）transport：v0.3 未支援，https 內網請用 stdio 包裝
 - 手機 app / 雲端同步 / Meta 帳號整合：本地架構做不到，見對照表
 - Linux binary 為 glibc 動態連結（需相對新的 glibc）；musl 靜態版可由 CI 或 `cargo build --target x86_64-unknown-linux-musl` 產出
 

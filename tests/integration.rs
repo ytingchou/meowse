@@ -218,7 +218,7 @@ fn v02_api_flow() {
     assert_eq!(status, 400);
     let (_, v) = http_req(port, "GET", "/api/status", "test-token", None);
     assert_eq!(v["identity"]["assistantName"], "小喵");
-    assert_eq!(v["version"], "0.2.0");
+    assert_eq!(v["version"], "0.4.0");
 
     // 主對話 + 訊息 + 草稿 + 反應 + 跨對話搜尋
     let (_, chat) = http_req(port, "POST", "/api/chats", "test-token",
@@ -284,7 +284,7 @@ fn v02_api_flow() {
     let (status, v) = http_req(port, "GET", "/api/doctor", "test-token", None);
     assert_eq!(status, 200);
     assert_eq!(v["demo"], true);
-    assert_eq!(v["version"], "0.2.0");
+    assert_eq!(v["version"], "0.4.0");
 
     // Feed 背景產生（DEMO echo）+ Inbox 全部標已讀
     let (status, _) = http_req(port, "POST", "/api/feed/generate", "test-token",
@@ -315,4 +315,125 @@ fn v02_api_flow() {
     assert_eq!(v["unread"], 0);
 
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn mcp_api_approval_flow() {
+    let _guard = SERIAL.lock().unwrap();
+    let home = temp_home("mcp");
+    // 寫入 fake MCP 設定（stdio，啟用；create_issue 預設 ask）
+    let fake = format!("{}/tools/fake-mcp.py", env!("CARGO_MANIFEST_DIR"));
+    std::fs::write(
+        home.join("mcp.json"),
+        json!({"mcpServers": {"fake": {
+            "command": "python3", "args": [fake, "stdio"],
+            "enabled": true, "allowBackground": false, "timeoutSecs": 10
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let app = App::new(home.clone(), "test-token".into(), true);
+    let port = start_server(app);
+
+    // 列表 + 測試連線
+    let (status, v) = http_req(port, "GET", "/api/mcp", "test-token", None);
+    assert_eq!(status, 200);
+    assert_eq!(v["servers"][0]["name"], "fake");
+    let (status, v) = http_req(
+        port, "POST", "/api/mcp/test", "test-token", Some(json!({"name": "fake"})),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(v["ok"], true, "mcp test: {}", v);
+    assert_eq!(v["tools"].as_array().unwrap().len(), 3);
+
+    // 讀工具直接成功
+    let (status, v) = http_req(
+        port, "POST", "/api/mcp/call", "test-token",
+        Some(json!({"server":"fake","tool":"search_issues","arguments":{"query":"bug"}})),
+    );
+    assert_eq!(status, 200, "read call: {}", v);
+    assert_eq!(v["ok"], true);
+
+    // 背景呼叫未開放 -> 403
+    let (status, v) = http_req(
+        port, "POST", "/api/mcp/call", "test-token",
+        Some(json!({"server":"fake","tool":"search_issues","arguments":{"query":"x"},"background":true})),
+    );
+    assert_eq!(status, 403, "background: {}", v);
+    assert_eq!(v["errorKind"], "background_denied");
+
+    // 寫工具 ask：背景 thread 呼叫，主 thread 從 doctor 拿 pending help 後核准
+    let caller = std::thread::spawn(move || {
+        http_req(
+            port, "POST", "/api/mcp/call", "test-token",
+            Some(json!({"server":"fake","tool":"create_issue","arguments":{"title":"新問題"},"chatId":"chat-x"})),
+        )
+    });
+    let mut help_id = String::new();
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(200));
+        let (_, d) = http_req(port, "GET", "/api/doctor", "test-token", None);
+        if let Some(h) = d["pendingHelps"].as_array().and_then(|a| a.first()) {
+            help_id = h["id"].as_str().unwrap_or("").to_string();
+            if !help_id.is_empty() {
+                break;
+            }
+        }
+    }
+    assert!(!help_id.is_empty(), "寫工具應跳核准卡");
+    let (status, _) = http_req(
+        port, "POST", "/api/help", "test-token",
+        Some(json!({"chatId":"chat-x","helpId":help_id,"confirmed":true})),
+    );
+    assert_eq!(status, 200);
+    let (status, v) = caller.join().unwrap();
+    assert_eq!(status, 200, "approved write: {}", v);
+    assert_eq!(v["ok"], true);
+
+    // 拒絕路徑：再呼叫一次寫工具，這次拒絕 -> 403 且不執行
+    let caller2 = std::thread::spawn(move || {
+        http_req(
+            port, "POST", "/api/mcp/call", "test-token",
+            Some(json!({"server":"fake","tool":"create_issue","arguments":{"title":"不該建立"},"chatId":"chat-x"})),
+        )
+    });
+    let mut help_id2 = String::new();
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(200));
+        let (_, d) = http_req(port, "GET", "/api/doctor", "test-token", None);
+        if let Some(h) = d["pendingHelps"].as_array().and_then(|a| a.first()) {
+            help_id2 = h["id"].as_str().unwrap_or("").to_string();
+            if !help_id2.is_empty() {
+                break;
+            }
+        }
+    }
+    assert!(!help_id2.is_empty());
+    let _ = http_req(
+        port, "POST", "/api/help", "test-token",
+        Some(json!({"chatId":"chat-x","helpId":help_id2,"confirmed":false})),
+    );
+    let (status, v) = caller2.join().unwrap();
+    assert_eq!(status, 403, "rejected write: {}", v);
+    assert_eq!(v["errorKind"], "denied");
+
+    // deny 權限：PUT 設定把 search_issues 設 deny 後呼叫被擋
+    let (_, cur) = http_req(port, "GET", "/api/mcp", "test-token", None);
+    let mut servers = cur["servers"].as_array().unwrap().clone();
+    servers[0]["toolPermissions"] = json!({"search_issues": "deny"});
+    let (status, _) = http_req(
+        port, "PUT", "/api/mcp", "test-token", Some(json!({"servers": servers})),
+    );
+    assert_eq!(status, 200);
+    let (status, v) = http_req(
+        port, "POST", "/api/mcp/call", "test-token",
+        Some(json!({"server":"fake","tool":"search_issues","arguments":{"query":"x"}})),
+    );
+    assert_eq!(status, 403, "deny: {}", v);
+    assert_eq!(v["errorKind"], "denied");
+
+    // 匯出備份不含明文密鑰（此設定無密鑰，至少確認 mcp 段存在且有遮罩說明）
+    let (status, v) = http_req(port, "POST", "/api/export", "test-token", Some(json!({})));
+    assert_eq!(status, 200);
+    assert!(v["content"].as_str().unwrap().contains("mcpNote"));
 }

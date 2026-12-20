@@ -187,6 +187,17 @@ home: &Path,
 system_prompt: &str,
 cb: EventCb,
 ) -> Result<Session, String> {
+Self::spawn_pi_env(pi_path, home, system_prompt, cb, &[])
+}
+
+/// spawn_pi + 額外環境變數（Meowse MCP extension 用 MEOWSE_API/TOKEN/CHAT_ID）
+pub fn spawn_pi_env(
+pi_path: &str,
+home: &Path,
+system_prompt: &str,
+cb: EventCb,
+envs: &[(String, String)],
+) -> Result<Session, String> {
 let _ = std::fs::create_dir_all(home.join("workspace"));
 let _ = std::fs::create_dir_all(home.join("pi-sessions"));
 let mut cmd = Command::new(pi_path);
@@ -200,6 +211,9 @@ cmd.arg("--mode")
 .stdin(Stdio::piped())
 .stdout(Stdio::piped())
 .stderr(Stdio::piped());
+for (k, v) in envs {
+cmd.env(k, v);
+}
 let mut child = cmd
 .spawn()
 .map_err(|e| format!("啟動 Pi 失敗（{}）：{}", pi_path, e))?;

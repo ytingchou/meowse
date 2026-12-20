@@ -210,6 +210,17 @@ details.steps summary{cursor:pointer;color:var(--muted)}
 .search-hit:hover,.search-hit.sel{background:var(--panel2)}
 .search-hit .sn{font-size:13.5px;color:var(--muted)}
 iframe.preview{width:100%;height:60dvh;border:1px solid var(--line);border-radius:12px;background:#fff}
+/* ---------- MCP ---------- */
+.mcp-tools{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.mcp-tool{border:1px solid var(--line);border-radius:12px;padding:11px 13px;margin-bottom:9px;background:var(--panel2)}
+.mcp-tool h4{margin:0;font-size:14.5px;word-break:break-all}
+.mcp-tool select{width:auto;padding:4px 7px;font-size:13px}
+.mcp-tool details{margin-top:7px}.mcp-tool summary{cursor:pointer;color:var(--muted);font-size:13px}
+.mono,textarea.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px}
+.mcp-result{display:none;background:var(--code-bg);border:1px solid var(--line);border-radius:10px;
+ padding:9px 11px;margin-top:8px;max-height:320px;overflow:auto;font-size:12.5px}
+.mcp-result.show{display:block}
+.field-hint{display:block;color:var(--muted);font-size:12px;margin-top:3px}
 /* ---------- mobile bottom nav ---------- */
 #bottomNav{display:none}
 @media(max-width:860px){
@@ -387,13 +398,34 @@ iframe.preview{width:100%;height:60dvh;border:1px solid var(--line);border-radiu
     <div><button class="btn primary">派出子代理</button></div></form>
    <div id="subList"></div></div></section>
 
-  <section class="view" id="view-skills"><div class="inner"><h2>🧩 Skills 與 Connectors</h2>
+  <section class="view" id="view-skills"><div class="inner"><h2>🧩 Skills 與公司內 MCP</h2>
    <h3>Skills</h3><div id="skillList"></div>
-   <h3 style="margin-top:22px">Connectors</h3>
-   <p class="muted small">狀態由後端誠實回報；未連接就是未連接，不會假裝可用。修改後按「儲存 Connectors」。</p>
-   <div id="connList"></div>
-   <div class="row"><button class="btn" id="connAddBtn">＋ 新增 Connector</button>
-   <button class="btn primary" id="connSaveBtn">儲存 Connectors</button></div>
+   <h3 style="margin-top:22px">🏢 公司內 MCP</h3>
+   <p class="muted small">只連公司內網／本機的 MCP server，不做外部雲端 connectors／OAuth 目錄。
+    狀態由後端誠實回報；未測試就是未測試，不會假裝已連。密鑰請用 <code>$VAR</code> 引用環境變數，
+    不要把明文 token 寫進設定。修改後按「儲存全部」；「測試連線」與「試呼叫」會先儲存全部設定再執行。</p>
+   <div id="mcpMeta" class="small" style="margin-bottom:10px"></div>
+   <div class="card"><h3>新增範本（只填形狀，預設停用）</h3>
+    <div class="row">
+     <button class="btn small" data-mcp-template="gitlab">內網 GitLab MCP</button>
+     <button class="btn small" data-mcp-template="jira">Jira Data Center</button>
+     <button class="btn small" data-mcp-template="filesystem">檔案系統</button>
+     <button class="btn small" data-mcp-template="database">資料庫唯讀</button>
+    </div>
+    <p class="muted small" style="margin-bottom:0">範本的 command／url 是 placeholder，
+     必須改成公司實際的執行檔或內網位址、確認權限後再啟用。</p></div>
+   <div id="mcpList"></div>
+   <div class="row"><button class="btn" id="mcpAddBtn">＋ 新增空白 server</button>
+   <button class="btn" id="mcpReloadBtn">重新載入</button>
+   <button class="btn primary" id="mcpSaveBtn">儲存全部</button></div>
+  </div></section>
+
+
+  <section class="view" id="view-browser"><div class="inner"><h2>🌐 瀏覽器</h2>
+   <p class="muted small">驅動你自己的 Chrome/Edge（CDP 直連，不用 Playwright，公司離線可用）。
+    登入狀態存在獨立 profile，不碰日常瀏覽器；agent 絕不輸入密碼/驗證碼/信用卡，
+    遇到登入或結帳頁會停下跳「需要你幫忙」卡請你接管可見視窗。</p>
+   <div id="browserOut"><div class="skel"></div></div>
   </div></section>
 
   <section class="view" id="view-settings"><div class="inner"><h2>⚙️ 設定</h2>
@@ -451,12 +483,14 @@ const TOKEN=new URLSearchParams(location.search).get("token")||"";
 const state={status:null,identity:{assistantName:"喵斯",assistantEmoji:"🐱",theme:"system"},
  chats:[],chatId:null,chat:null,running:false,view:"chat",showArchived:false,
  images:[],files:[],streamEl:null,streamText:"",thinkingText:"",streamSteps:[],
- inboxUnread:0,pendingApprovals:0,connectors:[],memPath:null,quote:null,
- goalFilter:"active",overview:null,spaces:[]};
+ inboxUnread:0,pendingApprovals:0,mcp:{configPath:"",exists:false,parseError:null,servers:[]},
+ memPath:null,quote:null,
+ goalFilter:"active",overview:null,spaces:[],browser:null,browserShot:null};
 const REACTIONS=["👍","❤️","😂","🎉","👀","🙏","🐱","🔥"];
 const TABS=[["chat","💬","主對話"],["goals","🎯","Goals"],["feed","📰","Feed"],["ideas","💡","Ideas"],
  ["spaces","🗂","Library"],["schedules","⏰","排程"],["memory","🧠","記憶"],["inbox","📥","Inbox"],
- ["subagents","🐾","子代理"],["skills","🧩","Skills"],["settings","⚙️","設定"]];
+ ["subagents","🐾","子代理"],["skills","🧩","Skills/MCP"],["browser","🌐","瀏覽器"],
+ ["settings","⚙️","設定"]];
 const VIEW_TITLES=Object.fromEntries(TABS.map(([k,,label])=>[k,label]));
 
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
@@ -587,7 +621,7 @@ function switchView(v){
   :(VIEW_TITLES[v]||v);
  const loaders={goals:loadGoals,schedules:loadSchedules,feed:loadFeed,ideas:loadIdeas,
   inbox:loadInbox,subagents:loadSubagents,spaces:loadSpaces,memory:loadMemory,
-  skills:loadSkills,settings:loadSettings};
+  skills:loadSkills,browser:loadBrowser,settings:loadSettings};
  if(loaders[v])guard(loaders[v]());
  if(v==="chat")scrollBottom();
 }
@@ -737,8 +771,11 @@ function stepsHtml(steps){
  const running=steps.find(s=>s.status==="running");
  return '<details class="steps"><summary>'+(running?"⏳ 正在執行 "+esc(running.name)+" · ":"✅ ")+
   "已完成 "+done+" / "+steps.length+" 個步驟（點開看細節）</summary>"+
-  steps.map(s=>'<div class="step">'+(s.status==="running"?"⏳":s.status==="error"?"❌":"✅")+
-   " <b>"+esc(s.name)+"</b>"+(s.detail?" — "+esc(s.detail):"")+"</div>").join("")+"</details>";
+  steps.map(s=>{const m=String(s.detail||"").match(/workspace\/(?:library|spaces)\/[^\s"'）)]+\.png/);
+   return '<div class="step">'+(s.status==="running"?"⏳":s.status==="error"?"❌":"✅")+
+   " <b>"+esc(s.name)+"</b>"+(s.detail?" — "+esc(s.detail):"")+
+   (m?'<div style="margin-top:6px"><img alt="瀏覽器截圖" style="max-width:100%;border:1px solid var(--line);border-radius:10px" src="'+spaceUrl(m[0])+'"></div>':"")+
+   "</div>"}).join("")+"</details>";
 }
 function isLong(text){return (text||"").length>900||(text||"").split("\n").length>16}
 function msgEl(m){
@@ -1176,6 +1213,7 @@ function handleEvent(d){
     q.textContent=(s||f)?"佇列：插話 "+s+" 則 · 排隊 "+f+" 則":"";
     q.classList.toggle("show",!!(s||f))} break;
   case "notify": toast(d.message||"",d.level==="error"?"error":d.level==="warning"?"warn":"");break;
+  case "browser": if(state.view==="browser")guard(loadBrowser());break;
   case "inbox": guard(refreshInboxBadge());
     if(state.view==="inbox")guard(loadInbox());
     if(state.view==="feed")guard(loadFeed());
@@ -1387,6 +1425,119 @@ $("#subForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.targe
  await guard(post("/api/subagents",{task:f.get("task"),chatId:state.chatId||""}));
  e.target.reset();toast("🐾 子代理已派出");guard(loadSubagents())};
 
+
+/* ---------- browser（v0.4 本機瀏覽器） ---------- */
+async function loadBrowser(){
+ state.browser=await get("/api/browser");renderBrowser();
+}
+function permSelect(host,perm){
+ return '<select data-perm-host="'+esc(host)+'" aria-label="'+esc(host)+' 權限">'+
+  ["allow","ask","deny"].map(p=>'<option value="'+p+'"'+(p===perm?" selected":"")+">"+p+"</option>").join("")+
+  '</select> <button class="btn small" data-perm-revoke="'+esc(host)+'">撤銷</button>';
+}
+function renderBrowser(){
+ const b=state.browser;if(!b)return;
+ const stateTag=b.state==="running"?'<span class="tag ok">執行中</span>'
+  :b.state==="error"?'<span class="tag bad">錯誤</span>':'<span class="tag">未啟動</span>';
+ const exe=b.browser?esc(b.browser.kind)+" "+esc(b.browser.version||"")+
+   '<div class="muted small">'+esc(b.browser.path)+"</div>"
+  :'<span style="color:var(--red)">找不到 Chrome/Edge</span>'+
+   '<div class="muted small">修法：安裝 Chrome/Edge，或在下方填執行檔完整路徑（公司電腦通常已有 Edge）。</div>';
+ const tabs=(b.tabs||[]).length?b.tabs.map(t=>
+  '<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">'+
+  '<span class="grow"><b>'+esc(t.title||"(無標題)")+"</b>"+(t.active?' <span class="tag main">目前</span>':"")+
+  '<div class="muted small">'+esc(t.url||"")+"</div></span>"+
+  '<button class="btn small" data-tab-activate="'+esc(t.id)+'">切換</button>'+
+  '<button class="btn small" data-tab-close="'+esc(t.id)+'">關閉</button></div>').join("")
+  :'<div class="muted small">尚無分頁（啟動後會開 about:blank）。</div>';
+ const sites=Object.entries(b.sites||{});
+ const siteRows=sites.length?sites.map(([host,perm])=>
+  '<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">'+
+  '<span class="grow">'+esc(host)+"</span>"+permSelect(host,perm)+"</div>").join("")
+  :'<div class="muted small">尚無網站權限設定。首次造訪新網站預設 ask（跳卡問你），localhost 預設 allow。</div>';
+ const activity=(b.activity||[]).length?b.activity.map(a=>
+  '<div class="small" style="padding:4px 0;border-bottom:1px solid var(--line)">'+
+  (a.ok?"✅":"❌")+" <b>"+esc(a.action)+"</b> "+esc(a.detail||"")+
+  ' <span class="muted">'+esc(a.source||"")+" · "+fmtTime(a.ts)+"</span></div>").join("")
+  :'<div class="muted small">尚無瀏覽器動作紀錄。</div>';
+ const downloads=(b.downloads||[]).length?
+  '<div class="small">下載（Library）：'+b.downloads.map(esc).join("、")+"</div>":"";
+ $("#browserOut").innerHTML=
+  '<div class="card"><div class="row"><h3 class="grow">狀態 '+stateTag+"</h3>"+
+  '<button class="btn small" id="browserReload">重新整理</button></div>'+
+  "<div>"+exe+"</div>"+
+  '<div class="muted small">模式：'+(b.running?(b.headless?"headless（看不到視窗）":"headed（可見視窗，可接管）"):"—")+
+  (b.attached?" · attach 既有瀏覽器":"")+" · CDP port："+esc(b.port||"—")+
+  "<br>獨立 profile："+esc(b.profileDir||"")+"</div>"+
+  (b.lastError?'<div class="small" style="color:var(--red);margin-top:6px">⚠️ '+esc(b.lastError)+
+    (b.lastHint?"<br>修法："+esc(b.lastHint):"")+"</div>":"")+
+  '<div class="row" style="margin-top:10px">'+
+  '<button class="btn primary" id="browserStartHeaded">▶ 啟動（可見視窗）</button>'+
+  '<button class="btn" id="browserStartHeadless">啟動 headless</button>'+
+  '<button class="btn danger" id="browserStop"'+(b.running?"":" disabled")+">■ 停止</button></div>"+
+  '<p class="muted small">登入/驗證/付款需要你接管時用可見視窗；headless 適合背景查資料。切換模式會重啟瀏覽器（登入狀態保留）。</p></div>'+
+  '<div class="card"><h3>網址列</h3><div class="row">'+
+  '<input type="text" id="browserUrl" class="grow" placeholder="https://… 或公司內網網址" aria-label="網址">'+
+  '<button class="btn primary" id="browserGo">前往</button>'+
+  '<button class="btn" id="browserNewTab">新分頁開啟</button></div>'+
+  '<h3 style="margin-top:16px">分頁</h3>'+tabs+"</div>"+
+  '<div class="card"><div class="row"><h3 class="grow">截圖預覽</h3>'+
+  '<button class="btn small" id="browserShotBtn">📸 截圖</button></div>'+
+  '<div id="browserShot">'+((state.browserShot||b.latestScreenshot)?
+    '<img alt="瀏覽器截圖" style="max-width:100%;border:1px solid var(--line);border-radius:10px" src="'+
+    spaceUrl(state.browserShot||b.latestScreenshot)+'"><div class="muted small">'+esc(state.browserShot||b.latestScreenshot)+"（已存 Library）</div>"
+    :'<div class="muted small">按「截圖」擷取目前分頁，存進 Library。</div>')+"</div>"+downloads+"</div>"+
+  '<div class="card"><h3>網站權限（per-site）</h3>'+siteRows+
+  '<div class="row" style="margin-top:10px"><input type="text" id="permHost" class="grow" '+
+  'placeholder="新增網站 host，如 gitlab.company.local" aria-label="網站 host">'+
+  '<select id="permValue" aria-label="權限"><option value="allow">allow</option>'+
+  '<option value="ask">ask</option><option value="deny">deny</option></select>'+
+  '<button class="btn" id="permAdd">新增</button></div>'+
+  '<p class="muted small">allow 直接造訪、ask 每次跳卡、deny 直接擋。撤銷後回到預設（新網站 ask）。</p></div>'+
+  '<div class="card"><h3>設定</h3>'+
+  '<label class="small muted">browser_evaluate 權限<select id="browserEvalSel">'+
+  [["ask","ask（每次跳卡，預設）"],["off","off（停用）"],["allow","allow（直接執行，仍擋 cookie/storage）"]]
+   .map(([v,label])=>'<option value="'+v+'"'+(b.evaluate===v?" selected":"")+">"+label+"</option>").join("")+
+  "</select></label>"+
+  '<label class="small muted">Chrome/Edge 執行檔路徑（留空自動偵測）'+
+  '<input type="text" id="browserPath" value="'+esc(b.browserPath||"")+'" '+
+  'placeholder="例如 C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"></label>'+
+  '<label class="small muted">Attach 既有 CDP（host:port，僅 localhost，留空 = Meowse 自己啟動）'+
+  '<input type="text" id="browserAttach" value="'+esc(b.attach||"")+'" placeholder="127.0.0.1:9222"></label>'+
+  '<div class="row" style="margin-top:8px"><button class="btn primary" id="browserCfgSave">儲存設定</button>'+
+  '<span class="muted small">attach 時停止只解除連接，不關你的瀏覽器。</span></div></div>'+
+  '<div class="card"><h3>最近動作</h3>'+activity+"</div>";
+ const busy=async(fn,msg)=>{try{const r=await fn();if(msg)toast(msg);await loadBrowser();return r}
+  catch(e){toast("錯誤："+e.message,"error");await loadBrowser().catch(()=>{})}};
+ $("#browserReload").onclick=()=>guard(loadBrowser());
+ $("#browserStartHeaded").onclick=()=>busy(()=>post("/api/browser/start",{headless:false}),"🌐 瀏覽器已啟動（可見視窗）");
+ $("#browserStartHeadless").onclick=()=>busy(()=>post("/api/browser/start",{headless:true}),"🌐 瀏覽器已啟動（headless）");
+ $("#browserStop").onclick=()=>busy(()=>post("/api/browser/stop",{}),"瀏覽器已停止");
+ const go=newTab=>{const url=$("#browserUrl").value.trim();if(!url){toast("先輸入網址","warn");return}
+  busy(()=>post("/api/browser/action",{action:"open",manual:true,params:{url,newTab:!!newTab}}),"已前往 "+url)};
+ $("#browserGo").onclick=()=>go(false);
+ $("#browserNewTab").onclick=()=>go(true);
+ $("#browserUrl").onkeydown=e=>{if(e.key==="Enter")go(false)};
+ $("#browserShotBtn").onclick=async()=>{
+  const r=await busy(()=>post("/api/browser/action",{action:"screenshot",manual:true,params:{}}));
+  if(r&&r.libraryPath){state.browserShot=r.libraryPath;renderBrowser();toast("📸 截圖已存 Library")}};
+ $$("#browserOut [data-tab-activate]").forEach(btn=>btn.onclick=()=>
+  busy(()=>post("/api/browser/action",{action:"activate_tab",manual:true,params:{tabId:btn.dataset.tabActivate}})));
+ $$("#browserOut [data-tab-close]").forEach(btn=>btn.onclick=()=>
+  busy(()=>post("/api/browser/action",{action:"close_tab",manual:true,params:{tabId:btn.dataset.tabClose}}),"分頁已關閉"));
+ $$("#browserOut [data-perm-host]").forEach(sel=>sel.onchange=()=>
+  busy(()=>put("/api/browser/permissions",{host:sel.dataset.permHost,permission:sel.value}),"權限已更新"));
+ $$("#browserOut [data-perm-revoke]").forEach(btn=>btn.onclick=()=>
+  busy(()=>put("/api/browser/permissions",{host:btn.dataset.permRevoke,permission:null}),"已撤銷（回到預設 ask）"));
+ $("#permAdd").onclick=()=>{const host=$("#permHost").value.trim();
+  if(!host){toast("先輸入 host","warn");return}
+  busy(()=>put("/api/browser/permissions",{host,permission:$("#permValue").value}),"權限已新增")};
+ $("#browserCfgSave").onclick=()=>busy(()=>put("/api/browser/config",{
+  evaluate:$("#browserEvalSel").value,
+  browserPath:$("#browserPath").value.trim(),
+  attach:$("#browserAttach").value.trim()}),"瀏覽器設定已儲存");
+}
+
 /* ---------- library ---------- */
 function spaceUrl(path,download){
  return "/api/spaces/file?path="+encodeURIComponent(path)+"&token="+encodeURIComponent(TOKEN)+
@@ -1473,45 +1624,321 @@ async function memSearch(){
 $("#memSearchBtn").onclick=()=>guard(memSearch());
 $("#memSearchQ").addEventListener("keydown",e=>{if(e.key==="Enter")guard(memSearch())});
 
-/* ---------- skills & connectors ---------- */
+/* ---------- skills & 公司內 MCP ---------- */
 async function loadSkills(){
- skeleton($("#skillList"),2);
- const [skills,connectors]=await Promise.all([get("/api/skills"),get("/api/connectors")]);
- $("#skillList").innerHTML=skills.length?skills.map(s=>
-  '<div class="card"><h3>🧩 '+esc(s.name)+"</h3>"+
-  (s.description?'<div class="small">'+esc(s.description)+"</div>":"")+
-  '<div class="muted small">'+esc(s.path||"")+(s.source?" · "+esc(s.source):"")+"</div></div>").join("")
-  :'<div class="empty">還沒有 Skills。</div>';
- state.connectors=connectors||[];renderConnectors();
+ skeleton($("#skillList"),2);skeleton($("#mcpList"),1);
+ const [skillsRes,mcpRes]=await Promise.allSettled([get("/api/skills"),get("/api/mcp")]);
+ if(skillsRes.status==="fulfilled"){
+  const skills=skillsRes.value||[];
+  $("#skillList").innerHTML=skills.length?skills.map(s=>
+   '<div class="card"><h3>🧩 '+esc(s.name)+"</h3>"+
+   (s.description?'<div class="small">'+esc(s.description)+"</div>":"")+
+   '<div class="muted small">'+esc(s.path||"")+(s.source?" · "+esc(s.source):"")+"</div></div>").join("")
+   :'<div class="empty">還沒有 Skills。</div>';
+ }else{
+  $("#skillList").innerHTML='<div class="empty">Skills 載入失敗：'+esc(skillsRes.reason.message)+"</div>";
+ }
+ if(mcpRes.status==="fulfilled"){
+  const m=mcpRes.value||{};
+  state.mcp={configPath:m.configPath||"",exists:!!m.exists,parseError:m.parseError||null,
+   servers:(m.servers||[]).map(normalizeMcpServer)};
+ }else{
+  state.mcp={configPath:"",exists:false,parseError:"載入失敗："+mcpRes.reason.message,servers:[]};
+ }
+ renderMcp();
 }
-function renderConnectors(){
- $("#connList").innerHTML=state.connectors.length?state.connectors.map((c,i)=>
-  '<div class="card" data-i="'+i+'"><div class="row"><h3 class="grow">'+esc(c.name||"未命名")+"</h3>"+
-  '<span class="tag warn">'+esc(c.status||"未知狀態")+"</span>"+
-  '<label class="row small"><input type="checkbox" class="c-enabled" style="width:auto" '+
-  (c.enabled?"checked":"")+"> 啟用</label></div>"+
-  '<div class="form-row"><label class="small muted">名稱<input type="text" class="c-name" value="'+esc(c.name||"")+'"></label>'+
-  '<label class="small muted">指令 command<input type="text" class="c-command" value="'+esc(c.command||"")+'"></label></div>'+
-  '<label class="small muted">備註 note<input type="text" class="c-note" value="'+esc(c.note||"")+'"></label>'+
-  '<div class="row" style="margin-top:8px"><button class="btn small danger" data-op="remove">移除</button></div></div>').join("")
-  :'<div class="empty">尚未設定任何 Connector。</div>';
- $$("#connList [data-op=remove]").forEach(b=>b.onclick=()=>{
-  collectConnectors();state.connectors.splice(+b.closest(".card").dataset.i,1);renderConnectors()});
+function normalizeMcpServer(s){
+ s=s||{};
+ return {name:s.name||"",transport:s.transport==="http"?"http":"stdio",
+  enabled:!!s.enabled,allowBackground:!!s.allowBackground,
+  command:s.command||"",args:Array.isArray(s.args)?s.args.map(String):[],
+  env:(s.env&&typeof s.env==="object")?s.env:{},
+  url:s.url||"",headers:(s.headers&&typeof s.headers==="object")?s.headers:{},
+  timeoutSecs:Number(s.timeoutSecs)>0?Number(s.timeoutSecs):30,
+  toolPermissions:(s.toolPermissions&&typeof s.toolPermissions==="object")?s.toolPermissions:{},
+  status:s.status||"unknown",statusDetail:s.statusDetail||"",
+  toolCount:Number(s.toolCount)||0,
+  tools:Array.isArray(s.tools)?s.tools:[],
+  serverInfo:s.serverInfo||null,protocolVersion:s.protocolVersion||"",
+  stderrTail:s.stderrTail||"",_note:s._note||""};
 }
-function collectConnectors(){
- $$("#connList .card").forEach(card=>{
-  const c=state.connectors[+card.dataset.i];if(!c)return;
-  c.name=card.querySelector(".c-name").value;
-  c.command=card.querySelector(".c-command").value;
-  c.note=card.querySelector(".c-note").value;
-  c.enabled=card.querySelector(".c-enabled").checked;
+function mcpStatus(s){
+ if(!s.enabled||s.status==="disabled")return{label:"未啟用",cls:""};
+ if(s.status==="connected"){
+  const n=s.tools.length||s.toolCount||0;
+  return{label:"已連 "+n+" 工具",cls:"ok"};
+ }
+ if(s.status==="error")return{label:"錯誤"+(s.statusDetail?"："+s.statusDetail:""),cls:"bad"};
+ return{label:"未測試",cls:"warn"};
+}
+function kvLines(obj,sep){
+ return Object.entries(obj||{}).map(([k,v])=>k+sep+v).join("\n");
+}
+function parseKvLines(text,sep){
+ const out={};
+ String(text||"").split(/\r?\n/).forEach(line=>{
+  const t=line.trim();if(!t||t.startsWith("#"))return;
+  const i=t.indexOf(sep);if(i<=0)return;
+  out[t.slice(0,i).trim()]=t.slice(i+sep.length).trim();
+ });
+ return out;
+}
+function mcpToolPermission(s,t){
+ const p=t.permission||(s.toolPermissions||{})[t.name];
+ if(p==="allow"||p==="ask"||p==="deny")return p;
+ return t.readOnly?"allow":"ask";
+}
+function renderMcpTools(s,si){
+ if(!s.tools.length)return"";
+ return '<div class="mcp-tools"><h4 style="margin:0 0 8px">工具清單（'+s.tools.length+'）</h4>'+
+  s.tools.map((t,ti)=>{
+   const perm=mcpToolPermission(s,t);
+   const rw=t.readOnly?'<span class="tag ok">唯讀</span>':'<span class="tag warn">可寫</span>';
+   const schema=t.inputSchema==null?"{}":JSON.stringify(t.inputSchema,null,2);
+   const ann=t.annotations&&Object.keys(t.annotations).length
+    ?'<details><summary>annotations</summary><pre class="mono small">'+
+      esc(JSON.stringify(t.annotations,null,2))+"</pre></details>":"";
+   return '<div class="mcp-tool" data-server="'+si+'" data-tool="'+ti+'">'+
+    '<div class="row"><h4 class="grow">'+esc(t.name||"未命名工具")+"</h4>"+rw+
+    '<label class="small muted">權限 <select class="t-perm" aria-label="工具權限">'+
+    ["allow","ask","deny"].map(p=>'<option value="'+p+'"'+(p===perm?" selected":"")+">"+
+     ({allow:"allow 直接允許",ask:"ask 先問我",deny:"deny 禁止"}[p])+"</option>").join("")+
+    "</select></label></div>"+
+    (t.description?'<div class="small" style="margin-top:4px">'+esc(t.description)+"</div>":"")+
+    '<details><summary>inputSchema</summary><pre class="mono small">'+esc(schema)+"</pre></details>"+
+    ann+
+    '<label class="small muted" style="display:block;margin-top:8px">試呼叫 arguments（JSON 物件）'+
+    '<textarea class="t-args mono" rows="3" spellcheck="false">{}</textarea></label>'+
+    '<div class="row" style="margin-top:7px"><button class="btn small" data-op="call">▶ 試呼叫</button>'+
+    (perm==="ask"?'<span class="muted small">ask 權限：呼叫後會跳「需要你幫忙」卡，核准後才執行。</span>':"")+
+    "</div>"+
+    '<pre class="mcp-result mono" aria-live="polite"></pre></div>';
+  }).join("")+"</div>";
+}
+function renderMcp(){
+ const m=state.mcp;
+ $("#mcpMeta").innerHTML=
+  (m.configPath?'<span class="muted">設定檔：</span><code>'+esc(m.configPath)+"</code>"+
+   (m.exists?' <span class="tag ok">存在</span>':' <span class="tag warn">尚未建立，儲存後產生</span>'):"")+
+  (m.parseError?'<div class="banner yellow show" style="border-radius:10px;margin-top:8px">⚠️ 設定檔解析錯誤：'+
+   esc(m.parseError)+"。下方列表可能不完整；修正或重新儲存前請先備份原檔。</div>":"");
+ $("#mcpList").innerHTML=m.servers.length?m.servers.map((s,i)=>{
+  const st=mcpStatus(s);
+  const info=s.serverInfo?esc(typeof s.serverInfo==="string"?s.serverInfo:
+   [s.serverInfo.name,s.serverInfo.version].filter(Boolean).join(" ")||
+   JSON.stringify(s.serverInfo)):"";
+  return '<div class="card" data-i="'+i+'">'+
+   '<div class="row"><h3 class="grow">'+esc(s.name||"未命名 server")+"</h3>"+
+   '<span class="tag">'+(s.transport==="http"?"HTTP 內網":"stdio 本機程序")+"</span>"+
+   '<span class="tag '+st.cls+'">'+esc(st.label)+"</span></div>"+
+   (s._note?'<p class="small" style="color:var(--yellow)">⚠️ '+esc(s._note)+"</p>":"")+
+   ((info||s.protocolVersion)?'<div class="muted small">'+
+    (info?"Server："+info+"　":"")+
+    (s.protocolVersion?"protocolVersion："+esc(s.protocolVersion):"")+"</div>":"")+
+   '<div class="row" style="margin:8px 0">'+
+   '<label class="row small"><input type="checkbox" class="m-enabled" style="width:auto" '+
+    (s.enabled?"checked":"")+"> 啟用</label>"+
+   '<label class="row small"><input type="checkbox" class="m-bg" style="width:auto" '+
+    (s.allowBackground?"checked":"")+"> 背景排程可用</label>"+
+   '<span class="muted small">（預設關；開啟後排程／背景任務才可用此 server，ask 工具在背景會直接擋下）</span></div>'+
+   '<div class="form-row">'+
+   '<label class="small muted">名稱<input type="text" class="m-name" value="'+esc(s.name)+
+    '" placeholder="例如 gitlab"></label>'+
+   '<label class="small muted">類型<select class="m-transport">'+
+    '<option value="stdio"'+(s.transport==="stdio"?" selected":"")+">stdio 本機程序</option>"+
+    '<option value="http"'+(s.transport==="http"?" selected":"")+">HTTP 內網（streamable HTTP）</option>"+
+    "</select></label>"+
+   '<label class="small muted">timeout（秒）<input type="number" class="m-timeout" min="1" max="600" value="'+
+    esc(s.timeoutSecs)+'"></label></div>'+
+   '<div class="m-stdio" style="display:'+(s.transport==="stdio"?"block":"none")+'">'+
+   '<label class="small muted">command（執行檔路徑或指令）<input type="text" class="m-command mono" value="'+
+    esc(s.command)+'" placeholder="例如 C:\\tools\\gitlab-mcp.exe 或 /usr/local/bin/mcp-server"></label>'+
+   '<label class="small muted">args（每行一個參數）<textarea class="m-args mono" rows="3" spellcheck="false" '+
+    'placeholder="--readonly&#10;--config&#10;C:\\tools\\mcp.json">'+esc(s.args.join("\n"))+"</textarea>"+
+    '<span class="field-hint">每行是一個完整參數，含空白的路徑不用加引號。</span></label>'+
+   '<label class="small muted">env（KEY=value，每行一個）<textarea class="m-env mono" rows="3" spellcheck="false" '+
+    'placeholder="GITLAB_TOKEN=$GITLAB_TOKEN">'+esc(kvLines(s.env,"="))+"</textarea>"+
+    '<span class="field-hint">密鑰請寫 $VAR 引用環境變數，不要貼明文；已遮罩的值原樣儲存會保留原值。</span></label></div>'+
+   '<div class="m-http" style="display:'+(s.transport==="http"?"block":"none")+'">'+
+   '<label class="small muted">url（公司內網位址）<input type="text" class="m-url mono" value="'+esc(s.url)+
+    '" placeholder="http://gitlab-mcp.公司內網/mcp"></label>'+
+    '<span class="field-hint">v0.3 手寫 HTTP client 不支援 TLS：https:// 內網位址請改用 stdio 包裝，詳見 docs/mcp.zh-TW.md。</span>'+
+   '<label class="small muted">headers（KEY: value，每行一個）<textarea class="m-headers mono" rows="3" spellcheck="false" '+
+    'placeholder="Authorization: Bearer $GITLAB_TOKEN">'+esc(kvLines(s.headers,": "))+"</textarea>"+
+    '<span class="field-hint">token 同樣用 $VAR 引用；已遮罩的值原樣儲存會保留原值。</span></label></div>'+
+   (s.stderrTail?'<details style="margin-top:8px"><summary class="small muted">stderr（最後輸出）</summary>'+
+    '<pre class="mono small">'+esc(s.stderrTail)+"</pre></details>":"")+
+   '<div class="row" style="margin-top:10px">'+
+   '<button class="btn small" data-op="test">🔌 測試連線</button>'+
+   '<button class="btn small danger" data-op="remove">刪除</button></div>'+
+   renderMcpTools(s,i)+
+   "</div>";
+ }).join("")
+ :'<div class="empty">尚未設定任何 MCP server。用上方範本或「新增空白 server」開始。</div>';
+ $$("#mcpList .card[data-i]").forEach(card=>{
+  const i=+card.dataset.i;
+  card.querySelector(".m-transport").onchange=e=>{
+   const http=e.target.value==="http";
+   card.querySelector(".m-stdio").style.display=http?"none":"block";
+   card.querySelector(".m-http").style.display=http?"block":"none";
+  };
+  card.querySelector('[data-op="remove"]').onclick=()=>{
+   collectMcp();
+   const name=state.mcp.servers[i]&&state.mcp.servers[i].name;
+   if(!confirm("刪除 MCP server「"+(name||"未命名")+"」？按「儲存全部」後才會寫入設定檔。"))return;
+   state.mcp.servers.splice(i,1);renderMcp();toast("已移除，記得按「儲存全部」","warn");
+  };
+  card.querySelector('[data-op="test"]').onclick=e=>guard(testMcpServer(i,e.currentTarget));
+ });
+ $$("#mcpList .mcp-tool").forEach(el=>{
+  el.querySelector('[data-op="call"]').onclick=e=>
+   guard(callMcpTool(+el.dataset.server,+el.dataset.tool,el,e.currentTarget));
  });
 }
-$("#connAddBtn").onclick=()=>{collectConnectors();
- state.connectors.push({name:"",enabled:false,command:"",note:"",status:"未連接"});renderConnectors()};
-$("#connSaveBtn").onclick=async()=>{collectConnectors();
- await guard(put("/api/connectors",{connectors:state.connectors}));
- toast("Connectors 已儲存");guard(loadSkills())};
+function collectMcp(){
+ $$("#mcpList .card[data-i]").forEach(card=>{
+  const s=state.mcp.servers[+card.dataset.i];if(!s)return;
+  s.name=card.querySelector(".m-name").value.trim();
+  s.transport=card.querySelector(".m-transport").value;
+  s.enabled=card.querySelector(".m-enabled").checked;
+  s.allowBackground=card.querySelector(".m-bg").checked;
+  s.command=card.querySelector(".m-command").value.trim();
+  s.args=card.querySelector(".m-args").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  s.env=parseKvLines(card.querySelector(".m-env").value,"=");
+  s.url=card.querySelector(".m-url").value.trim();
+  s.headers=parseKvLines(card.querySelector(".m-headers").value,":");
+  const t=Number(card.querySelector(".m-timeout").value);
+  s.timeoutSecs=t>0?t:30;
+  card.querySelectorAll(".mcp-tool").forEach(el=>{
+   const tool=s.tools[+el.dataset.tool];if(!tool||!tool.name)return;
+   const p=el.querySelector(".t-perm").value;
+   s.toolPermissions[tool.name]=p;tool.permission=p;
+  });
+ });
+}
+function validateMcp(){
+ const seen=new Set();
+ for(const s of state.mcp.servers){
+  if(!s.name)return"每個 server 都要有名稱。";
+  if(seen.has(s.name))return"server 名稱重複：「"+s.name+"」。";
+  seen.add(s.name);
+  if(s.enabled&&s.transport==="stdio"&&!s.command)
+   return"「"+s.name+"」已啟用但 command 是空的（範本 placeholder 要先改成公司實際執行檔）。";
+  if(s.enabled&&s.transport==="http"&&!s.url)
+   return"「"+s.name+"」已啟用但 url 是空的（要改成公司實際內網位址）。";
+  if(s.enabled&&s.transport==="http"&&/^https:\/\//i.test(s.url))
+   return"「"+s.name+"」是 https://：v0.3 不支援 TLS，請改用 stdio 包裝或 http 內網位址。";
+ }
+ return"";
+}
+function mcpPayload(){
+ return{servers:state.mcp.servers.map(s=>({
+  name:s.name,transport:s.transport,enabled:s.enabled,allowBackground:s.allowBackground,
+  command:s.command,args:s.args,env:s.env,url:s.url,headers:s.headers,
+  timeoutSecs:s.timeoutSecs,toolPermissions:s.toolPermissions}))};
+}
+async function saveMcp(quiet){
+ collectMcp();
+ const err=validateMcp();
+ if(err){toast(err,"error");throw new Error(err)}
+ await put("/api/mcp",mcpPayload());
+ if(!quiet)toast("MCP 設定已儲存");
+}
+async function testMcpServer(i,btn){
+ await saveMcp(true);
+ const s=state.mcp.servers[i];if(!s)return;
+ btn.disabled=true;btn.textContent="🔌 測試中…";
+ try{
+  const r=await post("/api/mcp/test",{name:s.name});
+  if(r&&r.ok){
+   s.status="connected";s.statusDetail="";
+   s.tools=Array.isArray(r.tools)?r.tools:[];
+   s.toolCount=s.tools.length;
+   s.serverInfo=r.serverInfo||null;s.protocolVersion=r.protocolVersion||"";
+   toast("「"+s.name+"」連線成功，共 "+s.tools.length+" 個工具");
+  }else{
+   s.status="error";
+   s.statusDetail=[r&&r.error,r&&r.hint].filter(Boolean).join("；")||"未知錯誤";
+   toast("「"+s.name+"」測試失敗："+s.statusDetail,"error");
+  }
+ }catch(e){
+  s.status="error";s.statusDetail=e.message;
+  toast("「"+s.name+"」測試失敗："+e.message,"error");
+ }
+ renderMcp();
+}
+async function callMcpTool(si,ti,el,btn){
+ const s=state.mcp.servers[si];const tool=s&&s.tools[ti];
+ if(!s||!tool)return;
+ const out=el.querySelector(".mcp-result");
+ let args;
+ try{args=JSON.parse(el.querySelector(".t-args").value||"{}")}
+ catch(e){toast("arguments 不是合法 JSON："+e.message,"error");return}
+ if(!args||typeof args!=="object"||Array.isArray(args)){
+  toast("arguments 必須是 JSON 物件，例如 {\"id\": 123}","error");return}
+ await saveMcp(true);
+ const perm=mcpToolPermission(s,tool);
+ btn.disabled=true;btn.textContent=perm==="ask"?"⏳ 等待核准／呼叫中…":"⏳ 呼叫中…";
+ if(perm==="ask")toast("已送出，若跳出「需要你幫忙」卡請核准後才會執行","warn");
+ try{
+  const r=await post("/api/mcp/call",{server:s.name,tool:tool.name,arguments:args});
+  out.classList.add("show");
+  if(r&&r.ok){
+   out.textContent=(typeof r.result==="string"?r.result:JSON.stringify(r.result,null,2))+
+    (r.truncated?"\n\n（結果過長，已截斷顯示）":"");
+   toast("工具「"+tool.name+"」呼叫完成");
+  }else{
+   out.textContent="錯誤："+((r&&r.error)||"未知錯誤")+
+    (r&&r.hint?"\n修法："+r.hint:"");
+   toast("工具「"+tool.name+"」呼叫失敗","error");
+  }
+ }catch(e){
+  out.classList.add("show");out.textContent="錯誤："+e.message;
+  toast("工具「"+tool.name+"」呼叫失敗："+e.message,"error");
+ }finally{
+  btn.disabled=false;btn.textContent="▶ 試呼叫";
+ }
+}
+function uniqueMcpName(base){
+ const names=new Set(state.mcp.servers.map(s=>s.name));
+ if(!names.has(base))return base;
+ let n=2;while(names.has(base+"-"+n))n++;
+ return base+"-"+n;
+}
+const MCP_TEMPLATES={
+ gitlab:{name:"gitlab",transport:"http",url:"http://gitlab-mcp.公司內網/mcp",
+  headers:{Authorization:"Bearer $GITLAB_TOKEN"},
+  _note:"範本：url 是 placeholder，請改成公司實際 GitLab MCP 內網位址，並確認 $GITLAB_TOKEN 環境變數已設定。"},
+ jira:{name:"jira",transport:"http",url:"http://jira-mcp.公司內網/mcp",
+  headers:{Authorization:"Bearer $JIRA_TOKEN"},
+  _note:"範本：url 是 placeholder，請改成公司實際 Jira Data Center MCP 內網位址，並確認 $JIRA_TOKEN 環境變數已設定。"},
+ filesystem:{name:"filesystem",transport:"stdio",command:"",
+  args:["（改成允許存取的資料夾路徑）"],
+  _note:"範本：command 留空，請填公司核准的檔案系統 MCP 執行檔，args 改成允許存取的資料夾（只給需要的範圍）。"},
+ database:{name:"database-readonly",transport:"stdio",command:"",
+  env:{DATABASE_URL:"$DATABASE_URL"},
+  _note:"範本：command 留空，請填公司核准的資料庫 MCP 執行檔；務必使用唯讀帳號的 $DATABASE_URL，寫入工具權限維持 ask 或 deny。"}
+};
+$$("[data-mcp-template]").forEach(b=>b.onclick=()=>{
+ collectMcp();
+ const t=MCP_TEMPLATES[b.dataset.mcpTemplate];if(!t)return;
+ const s=normalizeMcpServer(Object.assign({},t,{enabled:false,allowBackground:false}));
+ s.name=uniqueMcpName(s.name);
+ state.mcp.servers.push(s);renderMcp();
+ toast("已加入範本「"+s.name+"」（預設停用），改好 placeholder 後再啟用並儲存","warn");
+ const cards=$$("#mcpList .card[data-i]");
+ if(cards.length)cards[cards.length-1].scrollIntoView({behavior:"smooth",block:"center"});
+});
+$("#mcpAddBtn").onclick=()=>{
+ collectMcp();
+ const s=normalizeMcpServer({name:uniqueMcpName("mcp-server"),enabled:false});
+ state.mcp.servers.push(s);renderMcp();
+};
+$("#mcpReloadBtn").onclick=()=>guard(loadSkills());
+$("#mcpSaveBtn").onclick=async()=>{
+ await guard(saveMcp(false));
+ guard(loadSkills());
+};
 
 /* ---------- settings ---------- */
 const EMOJI_CHOICES=["🐱","😺","🦊","🐶","🦉","🐼","🤖","🌟","🍊","🌙"];
@@ -1543,7 +1970,18 @@ $("#identityForm").onsubmit=async e=>{e.preventDefault();const f=e.target;
  try{localStorage.removeItem("meowse-theme")}catch(err){}
  applyIdentity(id);toast("助理身分已儲存");guard(renderMessages())};
 async function loadDoctor(){
- const d=await get("/api/doctor");const pi=d.pi||{};const r=d.routing||{};
+ const d=await get("/api/doctor");const pi=d.pi||{};const r=d.routing||{};const mcp=d.mcp||null;
+ const mcpHtml=!mcp?"<div>公司內 MCP：—（後端未回報）</div>"
+  :"<div>公司內 MCP："+(mcp.configPath?"<code>"+esc(mcp.configPath)+"</code>":"")+
+   (mcp.exists?"":"（設定檔尚未建立）")+"</div>"+
+   ((mcp.servers&&mcp.servers.length)?mcp.servers.map(s=>
+    '<div style="margin-left:14px">'+
+    (!s.enabled?"⚪":s.status==="connected"?"✅":s.status==="error"?"🔴":"⚠️")+" "+
+    esc(s.name||"未命名")+"："+
+    (!s.enabled?"未啟用":s.status==="connected"?"已連 "+fmtNum(s.toolCount)+" 工具":
+     s.status==="error"?"錯誤":"未測試")+
+    (s.detail?" — "+esc(s.detail):"")+"</div>").join("")
+    :'<div style="margin-left:14px" class="muted">尚未設定任何 MCP server（到 Skills/MCP 頁新增）</div>');
  $("#doctorOut").innerHTML=
   "<div>版本：v"+esc(d.version)+" · 模式："+(d.demo?"⚠️ DEMO（echo agent）":"正式")+"</div>"+
   "<div>Pi："+(pi.found?"✅ "+esc(pi.path||"")+" "+esc(pi.version||"")
@@ -1553,6 +1991,7 @@ async function loadDoctor(){
   "<div>路由：🧠 Opus 5.5 → <b>"+esc((r.deep&&r.deep.name)||r.deepPattern||"—")+
   "</b> · ⚡ Sonnet 5.5 → <b>"+esc((r.fast&&r.fast.name)||r.fastPattern||"—")+"</b></div>"+
   "<div>核准閘門 extension："+(d.approvalExtensionInstalled?"✅ 已安裝":"⚠️ 未安裝（跑 <code>meowse install-extension</code>）")+"</div>"+
+  mcpHtml+
   "<div>資料目錄："+esc(d.home)+(d.homeExists?"（存在）":"（尚未建立）")+"</div>"+
   "<div>未讀通知："+fmtNum(d.unreadInbox)+" · 待核准："+fmtNum(d.pendingApprovals)+"</div>";
 }
@@ -1685,7 +2124,8 @@ $("#modalBack").addEventListener("click",e=>{
    const c=await post("/api/chats",{title:"主對話",isMain:true});
    await loadChats();await openChat(c.id);
   }
-  switchView("chat");
+  const hashView=(location.hash||"").replace("#","");
+  switchView(VIEW_TITLES[hashView]?hashView:"chat");
  }catch(e){
   toast("初始化失敗："+e.message+"（請確認後端已啟動、URL 帶有正確 token）","error");
   renderMessages();connectSSE();

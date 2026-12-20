@@ -1,5 +1,7 @@
 # Meowse v0.2.0 功能盤點：與 Muse bot 的對齊對照
 
+> **v0.4 更新（2026-12-20）**：本機瀏覽器自動化已實作——CDP 直連使用者自己的 Chrome/Edge（手寫 WebSocket、不用 Playwright、獨立 profile、headed 接管、per-site allow/ask/deny、password/結帳停下跳卡、evaluate 擋 cookie/storage、下載進 Library）。下方瀏覽器相關列已更新為 v0.4 狀態；細節見 [browser.zh-TW.md](browser.zh-TW.md)。
+> **v0.3 更新（2026-12-20）**：Connectors 方向已定案並實作——只做公司內 MCP 真連（stdio＋streamable HTTP、tools、allow/ask/deny、背景開關），外部雲端 connectors／OAuth 目錄刻意不做。下方 Connectors/MCP 相關列已更新為 v0.3 狀態；細節見 [mcp.zh-TW.md](mcp.zh-TW.md)。其餘分類仍為 v0.2 盤點。
 > 盤點日期：2026-12-20。目的：讓 Meowse 跑起來「像使用 Muse bot 一樣」——UI/UX 殼層、資訊架構與日常操作習慣對齊；雲端專屬能力誠實標示，不假裝。
 >
 > 依據：`~/docs/` 下 Muse 官方文件（`muse.md`、`client-surfaces.md`、`feed.md`、`ideas.md`、`goals.md`、`spaces.md`、`artifacts.md`、`files-and-library.md`、`memory.md`、`voice.md`、`media.md`、`browser.md`、`connectors.md`、`chat-connections.md`＋`chat-connections/whatsapp.md`、`scheduling-and-watching.md`、`calls-texts-notifications.md`、`payments-and-purchases.md`、`privacy-and-credentials.md`、`self_improvement.md`、`data-handling.md`，`devices/` 略讀：phone／Mac／Windows／Home Link／glasses／Quest／Charm／gadget／Tailscale）。
@@ -51,8 +53,8 @@ Muse 不是單一聊天視窗，而是一個「個人 agent + 專屬雲端電腦
 | 1 | **UI 殼層不像 Muse**：11 個分頁平鋪（對話／目標／排程／Feed／Ideas／Inbox／子代理／成果庫／記憶／Skills／設定），Muse 是 5 分頁（Chat／Feed／Ideas／Goals／Library）＋側欄 spaces＋頭像狀態面板 | `index.html` 的 `TABS` 陣列；無頭像、無 Activity／Approvals／Upcoming／Identity 面板 | 第一眼就不像；排程／子代理／Inbox 這些 Muse 藏在 Activity／Upcoming 的東西被攤在主導覽 |
 | 2 | **沒有全域搜尋與鍵盤流**：無 Cmd+K quick-search（對話＋成果＋檔案＋目標）、無 Cmd+J／Cmd+,／Esc 停止等快捷鍵；對話搜尋只搜標題側欄 | 只有 `#chatSearch` 搜對話清單、記憶關鍵字搜尋 | 找舊對話／檔案的習慣與 Muse 完全不同 |
 | 3 | **對話細節不足**：無主對話 vs side chat 區別、無釘選、無引用回覆、無反應（heart）、無刪除自己訊息、無訊息分享、Markdown 無表格／圖片、無程式碼複製鈕、無引用來源（citations）呈現、選項 chips 靠解析文字尾巴「選項：」 | `md()` 僅標題／清單／粗斜體／連結／code block；`parseOptions()` 文字解析 | 聊天手感粗糙；agent 給的結構化卡片（選項、清單、地圖、agenda）無呈現層 |
-| 4 | **Connectors 只有設定框架、沒真連**：無 MCP client、無 OAuth 目錄、無 per-action 權限 | README 明示「尚未真的接 MCP」；`/api/connectors` 只存設定 | Gmail／Calendar／Drive／社群等「連上帳號就能做事」是 Muse 最大賣點之一，Meowse 目前是空殼 |
-| 5 | **沒有瀏覽器能力**：無雲端瀏覽器、無登入狀態、無接管、無下載管理；網路研究只能靠 Pi 工具／skill | 無 browser 相關路由或 UI | 查價、訂房、填表、登入網站等任務做不了或要使用者自己開瀏覽器 |
+| 4 | **Connectors 方向**：v0.2 時只有設定框架；**v0.3 已真連公司內 MCP**（stdio＋streamable HTTP、tools/list+call、逐工具 allow/ask/deny、背景開關、UI 管理與試呼叫、CLI／doctor），外部雲端 OAuth 目錄刻意不做 | `docs/mcp.zh-TW.md`；UI「Skills/MCP」頁；`meowse mcp list/test/tools/call` | 公司內網服務（GitLab／Jira／檔案／資料庫唯讀）可真用；Gmail／社群等雲端帳號仍不連，是定位取捨非缺口 |
+| 5 | **瀏覽器能力**：v0.2 時沒有；**v0.4 已做本機瀏覽器**（CDP 直連 Chrome/Edge、獨立 profile 登入狀態、接管卡、下載進 Library、per-site 權限） | `docs/browser.zh-TW.md`；UI「瀏覽器」分頁；`browser_*` 工具 | 查價/填表/內網系統可用；雲端瀏覽器與 CAPTCHA 代解仍不做（本地替代） |
 | 6 | **Feed／Ideas 是手動 CRUD，不是背景產生**：無 brief、無口味學習、無 Love／Discuss／Why、無自動排程產生；Ideas 無背景策展、無過期／略過語意、無 starter 卡 | `/api/feed`、`/api/ideas` 皆為手動新增＋刪除；Feed 表單是「手動新增一則」 | Muse 的 Feed／Ideas 是「打開就有新東西」；Meowse 要使用者自己填，節奏相反 |
 | 7 | **Goals 太薄**：無子目標、無追蹤事項（tracking）獨立概念、無 goal 簡報、無 goal 專屬排程、無拖曳排序、完成／重開之外無狀態線 | Goal 結構只有 title／detail／status／logs | 長期目標的「有人幫我盯著」感不存在 |
 | 8 | **Spaces／Library 太薄**：只有檔案列表＋iframe 預覽；無互動 app 資料庫、無版本還原、無釘選／排序／搜尋／多選刪除、無文件編輯（Markdown／簡報）、無回收桶、無發布分享連結、無 System Files 概念分層 | `/api/spaces`＋`/api/spaces/file` 唯讀取檔 | agent 做的東西「交付感」弱；成果庫像檔案總管，不像 Library |
@@ -202,23 +204,23 @@ Top 10 之外但同樣明顯：語音只有瀏覽器 STT/TTS（無即時語音�
 | Muse 功能 | Meowse 現況 | v0.2 補齊方式 | 做不到的原因與替代方案 |
 |---|---|---|---|
 | 網路搜尋／抓頁閱讀、引用連結 | 部分：靠 Pi 工具與 web-research skill | 內建搜尋／抓頁工具約定（Pi extension 或 MCP），回覆附來源列；抓不到誠實報錯 | 搜尋品質依可用服務；公司離線環境可能全不可用，doctor 檢查並明示 |
-| 雲端瀏覽器：多視窗／分頁、登入狀態跨對話保留、agent 操作網站、使用者接管、CAPTCHA 處理、下載檔案回 Library | 沒有 | 本地替代：接 Playwright／CDP 驅動使用者自己的 Chrome／Edge（獨立 profile 資料夾存登入狀態）；操作過程截圖進對話；需要登入／驗證時跳核准卡請使用者接管該視窗 | 雲端瀏覽器與 CAPTCHA 代解 ☁️；本地版用使用者自己的瀏覽器與網路，登入狀態只存本機——反而更符合公司環境，但須明說與 Muse 不同 |
+| 雲端瀏覽器：多視窗／分頁、登入狀態跨對話保留、agent 操作網站、使用者接管、CAPTCHA 處理、下載檔案回 Library | **v0.4 已實作本地替代**：CDP 直連 Chrome/Edge（不用 Playwright）、獨立 profile、headed 接管、截圖存 Library 並在 Steps 顯示圖片卡、下載進 Library | 已完成；CAPTCHA 停下接管不代解 | 雲端瀏覽器與 CAPTCHA 代解 ☁️；本地版用使用者自己的瀏覽器與網路，登入狀態只存本機——反而更符合公司環境，但須明說與 Muse 不同 |
 | Chrome 擴充：在使用者 Chrome 側邊欄聊、瀏覽已登入網站 | 沒有 | v0.2 不做擴充；以「本機瀏覽器自動化＋Meowse UI」代替 | 擴充需上架 Chrome Web Store 與簽章流程；本地免安裝定位下不做 |
-| 網站權限：造訪／下載／上傳／填憑證 Allow/Ask/Deny、per-site 預設 | 沒有 | 設定加瀏覽器權限頁；首次造訪新網站 Ask；核准紀錄可撤銷 | — |
-| 登入流程：Secure Vault 填密碼、驗證碼保護傳遞 | 沒有 | 登入一律使用者接管輸入（agent 不碰密碼）；見第 15 類 | Secure Vault ☁️；替代：使用者自己在瀏覽器登入，Meowse 不存密碼 |
-| 購物／訂房等網站任務的購物車確認與結帳核准 | 沒有 | 瀏覽器任務到結帳前停下跳核准卡（金額、商家、品項），使用者確認才繼續；付款由使用者接管 | Wallet 代付 ☁️（見第 14 類） |
+| 網站權限：造訪／下載／上傳／填憑證 Allow/Ask/Deny、per-site 預設 | **v0.4 已實作**：per-site allow/ask/deny（首次新網站 ask、localhost 預設 allow）、UI 可切換/撤銷、上傳必核准、evaluate 預設 ask 擋 cookie/storage | 已完成 | — |
+| 登入流程：Secure Vault 填密碼、驗證碼保護傳遞 | **v0.4 已實作接管**：password/驗證碼/信用卡欄位停下跳「需要你幫忙」卡，使用者在可見視窗自己輸入，Meowse 不存密碼 | 已完成 | Secure Vault ☁️；替代：使用者自己在瀏覽器登入，Meowse 不存密碼 |
+| 購物／訂房等網站任務的購物車確認與結帳核准 | **v0.4 部分**：結帳頁偵測停下跳接管卡、付款由使用者接管；金額/品項結構化確認卡未做 | 補結帳確認卡（金額、商家、品項） | Wallet 代付 ☁️（見第 14 類） |
 
 ### 11. Connectors／Skills／Muse Mail
 
 | Muse 功能 | Meowse 現況 | v0.2 補齊方式 | 做不到的原因與替代方案 |
 |---|---|---|---|
-| Connector 目錄：分類瀏覽、搜尋、Connect／View、已連接狀態即時檢查 | 部分：設定框架（MCP 範本，標示未連接） | 設定改目錄形狀：搜尋、分類（生產力／社群／健康／商業）、每項狀態（未連／已連／錯誤）與連接指引 | Meta 帳號一鍵 OAuth（Facebook／IG／Messenger／Threads）☁️；本地走各服務自己的 API key／OAuth 或 MCP server |
-| 真連接執行：Gmail／Calendar／Drive／Spotify／GitHub 等讀寫指令 | 沒有 | **MCP client 真連**：支援 stdio／HTTP MCP server，工具清單注入 Pi session；內建常用範本（檔案系統、GitHub、Gmail／Calendar 若有可用 MCP）並誠實標示每個範本的驗證狀態 | 各服務授權需使用者自備憑證；公司環境可能擋外網，doctor 檢查連通性 |
-| Per-action 權限：讀／寫分開 Allow/Ask/Deny、背景同步開關、recipient 許可管理 | 沒有 | 每 connector 權限樹（讀／寫群組＋單項覆寫）；背景工作使用開關（關閉時排程／Feed 不用該 connector）；寄送類 recipient 許可清單可撤銷 | — |
-| 重新授權流程（reauthorization_required 明確指引） | 沒有 | 連接錯誤分類呈現：未連／授權過期／權限不足／被限流，各給修法，不假裝暫時故障 | — |
+| Connector 目錄：分類瀏覽、搜尋、Connect／View、已連接狀態即時檢查 | **v0.3 改形狀**：不做雲端目錄；「Skills/MCP」頁是公司內 MCP 管理（server 卡片、狀態、範本、測試連線、工具清單與權限） | 維持公司內 MCP 管理形狀，不加外部雲端目錄 | Meta 帳號一鍵 OAuth（Facebook／IG／Messenger／Threads）☁️ 且刻意不做；本地只連公司內網／本機 MCP server |
+| 真連接執行：Gmail／Calendar／Drive／Spotify／GitHub 等讀寫指令 | **v0.3 公司內真連**：MCP client 支援 stdio／streamable HTTP，`protocolVersion 2025-03-26` 握手，tools/list+call 經 Pi extension `mcp_list`／`mcp_call` 注入 agent；範本為內網 GitLab／Jira Data Center／檔案系統／資料庫唯讀（只填形狀、預設停用） | 補 HTTPS（TLS）transport 與 resources/prompts（v0.3 未支援） | 外部雲端服務授權刻意不做；公司環境離線、內網優先，doctor 檢查 MCP 連通 |
+| Per-action 權限：讀／寫分開 Allow/Ask/Deny、背景同步開關、recipient 許可管理 | **v0.3 已有**：逐工具 allow/ask/deny（唯讀預設 allow、可寫預設 ask 跳核准卡）、`allowBackground` 背景開關預設關、ask 在背景直接擋 | recipient 許可管理不適用（無寄送類雲端 connector）；維持逐工具權限 | — |
+| 重新授權流程（reauthorization_required 明確指引） | **v0.3 部分**：無 OAuth 重新授權；連線錯誤分類呈現（連不上／401／403／404／逾時／協定錯誤／程序死亡）並附修法，見 mcp.zh-TW.md 疑難排解表 | 維持錯誤分類與修法指引 | token 由使用者以 `$VAR` 環境變數自備，過期自行更新 |
 | Skills：技能包列表、啟用、依任務載入 | 部分：掃描 Pi skills＋`~/.meowse/skills` 列表，5 個內建範本（晨報、週報、檔案整理、網頁研究、記憶整理） | Skills 移入設定（對齊 Muse 無 Skills 分頁）；補啟用／停用、檢視內容、新增 skill 表單；範本擴充（Feed 產生、Ideas 策展、目標簡報） | Muse 系統 skills 目錄 ☁️；本地 skill 由使用者與 agent 共寫 |
-| 自訂 connector：任意 API／MCP 服務接入、憑證安全存放 | 部分：可新增 connector 設定列 | 自訂 MCP server 表單（指令／URL、環境變數遮罩儲存）；憑證只存本機設定檔並遮罩顯示、不進記憶／日誌 | 託管式 connect link ☁️；本地直接填 |
-| Muse Mail：agent 專屬信箱、收轉寄信、寄信需核准、可排程寄送 | 沒有 | 本地替代：經 connector 接使用者自己的信箱（Gmail MCP 等）收寄，寄送走核准卡 | muse.ai 信箱 ☁️（需 Meta 服務）；不做假信箱 |
+| 自訂 connector：任意 API／MCP 服務接入、憑證安全存放 | **v0.3 已有**：自訂 MCP server 表單（stdio command/args/env、HTTP url/headers、timeout）、`mcp.json` 設定檔、密鑰 `$VAR` 引用＋遮罩顯示、不進匯出備份 | 維持；HTTPS 內網目前需 stdio 包裝 | 託管式 connect link ☁️；本地直接填 |
+| Muse Mail：agent 專屬信箱、收轉寄信、寄信需核准、可排程寄送 | 沒有（v0.3 亦不做） | 不做；公司內信箱若有 MCP server 可自行接入並走權限模型 | muse.ai 信箱 ☁️（需 Meta 服務）；不做假信箱 |
 | 公司／商家 agent：經瀏覽器與商家 agent 交涉前先核准 brief | 沒有 | 瀏覽器任務 brief 核准卡（商家、目標、可分享資訊、可同意範圍） | 依第 10 類本地瀏覽器能力 |
 
 ### 12. 聊天通道
@@ -288,7 +290,7 @@ Top 10 之外但同樣明顯：語音只有瀏覽器 STT/TTS（無即時語音�
 | 主畫面 widgets（Feed／Ideas／Goals／Space／Ask bar） | 沒有 | PWA 捷徑（新對話、Feed、目標） | 原生 widget ☁️ |
 | Share extension（從其他 app 分享進 Muse） | 沒有 | PWA share target（Android Chrome 支援時）；桌面拖放檔案到視窗（已有附件拖放） | iOS share extension ☁️ |
 | 自動更新 | 部分：GitHub Actions tag 發版、使用者自行 sync | 啟動時檢查新版並提示（可關）；不自動覆寫執行檔 | 商店更新 ☁️ |
-| Doctor／診斷：檢查 Pi、模型、資料目錄、埠、extension | 有：`meowse doctor`＋UI 橫幅 | doctor 補：MCP 連通、瀏覽器自動化可用性、排程健康、資料目錄空間 | — |
+| Doctor／診斷：檢查 Pi、模型、資料目錄、埠、extension | 有：`meowse doctor`＋UI 橫幅；**v0.3 doctor 含 MCP 段**（設定檔路徑、各 server 啟用／狀態／工具數） | doctor 補：瀏覽器自動化可用性、排程健康、資料目錄空間 | — |
 | CLI：ask 一次性提問、export/import、install-extension | 有 | 補 `meowse status`（排程／子代理／待核准一覽）方便腳本整合 | — |
 
 ---
@@ -299,7 +301,7 @@ Top 10 之外但同樣明顯：語音只有瀏覽器 STT/TTS（無即時語音�
 
 | 缺口 | 原因 | 使用者實際感受 | 替代方案（v0.2 後） |
 |---|---|---|---|
-| Meta 帳號 connectors 一鍵連接（Facebook／Instagram／Messenger／Threads／WhatsApp 帳號資料） | ☁️ 需 Meta 平台授權與官方 connector | 不能直接讀／發社群帳號內容 | 自備 API／MCP（若服務提供）、瀏覽器操作網站（使用者登入） |
+| Meta 帳號 connectors 一鍵連接（Facebook／Instagram／Messenger／Threads／WhatsApp 帳號資料） | ☁️ 需 Meta 平台授權與官方 connector；v0.3 刻意只做公司內 MCP | 不能直接讀／發社群帳號內容 | 公司內／本機 MCP server（自備）；外部雲端 connectors 不做 |
 | WhatsApp／Instagram 通道聊天 | ☁️ 官方通道綁定 | 不能在 WhatsApp 裡跟喵斯聊、核准卡不在 WhatsApp | 手機瀏覽器／PWA 開 Meowse |
 | 手機原生 app、push 通知、主畫面 widgets、share extension | ☁️ 原生 app 與推播服務 | 關掉瀏覽器收不到通知；無主畫面小工具 | PWA＋瀏覽器通知（分頁／PWA 開著時）；Inbox 回來再看 |
 | 裝置配對（手機健康／簡訊／通知／位置、眼鏡／Quest／Charm／Home Link 硬體） | ☁️ 配對協定與硬體 | 拿不到健康、簡訊、到家提醒；不能控制智慧家庭硬體橋 | MCP 接 Home Assistant 等自備服務；時間提醒代替位置提醒 |
@@ -310,9 +312,9 @@ Top 10 之外但同樣明顯：語音只有瀏覽器 STT/TTS（無即時語音�
 | Muse 模型與媒體生成（Spark／Wonder、Muse Image／Video） | ☁️ Meta 模型 | 能力與風格依使用者 Pi provider；無圖片／影片生成（除非 provider 提供） | provider 有的模型經 Pi／MCP 接入；沒有就明說 |
 | Feed 演算法與口味模型、Ideas 雲端策展 | ☁️ 雲端個人化管線 | Feed／Ideas 品質依 brief、記憶與模型；可能重複或離題 | brief 調整、Love／略過回饋、taste 摘要檔 |
 | Secure Vault 與驗證碼保護管線、旅客證件保管 | ☁️ 雲端加密保管 | 網站密碼不代存代填；登入自己來 | 使用者接管登入；API key 本機遮罩儲存 |
-| Muse Mail 專屬信箱 | ☁️ muse.ai 信箱服務 | 不能轉寄信件給喵斯專屬地址 | 經 connector 接自己的信箱 |
+| Muse Mail 專屬信箱 | ☁️ muse.ai 信箱服務 | 不能轉寄信件給喵斯專屬地址 | 公司內信箱若提供 MCP 可自行接入（走 allow/ask/deny）；不做假信箱 |
 | 公開分享連結（artifact 發布、檔案臨時連結、podcast feed） | ☁️ 雲端託管 | 成果不能一鍵產生公開網址 | 匯出單檔／zip 自行傳送或部署 |
 | 訂閱／用量額度／邀請推薦 | ☁️ 帳號與計費體系 | 費用看 provider 帳單；無額度重置概念 | 本機用量統計＋自設預算提醒 |
 | 真 Pi／Windows 實機／extension 攔截等驗證狀態 | 開發環境限制（非架構限制） | 部分功能「已實作未實機驗證」，可能有環境差異 | README 誠實清單持續維護；doctor 自檢；fake-pi 迴歸測試 |
 
-**結論**：v0.2 能把 Meowse 做成「殼層與日常節奏像 Muse、能力在本地做真」的版本——五分頁、頭像狀態面板、Cmd+K、背景 Feed／Ideas／整理、MCP 真連、本機瀏覽器、完整 Library 與核准／權限。做不到的是雲端那一整層：Meta 帳號、原生 app 與 push、裝置配對、雲端常駐與同步、Wallet、電話簡訊、官方通道。這些缺口應在產品內明說，讓使用者清楚自己用的是「本地版 Muse 形狀」，而不是被假裝的功能誤導。
+**結論**：v0.2 把 Meowse 做成「殼層與日常節奏像 Muse、能力在本地做真」的版本；v0.3 補上公司內 MCP 真連（stdio＋streamable HTTP、tools、權限模型），外部雲端 connectors／OAuth 目錄刻意不做。做不到或不做的是雲端那一整層：Meta 帳號、原生 app 與 push、裝置配對、雲端常駐與同步、Wallet、電話簡訊、官方通道。這些缺口應在產品內明說，讓使用者清楚自己用的是「本地版 Muse 形狀＋公司內 MCP」，而不是被假裝的功能誤導。
