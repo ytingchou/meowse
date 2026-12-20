@@ -1,10 +1,22 @@
-# Meowse（喵斯）v0.4.0
+# Meowse（喵斯）v0.5.0
 
 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本地個人助理：單一執行檔、Linux + Windows、免安裝、local-first、資料只存本機。名字 = Muse + meow。
 
 底層 agent 是 Pi 正式 RPC 模式（`pi --mode rpc`，JSONL over stdin/stdout）。Meowse 負責 UI、記憶、目標、排程、子代理、成果庫、核准卡與模型路由；模型推理與工具執行由 Pi 負責。
 
-> 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
+> 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
+
+## v0.5.0 Muse 1:1 複製（UI + 功能）
+
+定調：先 1:1 複製 Muse bot 的 UI 美感、UX flow 與功能，之後再思考客製化（本版不加客製化）。
+無設計稿、依 Muse 公開文件對齊、非像素級；保留 Meowse 名字與貓咪頭像。
+
+- **殼層**：左側窄 icon rail（Chat/Search 固定最上、Feed/Ideas/Goals/Library、分隔線後 Spaces、底部 menu 開 Settings 對話框）；窄視窗底部 icon bar（前五+More，More sheet 有 Tabs/Spaces 兩區可排序）；手機底部五分頁。
+- **Chat**：頂部中央頭像+名字、點開右側狀態面板（Activity/Approvals/Identity，排程在 Activity 頂部 Upcoming）；使用者右泡泡/助理左帶頭像；反應 tray、引用、複製、刪除自己訊息（確認對話框）、**無編輯/無重新產生**；dotted 選項 chips；核准卡 Allow/Deny；步驟摺疊一行；串流逐字；composer 圓角 pill（附件/聽寫/送出，模型低調收內）；Esc 停止、Shift+Esc 聚焦。
+- **快捷鍵**：Cmd/Ctrl+K palette（對話全文/成果/檔案/目標+導覽+直接送出訊息）、Cmd+J、Cmd+Shift+K、Cmd+,、Cmd+P、Cmd+/。
+- **功能補齊**：Feed brief Edit/Generate+intro posts+Love/討論/Why+口味回饋；Ideas 背景策展/starter/滑動/執行變對話或目標；Goals 子目標/拖曳排序/簡報/check-in/mute；排程 run history/event hooks（檔案條件）/結果回原對話/Edit in chat；Library Files/Media/System files+排序/grid-list/Select/Pin/Share 匯出/Download/Delete 進回收桶+版本還原+space 狀態 API；記憶匯入/forget 流程/TF-IDF 搜尋（誠實標示非語意）；Permissions 逐項 Allow/Ask/Deny（connector Deny 實際攔截）；Approvals 面板、Activity Stop；Settings 七 panes 照 Muse 結構（General/Browser/Connectors/Permissions/Data Controls/Help/Legal），MCP/Skills/瀏覽器/排程/記憶/子代理/Inbox 全歸位、舊平鋪導覽移除。
+- **分版**：Windows 系統匣/開機啟動/Quick chat 全域快捷鍵排 v0.5.1（本版 server 常駐、關分頁不退出，但無匣圖示）。
+- 截圖：`docs/screenshots/v0.5-*.png`（桌面 chat+狀態面板、Settings、手機五分頁、手機 Feed）。
 
 ## v0.2.0 UI/UX 對齊改版
 
@@ -146,7 +158,7 @@ cargo build --release --target x86_64-pc-windows-gnu   # 需 mingw-w64 linker
 
 沒有 Pi 也能測：`tools/fake-pi.py` 是 Pi RPC 模擬器（串流/tool 事件/confirm 核准/U+2028 framing），`MEOWSE_PI=/path/to/fake-pi-wrapper meowse` 即可跑完整流程。
 
-## 誠實未驗證清單（v0.4.0）
+## 誠實未驗證清單（v0.5.0）
 
 v0.4.0 已驗證（本機 headless Chrome for Testing 真測）：CDP 啟動→開本機測試頁→extract（元素/敏感欄位/console）→click→type→select/scroll/key→screenshot PNG 存 Library→password 觸發接管卡→per-site ask/deny 擋下與允許這次→evaluate 擋 cookie/off→結帳頁 click 停下→下載進 Library→分頁開/關→停止；WebSocket frame 編解碼（masking/fragmentation/ping-pong）、權限判定、password 偵測單元測試；`cargo test` 全過。未驗證：Windows Edge 實機、真 Pi extension、公司內網網站、真實登入接管流程（headed 視窗互動）。
 

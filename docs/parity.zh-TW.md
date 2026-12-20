@@ -1,4 +1,6 @@
-# Meowse v0.2.0 功能盤點：與 Muse bot 的對齊對照
+# Meowse 功能盤點：與 Muse bot 的對齊對照
+
+> **v0.5 更新（2026-12-20）**：依使用者定調「先 1:1 複製整個 Muse bot 功能、之後再客製化」，UI 全面重寫為 Muse 形狀（rail＋置中 chat＋狀態面板＋Settings 對話框＋手機五分頁），並補齊 Feed brief/intro/Love、Ideas 背景策展、Goals 子目標/簡報/check-in、排程 run history/hooks/回原對話、Library pin/trash/版本/space 狀態、記憶匯入/forget、Permissions 逐項管理等缺口。逐項對照、本地替代與雲端做不到原因見 [ui-parity.zh-TW.md](ui-parity.zh-TW.md)；Windows 匣/全域快捷鍵排 v0.5.1。以下為 v0.2 盤點原文（v0.3/v0.4 更新註記保留）。
 
 > **v0.4 更新（2026-12-20）**：本機瀏覽器自動化已實作——CDP 直連使用者自己的 Chrome/Edge（手寫 WebSocket、不用 Playwright、獨立 profile、headed 接管、per-site allow/ask/deny、password/結帳停下跳卡、evaluate 擋 cookie/storage、下載進 Library）。下方瀏覽器相關列已更新為 v0.4 狀態；細節見 [browser.zh-TW.md](browser.zh-TW.md)。
 > **v0.3 更新（2026-12-20）**：Connectors 方向已定案並實作——只做公司內 MCP 真連（stdio＋streamable HTTP、tools、allow/ask/deny、背景開關），外部雲端 connectors／OAuth 目錄刻意不做。下方 Connectors/MCP 相關列已更新為 v0.3 狀態；細節見 [mcp.zh-TW.md](mcp.zh-TW.md)。其餘分類仍為 v0.2 盤點。

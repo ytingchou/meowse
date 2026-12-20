@@ -390,6 +390,15 @@ impl App {
         chat_id: &str,
         background: bool,
     ) -> Result<Value, McpError> {
+        // v0.5 Settings>Permissions 逐 connector deny 實際攔截
+        {
+            let store = self.store.lock().unwrap();
+            if store.db.permissions["connectors"][server].as_str() == Some("deny") {
+                return Err(McpError { kind: "denied".into(),
+                    message: format!("Connector「{}」在 Permissions 設定為 Deny，已阻擋", server),
+                    hint: "到 Settings > Permissions 調整。".into() });
+            }
+        }
         let cfg = self.mcp.find(server)?;
         if !cfg.enabled {
             return Err(McpError {
@@ -996,6 +1005,27 @@ impl App {
         loop {
             std::thread::sleep(Duration::from_secs(15));
             let now = util::now_ms();
+            // v0.5 event hooks：kind=hook, expr=file:<相對路徑> 或 file:<路徑>:contains:<文字>
+            {
+                let mut store = self.store.lock().unwrap();
+                let home = self.home.clone();
+                let mut fired: Vec<Schedule> = Vec::new();
+                for sch in store.db.schedules.iter_mut().filter(|x| x.enabled && x.kind=="hook") {
+                    let expr = sch.expr.clone();
+                    let state = hook_state(&home, &expr);
+                    if !state.is_empty() && state != sch.hook_state {
+                        let first = sch.hook_state.is_empty();
+                        sch.hook_state = state;
+                        if !first { sch.last_run = Some(now); fired.push(sch.clone()); }
+                    }
+                }
+                if !fired.is_empty() { store.save(); }
+                drop(store);
+                for sch in fired {
+                    let app = self.clone();
+                    std::thread::spawn(move || app.execute_schedule(&sch));
+                }
+            }
             let due: Vec<Schedule> = {
                 let store = self.store.lock().unwrap();
                 store
@@ -1040,38 +1070,38 @@ impl App {
 
     fn execute_schedule(self: &Arc<Self>, sched: &Schedule) {
         let outcome = self.run_oneshot(&sched.prompt, &sched.mode);
+        let ok_run = outcome.is_ok();
         let (title, body) = match outcome {
             Ok((text, _)) => (sched.name.clone(), text),
             Err(e) => (format!("{}（失敗）", sched.name), format!("排程執行失敗：{}", e)),
         };
+        let summary: String = body.chars().take(160).collect();
         let mut store = self.store.lock().unwrap();
-        if sched.target == "inbox" {
-            store.db.inbox.insert(
-                0,
-                InboxItem {
-                    id: util::new_id("inbox"),
-                    title,
-                    body,
-                    source: "schedule".into(),
-                    read: false,
-                    ts: util::now_ms(),
-                },
-            );
-        } else {
-            store.db.feed.insert(
-                0,
-                FeedItem {
-                    id: util::new_id("feed"),
-                    title,
-                    body,
-                    source: format!("schedule:{}", sched.name),
-                    ts: util::now_ms(),
-                },
-            );
+        if let Some(s) = store.db.schedules.iter_mut().find(|x| x.id == sched.id) {
+            s.run_history.insert(0, json!({"ts":util::now_ms(),"status":if ok_run{"done"}else{"failed"},"summary":summary}));
+            s.run_history.truncate(30);
         }
-        store.save();
-        drop(store);
+        store.log_activity("schedule", &format!("排程「{}」{}", sched.name, if ok_run{"完成"}else{"失敗"}));
+        if sched.target == "chat" && !sched.chat_id.is_empty() {
+            if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == sched.chat_id) {
+                chat.messages.push(Msg{ id:util::new_id("msg"), role:"assistant".into(),
+                    text:format!("**{}**\n\n{}", title, body), steps:vec![], ts:util::now_ms(),
+                    model:String::new(), usage:None, reactions:vec![], reply_to:String::new(), reply_quote:String::new() });
+                chat.updated_at = util::now_ms();
+            }
+        } else if sched.target == "inbox" {
+            store.db.inbox.insert(0, InboxItem{ id:util::new_id("inbox"), title, body,
+                source:"schedule".into(), read:false, ts:util::now_ms() });
+        } else {
+            store.db.feed.insert(0, FeedItem{ id:util::new_id("feed"), title, body,
+                source:format!("schedule:{}", sched.name), ts:util::now_ms(),
+                category:"排程".into(), kicker:sched.name.clone(), ..Default::default() });
+        }
+        store.save(); drop(store);
         self.broadcast("*", json!({"type":"inbox"}));
+        if sched.target=="chat" && !sched.chat_id.is_empty() {
+            self.broadcast(&sched.chat_id, json!({"type":"reload","chatId":sched.chat_id}));
+        }
         self.broadcast("*", json!({"type":"notify","message":format!("排程「{}」已完成", sched.name),"level":"info"}));
     }
 
@@ -1304,7 +1334,7 @@ impl App {
                     detail: format!("來自對話 {} 的追蹤事項", id),
                     status: "active".into(),
                     logs: vec![json!({"ts":util::now_ms(),"text":"建立追蹤"})],
-                    created_at: util::now_ms(),
+                    created_at: util::now_ms(), ..Default::default()
                 };
                 store.db.goals.insert(0, goal.clone());
                 store.save();
@@ -1434,9 +1464,12 @@ impl App {
             }
             ("POST", ["api", "feed", "generate"]) => {
                 // 背景產生一則 Feed（真跑 agent；DEMO 模式為 echo 並在標題標示）
-                let prompt = body["prompt"].as_str().unwrap_or(
-                    "產生一則今日 Feed：讀 MEMORY.md 與最近筆記，整理值得注意的重點。沒有資料就誠實說沒有，不要捏造。"
-                ).to_string();
+                let (brief, taste) = { let store=self.store.lock().unwrap();
+                    (store.db.config.feed_prompt.clone(),
+                     store.db.taste.iter().take(10).map(|t| format!("{}:{}", t["kind"].as_str().unwrap_or(""), t["title"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("；")) };
+                let prompt = body["prompt"].as_str().map(|x|x.to_string()).unwrap_or_else(||
+                    format!("產生一則今日 Feed。Brief：{}。口味回饋（love 多寫類似、skip/delete 少寫）：{}。讀 MEMORY.md、目標與最近筆記，整理值得注意的重點，引用必須來自實際來源。沒有資料就誠實說沒有，不要捏造。",
+                        if brief.is_empty(){"依我的記憶與目標挑值得注意的事"}else{&brief}, taste));
                 let app = self.clone();
                 std::thread::spawn(move || {
                     let (title, body_text) = match app.run_oneshot(&prompt, "fast") {
@@ -1448,6 +1481,7 @@ impl App {
                         store.db.feed.insert(0, FeedItem {
                             id: util::new_id("feed"), title, body: body_text,
                             source: "manual-generate".into(), ts: util::now_ms(),
+                            category:"Feed".into(), kicker:"今日".into(), why:"依你的 Feed brief 產生".into(), ..Default::default()
                         });
                         store.save();
                     }
@@ -1469,6 +1503,9 @@ impl App {
                     status: "active".into(),
                     logs: vec![],
                     created_at: util::now_ms(),
+                    parent_id: body["parentId"].as_str().unwrap_or("").into(),
+                    sort_order: body["sortOrder"].as_i64().unwrap_or(0),
+                    muted: false,
                 };
                 store.db.goals.insert(0, goal.clone());
                 store.save();
@@ -1480,13 +1517,17 @@ impl App {
                     if let Some(t) = body["title"].as_str() { g.title = t.into(); }
                     if let Some(d) = body["detail"].as_str() { g.detail = d.into(); }
                     if let Some(s) = body["status"].as_str() { g.status = s.into(); }
+                    if let Some(v) = body["parentId"].as_str() { g.parent_id = v.into(); }
+                    if let Some(v) = body["sortOrder"].as_i64() { g.sort_order = v; }
+                    if let Some(v) = body["muted"].as_bool() { g.muted = v; }
                     store.save();
                     ok(json!({"ok":true}))
                 } else { err("找不到目標") }
             }
             ("DELETE", ["api", "goals", id]) => {
                 let mut store = self.store.lock().unwrap();
-                store.db.goals.retain(|g| &g.id != id);
+                store.db.goals.retain(|g| &g.id != id && g.parent_id != *id);
+                store.db.schedules.retain(|x| x.goal_id != *id);
                 store.save();
                 ok(json!({"ok":true}))
             }
@@ -1523,7 +1564,7 @@ impl App {
                             next_run: util::schedule_next(kind, expr, util::now_ms(), offset),
                             last_run: None,
                             missed: 0,
-                            created_at: util::now_ms(),
+                            created_at: util::now_ms(), ..Default::default()
                         };
                         store.db.schedules.push(sched.clone());
                         store.save();
@@ -1538,7 +1579,7 @@ impl App {
                 let mut store = self.store.lock().unwrap();
                 let offset = store.db.config.timezone_offset_minutes;
                 let next = util::schedule_next(&kind, &expr, util::now_ms(), offset);
-                if next.is_none() {
+                if next.is_none() && kind != "hook" {
                     return err("排程表達式無法解析（cron 需 5 欄、interval 如 30m/2h、once 如 2026-12-21 09:00）");
                 }
                 let sched = Schedule {
@@ -1554,6 +1595,9 @@ impl App {
                     last_run: None,
                     missed: 0,
                     created_at: util::now_ms(),
+                    chat_id: body["chatId"].as_str().unwrap_or("").into(),
+                    goal_id: body["goalId"].as_str().unwrap_or("").into(),
+                    run_history: vec![], hook_state: String::new(),
                 };
                 store.db.schedules.push(sched.clone());
                 store.save();
@@ -1570,6 +1614,8 @@ impl App {
                     if let Some(v) = body["enabled"].as_bool() { s.enabled = v; }
                     if let Some(v) = body["target"].as_str() { s.target = v.into(); }
                     if let Some(v) = body["mode"].as_str() { s.mode = v.into(); }
+                    if let Some(v) = body["chatId"].as_str() { s.chat_id = v.into(); }
+                    if let Some(v) = body["goalId"].as_str() { s.goal_id = v.into(); }
                     s.next_run = util::schedule_next(&s.kind.clone(), &s.expr.clone(), util::now_ms(), offset);
                     store.save();
                     ok(json!({"ok":true}))
@@ -1609,7 +1655,8 @@ impl App {
                     title: body["title"].as_str().unwrap_or("").into(),
                     body: body["body"].as_str().unwrap_or("").into(),
                     source: "manual".into(),
-                    ts: util::now_ms(),
+                    ts: util::now_ms(), category: body["category"].as_str().unwrap_or("手動").into(),
+                    kicker: body["kicker"].as_str().unwrap_or("").into(), ..Default::default()
                 };
                 store.db.feed.insert(0, item.clone());
                 store.save();
@@ -1629,7 +1676,7 @@ impl App {
                     title: body["title"].as_str().unwrap_or("").into(),
                     body: body["body"].as_str().unwrap_or("").into(),
                     status: "open".into(),
-                    ts: util::now_ms(),
+                    ts: util::now_ms(), expires_at: util::now_ms()+14*86_400_000,
                 };
                 store.db.ideas.insert(0, item.clone());
                 store.save();
@@ -1638,7 +1685,8 @@ impl App {
             ("PATCH", ["api", "ideas", id]) => {
                 let mut store = self.store.lock().unwrap();
                 if let Some(i) = store.db.ideas.iter_mut().find(|i| &i.id == id) {
-                    if let Some(s) = body["status"].as_str() { i.status = s.into(); }
+                    if let Some(s) = body["status"].as_str() { i.status = s.into();
+                        if s=="skipped" { let t=i.title.clone(); store.db.taste.insert(0,json!({"ts":util::now_ms(),"kind":"idea-skip","title":t})); } }
                     store.save();
                     ok(json!({"ok":true}))
                 } else { err("找不到 idea") }
@@ -1917,6 +1965,10 @@ impl App {
                     "piPath": cfg.pi_path, "onboarded": cfg.onboarded, "port": cfg.port,
                     "assistantName": cfg.assistant_name, "assistantEmoji": cfg.assistant_emoji,
                     "personality": cfg.personality, "theme": cfg.theme,
+                    "feedPrompt": cfg.feed_prompt, "accent": cfg.accent, "language": cfg.language,
+                    "proactiveEnabled": cfg.proactive_enabled, "proactiveFrequency": cfg.proactive_frequency,
+                    "proactiveTopics": cfg.proactive_topics, "quietHours": cfg.quiet_hours,
+                    "notifications": cfg.notifications, "tabOrder": cfg.tab_order,
                 }))
             }
             ("PUT", ["api", "config"]) | ("POST", ["api", "onboarding"]) => {
@@ -1929,6 +1981,15 @@ impl App {
                         if let Some(v) = body["thinking"].as_str() { cfg.thinking = v.into(); }
                         if let Some(v) = body["timezoneOffsetMinutes"].as_i64() { cfg.timezone_offset_minutes = v; }
                         if let Some(v) = body["piPath"].as_str() { cfg.pi_path = v.into(); }
+                        if let Some(v) = body["feedPrompt"].as_str() { cfg.feed_prompt = v.into(); }
+                        if let Some(v) = body["accent"].as_str() { cfg.accent = v.into(); }
+                        if let Some(v) = body["language"].as_str() { cfg.language = v.into(); }
+                        if let Some(v) = body["proactiveEnabled"].as_bool() { cfg.proactive_enabled = v; }
+                        if let Some(v) = body["proactiveFrequency"].as_str() { cfg.proactive_frequency = v.into(); }
+                        if let Some(v) = body["proactiveTopics"].as_str() { cfg.proactive_topics = v.into(); }
+                        if let Some(v) = body["quietHours"].as_str() { cfg.quiet_hours = v.into(); }
+                        if let Some(v) = body["notifications"].as_bool() { cfg.notifications = v; }
+                        if let Some(v) = body["tabOrder"].as_array() { cfg.tab_order = v.iter().filter_map(|x|x.as_str().map(|t|t.to_string())).collect(); }
                         if seg == ["api", "onboarding"] {
                             cfg.onboarded = true;
                         }
@@ -1969,6 +2030,245 @@ impl App {
                     Ok(()) => ok(json!({"ok":true})),
                     Err(e) => err(&e),
                 }
+            }
+            // ---------- v0.5 Muse 1:1 補齊 ----------
+            ("DELETE", ["api", "chats", id, "messages", msg_id]) => {
+                let mut store = self.store.lock().unwrap();
+                match store.delete_own_message(id, msg_id) {
+                    Ok(()) => { store.save(); ok(json!({"ok":true})) }
+                    Err(e) => err(&e),
+                }
+            }
+            ("PATCH", ["api", "feed", id]) => {
+                let mut store = self.store.lock().unwrap();
+                if let Some(f) = store.db.feed.iter_mut().find(|f| &f.id == id) {
+                    if let Some(v) = body["loved"].as_bool() { f.loved = v;
+                        let t=f.title.clone();
+                        store.db.taste.insert(0,json!({"ts":util::now_ms(),"kind":if v{"love"}else{"unlove"},"title":t}));
+                        store.db.taste.truncate(100);
+                    }
+                    store.save(); ok(json!({"ok":true}))
+                } else { err("找不到 Feed 帖") }
+            }
+            ("POST", ["api", "ideas", "generate"]) => {
+                let app = self.clone();
+                std::thread::spawn(move || {
+                    let prompt = "依 MEMORY.md、目標與近期對話，提出 3 個值得做的想法，每行一個，格式：標題｜一句說明。不要重複已略過主題，沒有依據就誠實說沒有。";
+                    if let Ok((text,_)) = app.run_oneshot(prompt, "fast") {
+                        let mut store = app.store.lock().unwrap();
+                        for line in text.lines().filter(|l| l.contains('｜') || l.contains('|')).take(3) {
+                            let mut it = line.splitn(2, ['｜','|']);
+                            let title = it.next().unwrap_or("").trim().trim_start_matches(['-','*',' ']).to_string();
+                            let body_text = it.next().unwrap_or("").trim().to_string();
+                            if !title.is_empty() {
+                                store.db.ideas.insert(0, Idea{ id:util::new_id("idea"), title, body:body_text,
+                                    status:"open".into(), ts:util::now_ms(), expires_at:util::now_ms()+14*86_400_000 });
+                            }
+                        }
+                        store.log_activity("ideas","背景產生 Ideas");
+                        store.save();
+                    }
+                    app.broadcast("*", json!({"type":"inbox"}));
+                    app.broadcast("*", json!({"type":"notify","message":"Ideas 已更新","level":"info"}));
+                });
+                ok(json!({"ok":true,"message":"已在背景產生 Ideas"}))
+            }
+            ("POST", ["api", "goals", id, "briefing"]) => {
+                let goal = { let store=self.store.lock().unwrap();
+                    store.db.goals.iter().find(|g|&g.id==id).map(|g|(g.title.clone(),g.detail.clone(),
+                        g.logs.iter().map(|l|l["text"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>().join("；"))) };
+                match goal { Some((title,detail,logs)) => {
+                    let app=self.clone(); let gid=id.to_string();
+                    std::thread::spawn(move || {
+                        let prompt=format!("為目標「{}」寫一份簡報（letter 形式）：目前進度、風險、下一步。詳情：{}。日誌：{}。沒有資料就誠實說。",title,detail,logs);
+                        let text=match app.run_oneshot(&prompt,"fast"){Ok((t,_))=>t,Err(e)=>format!("簡報產生失敗：{}",e)};
+                        let mut store=app.store.lock().unwrap();
+                        if let Some(g)=store.db.goals.iter_mut().find(|g|g.id==gid){
+                            g.logs.push(json!({"ts":util::now_ms(),"text":format!("簡報：{}",text)}));
+                        }
+                        store.log_activity("goal","產生目標簡報"); store.save();
+                        app.broadcast("*", json!({"type":"notify","message":"目標簡報已產生","level":"info"}));
+                    });
+                    ok(json!({"ok":true,"message":"已在背景產生簡報"}))
+                } None => err("找不到目標") }
+            }
+            ("GET", ["api", "approvals"]) => {
+                ok(json!({"pending": self.pending_helps.lock().unwrap().values().cloned().collect::<Vec<_>>()}))
+            }
+            ("GET", ["api", "activity"]) => {
+                let store=self.store.lock().unwrap();
+                ok(json!({"activity":store.db.activity,"subagents":store.db.subagents,
+                          "schedules":store.db.schedules,"inbox":store.db.inbox.iter().take(20).cloned().collect::<Vec<_>>()}))
+            }
+            ("POST", ["api", "activity", "stop"]) => {
+                let chat_id=body["chatId"].as_str().unwrap_or("");
+                let sub_id=body["subagentId"].as_str().unwrap_or("");
+                if !chat_id.is_empty() {
+                    if let Some(s)=self.sessions.lock().unwrap().get(chat_id){ let _=s.abort(); }
+                }
+                if !sub_id.is_empty() {
+                    let mut store=self.store.lock().unwrap();
+                    if let Some(sa)=store.db.subagents.iter_mut().find(|x|x.id==sub_id && x.status=="running"){
+                        sa.status="failed".into(); sa.result="使用者在 Activity 停止".into();
+                    }
+                    store.save();
+                }
+                ok(json!({"ok":true}))
+            }
+            ("GET", ["api", "permissions"]) => {
+                let store=self.store.lock().unwrap();
+                ok(json!({"permissions":store.db.permissions,
+                          "browserSites": self.browser.status_json()["sites"].clone()}))
+            }
+            ("PUT", ["api", "permissions"]) | ("POST", ["api", "permissions"]) => {
+                let mut store=self.store.lock().unwrap();
+                if body["reset"].as_bool()==Some(true){
+                    store.db.permissions=json!({"connectors":{},"websites":{},"spaces":{},"schedules":{}});
+                } else if let Some(p)=body.get("permissions") {
+                    store.db.permissions=p.clone();
+                }
+                store.log_activity("permissions","更新權限設定"); store.save();
+                ok(json!({"ok":true,"permissions":store.db.permissions}))
+            }
+            ("POST", ["api", "memory", "import"]) => {
+                let content=body["content"].as_str().unwrap_or("").trim().to_string();
+                if content.is_empty(){ return err("匯入內容不可為空"); }
+                let source=body["source"].as_str().unwrap_or("其他 AI").to_string();
+                let rel=format!("memory/imported-{}.md", util::date_key(util::now_ms(),480));
+                let path=self.home.join(&rel);
+                let prev=fs::read_to_string(&path).unwrap_or_default();
+                let text=format!("{}\n\n## 匯入自 {}（{}）\n\n{}\n",prev,source,util::date_key(util::now_ms(),480),content);
+                match util::atomic_write(&path,text.as_bytes()){
+                    Ok(())=>{ let mut store=self.store.lock().unwrap();
+                        store.log_activity("memory","匯入記憶"); store.save();
+                        ok(json!({"ok":true,"path":rel})) }
+                    Err(e)=>err(&e.to_string()),
+                }
+            }
+            ("POST", ["api", "memory", "forget"]) => {
+                let q=body["query"].as_str().unwrap_or("").trim().to_string();
+                if q.is_empty(){ return err("忘記關鍵字不可為空"); }
+                if body["confirm"].as_bool()==Some(true){
+                    let mut store=self.store.lock().unwrap();
+                    let removed=store.forget_delete(&q);
+                    let remaining=store.forget_scan(&q).len();
+                    store.log_activity("memory","執行 forget"); store.save();
+                    ok(json!({"ok":true,"removed":removed,"remaining":remaining,
+                              "note":"已匯出備份與 Pi session 檔中的殘留無法保證全清"}))
+                } else {
+                    let store=self.store.lock().unwrap();
+                    ok(json!({"ok":true,"matches":store.forget_scan(&q)}))
+                }
+            }
+            ("POST", ["api", "reset"]) => {
+                if body["confirm"].as_str()!=Some("RESET"){ return err("需要輸入 RESET 確認"); }
+                let mut store=self.store.lock().unwrap();
+                store.reset_data(); store.seed_intro(); store.save();
+                ok(json!({"ok":true}))
+            }
+            ("POST", ["api", "spaces", "pin"]) => {
+                let path=body["path"].as_str().unwrap_or("").to_string();
+                let pinned=body["pinned"].as_bool().unwrap_or(true);
+                let mut store=self.store.lock().unwrap();
+                store.db.pinned_files.retain(|x|x!=&path);
+                if pinned{ store.db.pinned_files.push(path); }
+                store.save(); ok(json!({"ok":true}))
+            }
+            ("DELETE", ["api", "spaces", "file"]) => {
+                // 移入回收桶（30 天概念；還原/永久刪除見 trash 路由）
+                let rel=req.query.get("path").cloned().unwrap_or_default();
+                if !(rel.starts_with("workspace/spaces/")||rel.starts_with("workspace/library/")||rel.starts_with("workspace/uploads/")){
+                    return err("只能刪除 Library 內的檔案");
+                }
+                let store=self.store.lock().unwrap();
+                match store.safe_path(&rel){ Some(p) if p.is_file()=>{
+                    let trash_rel=format!("workspace/.trash/{}-{}",util::now_ms(),p.file_name().unwrap_or_default().to_string_lossy());
+                    let dest=self.home.join(&trash_rel);
+                    if let Some(parent)=dest.parent(){ let _=fs::create_dir_all(parent); }
+                    match fs::rename(&p,&dest){ Ok(())=>{
+                        drop(store);
+                        let mut store=self.store.lock().unwrap();
+                        store.db.trash.insert(0,json!({"path":rel,"trashPath":trash_rel,"deletedAt":util::now_ms(),
+                            "name":p.file_name().unwrap_or_default().to_string_lossy()}));
+                        store.db.pinned_files.retain(|x|x!=&rel);
+                        store.save(); ok(json!({"ok":true,"trashed":true}))
+                    } Err(e)=>err(&e.to_string()) }
+                } _=>err("檔案不存在或路徑不合法") }
+            }
+            ("GET", ["api", "trash"]) => ok(json!(self.store.lock().unwrap().db.trash)),
+            ("POST", ["api", "trash", "restore"]) => {
+                let trash_path=body["trashPath"].as_str().unwrap_or("").to_string();
+                let mut store=self.store.lock().unwrap();
+                let item=store.db.trash.iter().find(|t|t["trashPath"].as_str()==Some(&trash_path)).cloned();
+                match item{ Some(it)=>{
+                    let dest=self.home.join(it["path"].as_str().unwrap_or(""));
+                    if let Some(parent)=dest.parent(){ let _=fs::create_dir_all(parent); }
+                    match fs::rename(self.home.join(&trash_path),&dest){ Ok(())=>{
+                        store.db.trash.retain(|t|t["trashPath"].as_str()!=Some(&trash_path));
+                        store.save(); ok(json!({"ok":true}))
+                    } Err(e)=>err(&e.to_string()) }
+                } None=>err("回收桶找不到此項目") }
+            }
+            ("POST", ["api", "trash", "purge"]) => {
+                let trash_path=body["trashPath"].as_str().unwrap_or("").to_string();
+                if !trash_path.starts_with("workspace/.trash/"){ return err("路徑不合法"); }
+                let _=fs::remove_file(self.home.join(&trash_path));
+                let mut store=self.store.lock().unwrap();
+                store.db.trash.retain(|t|t["trashPath"].as_str()!=Some(&trash_path));
+                store.save(); ok(json!({"ok":true}))
+            }
+            ("GET", ["api", "spaces", "state"]) => {
+                let rel=req.query.get("path").cloned().unwrap_or_default();
+                let key=rel.replace(['/', '\\'], "_");
+                let p=self.home.join(format!("workspace/spaces/.state/{}.json",key));
+                let content=fs::read_to_string(&p).unwrap_or_else(|_|"{}".into());
+                ok(json!({"path":rel,"state":serde_json::from_str::<Value>(&content).unwrap_or(json!({}))}))
+            }
+            ("PUT", ["api", "spaces", "state"]) | ("POST", ["api", "spaces", "state"]) => {
+                let rel=body["path"].as_str().unwrap_or("").to_string();
+                if rel.is_empty(){ return err("需要 space path"); }
+                let key=rel.replace(['/', '\\'], "_");
+                let p=self.home.join(format!("workspace/spaces/.state/{}.json",key));
+                let state=body.get("state").cloned().unwrap_or(json!({}));
+                match util::atomic_write(&p,state.to_string().as_bytes()){
+                    Ok(())=>ok(json!({"ok":true})), Err(e)=>err(&e.to_string()) }
+            }
+            ("POST", ["api", "spaces", "file"]) => {
+                // 寫入 Library 檔案並留版本快照
+                let rel=body["path"].as_str().unwrap_or("").to_string();
+                if !(rel.starts_with("workspace/spaces/")||rel.starts_with("workspace/library/")){
+                    return err("只能寫入 spaces/library");
+                }
+                let store=self.store.lock().unwrap();
+                match store.safe_path(&rel){ Some(p)=>{
+                    if p.is_file(){
+                        let vdir=self.home.join("workspace/.versions").join(rel.replace(['/', '\\'],"_"));
+                        let _=fs::create_dir_all(&vdir);
+                        let _=fs::copy(&p,vdir.join(format!("{}",util::now_ms())));
+                    }
+                    match util::atomic_write(&p,body["content"].as_str().unwrap_or("").as_bytes()){
+                        Ok(())=>ok(json!({"ok":true})), Err(e)=>err(&e.to_string()) }
+                } None=>err("路徑不合法") }
+            }
+            ("GET", ["api", "spaces", "versions"]) => {
+                let rel=req.query.get("path").cloned().unwrap_or_default();
+                let vdir=self.home.join("workspace/.versions").join(rel.replace(['/', '\\'],"_"));
+                let mut out=Vec::new();
+                if let Ok(rd)=fs::read_dir(&vdir){ for e in rd.flatten(){
+                    out.push(json!({"version":e.file_name().to_string_lossy(),"size":e.metadata().map(|m|m.len()).unwrap_or(0)}));
+                }}
+                out.sort_by(|a,b|b["version"].as_str().cmp(&a["version"].as_str()));
+                ok(json!(out))
+            }
+            ("POST", ["api", "spaces", "restore"]) => {
+                let rel=body["path"].as_str().unwrap_or("").to_string();
+                let version=body["version"].as_str().unwrap_or("").to_string();
+                if version.contains(['/', '\\'])||version.contains(".."){ return err("版本不合法"); }
+                let src=self.home.join("workspace/.versions").join(rel.replace(['/', '\\'],"_")).join(&version);
+                let store=self.store.lock().unwrap();
+                match store.safe_path(&rel){ Some(p)=>{
+                    match fs::copy(&src,&p){ Ok(_)=>ok(json!({"ok":true})), Err(e)=>err(&e.to_string()) }
+                } None=>err("路徑不合法") }
             }
             _ => Response::json(404, &json!({"ok":false,"error":"找不到此 API"})),
         }
@@ -2148,6 +2448,20 @@ impl App {
         }
         walk(&self.home, &self.home.join("workspace/spaces"), &mut out, 0);
         walk(&self.home, &self.home.join("workspace/library"), &mut out, 0);
+        walk(&self.home, &self.home.join("workspace/uploads"), &mut out, 0);
+        // System files：Meowse 自己的檔案（唯讀呈現）
+        for name in ["MEMORY.md","SOUL.md","IDENTITY.md","USER.md","AGENTS.md","data.json"] {
+            let p = self.home.join(name);
+            if let Ok(m) = fs::metadata(&p) {
+                out.push(json!({"name":name,"path":name,"size":m.len(),"mtime":0,"kind":"md","system":true}));
+            }
+        }
+        let pinned = self.store.lock().unwrap().db.pinned_files.clone();
+        for f in out.iter_mut() {
+            let path = f["path"].as_str().unwrap_or("").to_string();
+            f["pinned"] = json!(pinned.contains(&path));
+            if f.get("system").is_none() { f["system"] = json!(false); }
+        }
         out.sort_by_key(|f| -f["mtime"].as_i64().unwrap_or(0));
         out
     }
@@ -2300,6 +2614,24 @@ fn mask_value(v: &Value) -> Value {
 }
 
 /// 內建排程範本：(名稱, prompt, kind, expr, target, mode)
+fn hook_state(home: &std::path::Path, expr: &str) -> String {
+    let Some(rest) = expr.strip_prefix("file:") else { return String::new() };
+    let (rel, needle) = match rest.split_once(":contains:") {
+        Some((a,b)) => (a, Some(b.to_string())), None => (rest, None),
+    };
+    if rel.contains("..") { return String::new(); }
+    let path = home.join(rel);
+    match needle {
+        Some(n) => match std::fs::read_to_string(&path) {
+            Ok(c) => if c.contains(&n) { format!("contains:{}", n) } else { "absent".into() },
+            Err(_) => String::new(),
+        },
+        None => std::fs::metadata(&path).ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis().to_string()).unwrap_or_default(),
+    }
+}
 fn schedule_template(name: &str) -> Option<(&'static str, &'static str, &'static str, &'static str, &'static str, &'static str)> {
     match name {
         "morning-brief" => Some((
@@ -2326,6 +2658,16 @@ fn schedule_template(name: &str) -> Option<(&'static str, &'static str, &'static
             "每週回顧",
             "產生本週回顧：目標進度、完成事項、記憶新增、下週重點，輸出到 Feed。",
             "cron", "0 20 * * 0", "feed", "deep",
+        )),
+        "feed-daily" => Some((
+            "Feed 每日產生",
+            "依使用者的 Feed brief（config feed_prompt）產生一則 Feed 短帖：讀 MEMORY.md、目標與最近筆記，引用必須來自實際來源，沒有資料就誠實說沒有。",
+            "cron", "0 7 * * *", "feed", "fast",
+        )),
+        "ideas-daily" => Some((
+            "Ideas 每日策展",
+            "依記憶、目標與近期對話，提出 3 個值得做的想法，每行一個，格式：標題｜說明。不要重複已略過的主題。",
+            "cron", "30 7 * * *", "inbox", "fast",
         )),
         "memory-tidy" => Some((
             "記憶整理",

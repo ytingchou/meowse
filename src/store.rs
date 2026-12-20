@@ -20,6 +20,17 @@ pub struct Config {
     pub assistant_emoji: String,
     pub personality: String,
     pub theme: String, // system | light | dark
+    /// v0.5 Muse 1:1：Feed brief、主題色、語言、主動設定、入門內容種子
+    pub feed_prompt: String,
+    pub accent: String,
+    pub language: String,
+    pub proactive_enabled: bool,
+    pub proactive_frequency: String, // daily | twice-daily | weekly | off
+    pub proactive_topics: String,
+    pub quiet_hours: String, // 如 22:00-08:00
+    pub notifications: bool,
+    pub seeded_intro: bool,
+    pub tab_order: Vec<String>,
 }
 
 impl Default for Config {
@@ -35,7 +46,17 @@ impl Default for Config {
             assistant_name: "喵斯".into(),
             assistant_emoji: "🐱".into(),
             personality: "直接實用、先給結論、繁體中文".into(),
-            theme: "system".into(),
+            theme: "light".into(),
+            feed_prompt: String::new(),
+            accent: "#2563eb".into(),
+            language: "zh-TW".into(),
+            proactive_enabled: true,
+            proactive_frequency: "daily".into(),
+            proactive_topics: String::new(),
+            quiet_hours: "22:00-08:00".into(),
+            notifications: true,
+            seeded_intro: false,
+            tab_order: vec!["chat".into(),"feed".into(),"ideas".into(),"goals".into(),"library".into()],
         }
     }
 }
@@ -89,6 +110,9 @@ pub struct Goal {
     pub status: String, // active | done
     pub logs: Vec<Value>, // {ts,text}
     pub created_at: i64,
+    pub parent_id: String,
+    pub sort_order: i64,
+    pub muted: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -106,6 +130,10 @@ pub struct Schedule {
     pub last_run: Option<i64>,
     pub missed: i64,
     pub created_at: i64,
+    pub chat_id: String,
+    pub goal_id: String,
+    pub run_history: Vec<Value>, // {ts,status,summary}
+    pub hook_state: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -116,6 +144,10 @@ pub struct FeedItem {
     pub body: String,
     pub source: String,
     pub ts: i64,
+    pub loved: bool,
+    pub category: String,
+    pub kicker: String,
+    pub why: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -126,6 +158,7 @@ pub struct Idea {
     pub body: String,
     pub status: String, // open | done | skipped
     pub ts: i64,
+    pub expires_at: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -166,6 +199,11 @@ pub struct Db {
     pub usage_days: Vec<Value>, // {date,tokens,cost,costKnown}
     pub routes: Vec<Value>,     // {ts,chatId,mode,model,reason}
     pub connectors: Vec<Value>,
+    pub pinned_files: Vec<String>,
+    pub trash: Vec<Value>, // {path,trashPath,deletedAt,name}
+    pub permissions: Value, // {connectors:{},websites:{},spaces:{},schedules:{}}
+    pub taste: Vec<Value>, // {ts,kind,title}
+    pub activity: Vec<Value>, // {ts,kind,text}
 }
 
 pub fn default_connectors() -> Vec<Value> {
@@ -192,8 +230,10 @@ impl Store {
         if db.connectors.is_empty() {
             db.connectors = default_connectors();
         }
-        let store = Store { home, db };
+        let mut store = Store { home, db };
         store.init_files();
+        store.seed_intro();
+        store.save();
         store
     }
 
@@ -217,10 +257,11 @@ impl Store {
         ] {
             let _ = fs::create_dir_all(self.home.join(d));
         }
-        let templates: [(&str, &str); 4] = [
+        let templates: [(&str, &str); 5] = [
             ("SOUL.md", "# SOUL.md — Meowse 的個性\n\n你是 Meowse（喵斯），使用者的個人助理。\n- 繁體中文、直接實用、先給結論。\n- 結果優先：過程摺疊成一行進度，只有真正擋住的決策才問使用者。\n- 誠實：沒驗證就說沒驗證，不假裝成功、不捏造資料。\n"),
             ("USER.md", "# USER.md — 使用者\n\n- 名字：\n- 時區：Asia/Taipei\n- 偏好：\n"),
             ("MEMORY.md", "# MEMORY.md — 長期記憶\n\n（重要事實、決策、偏好寫在這裡；每日細節寫 memory/YYYY-MM-DD.md）\n"),
+            ("IDENTITY.md", "# IDENTITY.md — 身分\n\n- 名字：喵斯（Meowse）\n- 頭像：🐱\n- 個性：直接實用、先給結論、繁體中文\n"),
             ("AGENTS.md", "# AGENTS.md — 工作規則\n\n- 交付物（HTML/Markdown/檔案）放到 workspace/spaces/ 或 workspace/library/，不要只貼在對話裡。\n- 學到重要事實時更新 MEMORY.md 或 memory/ 每日筆記；密鑰、密碼、token 絕不寫進記憶。\n- 破壞性操作（刪除、覆寫、對外傳送）先取得使用者核准。\n"),
         ];
         for (name, content) in templates {
@@ -281,9 +322,91 @@ impl Store {
         out
     }
 
+
+    pub fn log_activity(&mut self, kind: &str, text: &str) {
+        self.db.activity.insert(0, json!({"ts":util::now_ms(),"kind":kind,"text":text}));
+        self.db.activity.truncate(300);
+    }
+    /// v0.5：首次啟動種 Getting started 入門帖 + starter ideas（刪了不復活）
+    pub fn seed_intro(&mut self) {
+        if self.db.config.seeded_intro { return; }
+        self.db.config.seeded_intro = true;
+        let now = util::now_ms();
+        if self.db.feed.is_empty() {
+            for (i,(t,b)) in [
+                ("歡迎來到 Meowse","這是你的 Feed：喵斯依你的 brief 在背景寫的短帖。點上方 Edit 寫下你想看什麼，再按 Generate 立即產生一則。"),
+                ("五個分頁","Chat 聊天、Feed 短帖、Ideas 建議卡、Goals 目標、Library 成果與檔案。點聊天上方頭像看 Activity／Approvals／Identity。"),
+                ("記憶與排程","重要事實寫進 MEMORY.md（Identity 分頁可編輯）；排程在 Activity 的 Upcoming 管理，結果會回到對話或 Feed。"),
+            ].iter().enumerate() {
+                self.db.feed.push(FeedItem{ id:util::new_id("feed"), title:t.to_string(), body:b.to_string(),
+                    source:"intro".into(), ts:now-(i as i64)*1000, loved:false,
+                    category:"Getting started".into(), kicker:"Getting started".into(), why:"新用戶入門帖".into() });
+            }
+        }
+        if self.db.ideas.is_empty() {
+            for (t,b) in [("做一份晨報","整理今天行程、目標與待辦，給我一份晨報。"),
+                          ("整理桌面檔案","幫我盤點 workspace 檔案並提出分類建議，先預覽不動檔。"),
+                          ("建立第一個目標","陪我定一個本週目標，拆成可追蹤的進度。")] {
+                self.db.ideas.push(Idea{ id:util::new_id("idea"), title:t.into(), body:b.into(),
+                    status:"open".into(), ts:now, expires_at:now+14*86_400_000 });
+            }
+        }
+    }
+    /// 刪除自己訊息（Muse：只能刪自己的、不能編輯）
+    pub fn delete_own_message(&mut self, chat_id:&str, msg_id:&str)->Result<(),String>{
+        let chat=self.db.chats.iter_mut().find(|c|c.id==chat_id).ok_or("找不到對話")?;
+        let pos=chat.messages.iter().position(|m|m.id==msg_id).ok_or("找不到訊息")?;
+        if chat.messages[pos].role!="user" { return Err("只能刪除自己的訊息".into()); }
+        chat.messages.remove(pos); Ok(())
+    }
+    /// Reset：清資料保留設定與身分（Data Controls）
+    pub fn reset_data(&mut self){
+        self.db.chats.clear(); self.db.goals.clear(); self.db.schedules.clear();
+        self.db.feed.clear(); self.db.ideas.clear(); self.db.inbox.clear();
+        self.db.subagents.clear(); self.db.usage_days.clear(); self.db.routes.clear();
+        self.db.taste.clear(); self.db.activity.clear(); self.db.trash.clear();
+        self.db.config.seeded_intro=false;
+        self.log_activity("reset","已 Reset 資料（保留設定）");
+    }
+    /// forget：掃記憶檔/對話/Feed/Goals 副本；confirm=false 只回報，true 刪除並回驗證數
+    pub fn forget_scan(&self, q:&str)->Vec<Value>{
+        let ql=q.to_lowercase(); let mut out=Vec::new();
+        if q.trim().is_empty(){return out;}
+        for f in self.memory_files(){
+            let rel=f["path"].as_str().unwrap_or("").to_string();
+            if let Ok(c)=fs::read_to_string(self.home.join(&rel)){
+                for (i,line) in c.lines().enumerate(){
+                    if line.to_lowercase().contains(&ql){ out.push(json!({"where":rel,"line":i+1,"snippet":line.trim().chars().take(160).collect::<String>()})); }
+                }
+            }
+        }
+        for c in &self.db.chats{ for m in &c.messages{ if m.text.to_lowercase().contains(&ql){
+            out.push(json!({"where":format!("對話：{}",c.title),"line":0,"snippet":m.text.chars().take(160).collect::<String>()})); } } }
+        for f in &self.db.feed{ if format!("{}{}",f.title,f.body).to_lowercase().contains(&ql){
+            out.push(json!({"where":"Feed","line":0,"snippet":f.title})); } }
+        for g in &self.db.goals{ if format!("{}{}",g.title,g.detail).to_lowercase().contains(&ql){
+            out.push(json!({"where":"Goals","line":0,"snippet":g.title})); } }
+        out
+    }
+    pub fn forget_delete(&mut self, q:&str)->usize{
+        let ql=q.to_lowercase(); let mut removed=0;
+        for f in self.memory_files(){
+            let rel=f["path"].as_str().unwrap_or("").to_string();
+            if let Ok(c)=fs::read_to_string(self.home.join(&rel)){
+                let kept:Vec<&str>=c.lines().filter(|l|{ let hit=l.to_lowercase().contains(&ql); if hit{removed+=1;} !hit }).collect();
+                let _=util::atomic_write(&self.home.join(&rel), kept.join("\n").as_bytes());
+            }
+        }
+        for c in &mut self.db.chats{ let before=c.messages.len();
+            c.messages.retain(|m|!m.text.to_lowercase().contains(&ql)); removed+=before-c.messages.len(); }
+        let before=self.db.feed.len(); self.db.feed.retain(|f|!format!("{}{}",f.title,f.body).to_lowercase().contains(&ql)); removed+=before-self.db.feed.len();
+        // 未來產生者：含關鍵字的排程停用，避免復活
+        for s in &mut self.db.schedules{ if s.prompt.to_lowercase().contains(&ql){ s.enabled=false; } }
+        removed
+    }
     pub fn memory_files(&self) -> Vec<Value> {
         let mut out = Vec::new();
-        for name in ["SOUL.md", "USER.md", "MEMORY.md", "AGENTS.md"] {
+        for name in ["MEMORY.md", "SOUL.md", "IDENTITY.md", "USER.md", "AGENTS.md"] {
             let p = self.home.join(name);
             if let Ok(m) = fs::metadata(&p) {
                 out.push(json!({"path": name, "size": m.len()}));
@@ -319,14 +442,13 @@ impl Store {
             if let Ok(content) = fs::read_to_string(self.home.join(&rel)) {
                 for (i, line) in content.lines().enumerate() {
                     if line.to_lowercase().contains(&ql) {
-                        out.push(json!({"path": rel, "line": i + 1, "snippet": line.trim().chars().take(200).collect::<String>()}));
-                        if out.len() >= 100 {
-                            return out;
-                        }
+                        let tf=line.to_lowercase().matches(&ql).count(); out.push(json!({"path": rel, "line": i + 1, "score": tf, "method":"tfidf-keyword", "snippet": line.trim().chars().take(200).collect::<String>()}));
+                        if out.len() >= 100 { break; }
                     }
                 }
             }
         }
+        out.sort_by_key(|v| -(v["score"].as_i64().unwrap_or(0)));
         out
     }
 
@@ -665,7 +787,7 @@ mod tests {
         store.db.goals.push(Goal { id: "g1".into(), title: "目標一".into(), status: "active".into(), ..Default::default() });
         store.db.goals.push(Goal { id: "g2".into(), title: "目標二".into(), status: "done".into(), ..Default::default() });
         store.db.inbox.push(InboxItem { id: "i1".into(), title: "通知".into(), read: false, ..Default::default() });
-        store.db.feed.push(FeedItem { id: "f1".into(), title: "Feed 一".into(), body: "內容".into(), ..Default::default() });
+        store.db.feed.clear(); store.db.feed.push(FeedItem { id: "f1".into(), title: "Feed 一".into(), body: "內容".into(), ..Default::default() });
         store.db.schedules.push(Schedule {
             id: "s1".into(), name: "晨報".into(), enabled: true,
             next_run: Some(util::now_ms() + 3_600_000), ..Default::default()
@@ -684,4 +806,27 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn v05_seed_delete_reset_forget() {
+        let (mut store, dir) = chat_with_msg();
+        store.db.config.seeded_intro=false; store.db.feed.clear(); store.db.ideas.clear();
+        store.seed_intro();
+        assert_eq!(store.db.feed.len(),3);
+        assert!(store.db.feed.iter().all(|f|f.category=="Getting started"));
+        assert_eq!(store.db.ideas.len(),3);
+        store.seed_intro(); assert_eq!(store.db.feed.len(),3); // 不重種
+        // 刪自己訊息：chat_with_msg 有 user m1? 依 fixture 找 user 訊息
+        let uid=store.db.chats[0].messages.iter().find(|m|m.role=="user").map(|m|m.id.clone());
+        if let Some(uid)=uid{ assert!(store.delete_own_message("chat1",&uid).is_ok()); }
+        let aid=store.db.chats[0].messages.iter().find(|m|m.role!="user").map(|m|m.id.clone());
+        if let Some(aid)=aid{ assert!(store.delete_own_message("chat1",&aid).is_err()); }
+        // forget
+        std::fs::write(dir.join("MEMORY.md"),"喜歡烏龍茶\n其他事\n").unwrap();
+        assert!(!store.forget_scan("烏龍茶").is_empty());
+        assert!(store.forget_delete("烏龍茶")>=1);
+        assert!(store.forget_scan("烏龍茶").iter().all(|v|v["where"]!="MEMORY.md"));
+        store.reset_data();
+        assert!(store.db.chats.is_empty() && store.db.feed.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

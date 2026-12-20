@@ -218,7 +218,7 @@ fn v02_api_flow() {
     assert_eq!(status, 400);
     let (_, v) = http_req(port, "GET", "/api/status", "test-token", None);
     assert_eq!(v["identity"]["assistantName"], "小喵");
-    assert_eq!(v["version"], "0.4.0");
+    assert_eq!(v["version"], "0.5.0");
 
     // 主對話 + 訊息 + 草稿 + 反應 + 跨對話搜尋
     let (_, chat) = http_req(port, "POST", "/api/chats", "test-token",
@@ -284,7 +284,7 @@ fn v02_api_flow() {
     let (status, v) = http_req(port, "GET", "/api/doctor", "test-token", None);
     assert_eq!(status, 200);
     assert_eq!(v["demo"], true);
-    assert_eq!(v["version"], "0.4.0");
+    assert_eq!(v["version"], "0.5.0");
 
     // Feed 背景產生（DEMO echo）+ Inbox 全部標已讀
     let (status, _) = http_req(port, "POST", "/api/feed/generate", "test-token",
