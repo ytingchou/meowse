@@ -35,13 +35,22 @@ pub struct App {
     models_error: Mutex<String>,
     pub demo: bool,
     sched_running: Mutex<Vec<String>>,
+    /// v0.2：等待使用者回覆的核准/選擇/輸入卡（helpId -> 卡片內容）
+    pending_helps: Mutex<HashMap<String, Value>>,
 }
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 impl App {
     pub fn new(home: PathBuf, token: String, force_demo: bool) -> Arc<App> {
-        let store = Store::open(home.clone());
+        let mut store = Store::open(home.clone());
+        // v0.2：確保恰有一個主對話（舊資料自動把最早建立的標為主對話）
+        if !store.db.chats.is_empty() && !store.db.chats.iter().any(|c| c.is_main) {
+            let first = store.db.chats.iter().enumerate()
+                .min_by_key(|(_, c)| c.created_at).map(|(i, _)| i).unwrap_or(0);
+            store.db.chats[first].is_main = true;
+            store.save();
+        }
         let pi_info = pi::find_pi(&store.db.config.pi_path);
         let demo = force_demo || !pi_info.found;
         let app = Arc::new(App {
@@ -57,6 +66,7 @@ impl App {
             models_error: Mutex::new(String::new()),
             demo,
             sched_running: Mutex::new(Vec::new()),
+            pending_helps: Mutex::new(HashMap::new()),
         });
         app.check_missed_schedules();
         app.refresh_models_async();
@@ -238,6 +248,15 @@ impl App {
             "extension_ui_request" => {
                 let method = ev.get("method").and_then(|m| m.as_str()).unwrap_or("");
                 if ["select", "confirm", "input", "editor"].contains(&method) {
+                    if let Some(hid) = ev.get("id").and_then(|i| i.as_str()) {
+                        self.pending_helps.lock().unwrap().insert(hid.to_string(), json!({
+                            "id": hid, "chatId": chat_id, "method": method,
+                            "title": ev.get("title").cloned().unwrap_or(json!("需要你幫忙")),
+                            "message": ev.get("message").cloned().unwrap_or(json!("")),
+                            "options": ev.get("options").cloned().unwrap_or(json!([])),
+                            "ts": util::now_ms(),
+                        }));
+                    }
                     self.broadcast(
                         chat_id,
                         json!({"type":"help","chatId":chat_id,"help":{
@@ -388,6 +407,7 @@ impl App {
             ts: util::now_ms(),
             model: buf.model.clone(),
             usage: buf.usage.clone(),
+            ..Default::default()
         };
         {
             let mut store = self.store.lock().unwrap();
@@ -581,6 +601,7 @@ impl App {
                             ts: util::now_ms(),
                             model: String::new(),
                             usage: None,
+                            ..Default::default()
                         });
                         chat.updated_at = util::now_ms();
                     }
@@ -740,6 +761,8 @@ impl App {
             "home": self.home.display().to_string(),
             "usage": {"todayTokens": day["tokens"], "todayCost": day["cost"], "costKnown": day["costKnown"]},
             "unreadInbox": unread,
+            "identity": self.store.lock().unwrap().identity_json(),
+            "pendingApprovals": self.pending_helps.lock().unwrap().len(),
         })
     }
 
@@ -790,10 +813,17 @@ impl App {
                     .map(|c| {
                         json!({"id":c.id,"title":c.title,"archived":c.archived,
                                "updatedAt":c.updated_at,"messageCount":c.messages.len(),
+                               "pinned":c.pinned,"isMain":c.is_main,"hasDraft":!c.draft.is_empty(),
+                               "preview":c.messages.last().map(|m| m.text.chars().take(60).collect::<String>()).unwrap_or_default(),
                                "running": streams.get(&c.id).map(|b| b.running).unwrap_or(false)})
                     })
                     .collect();
-                list.sort_by_key(|c| -c["updatedAt"].as_i64().unwrap_or(0));
+                list.sort_by(|a, b| {
+                    let key = |c: &Value| (c["isMain"].as_bool().unwrap_or(false),
+                                            c["pinned"].as_bool().unwrap_or(false),
+                                            c["updatedAt"].as_i64().unwrap_or(0));
+                    key(b).cmp(&key(a))
+                });
                 ok(json!(list))
             }
             ("POST", ["api", "chats"]) => {
@@ -806,7 +836,13 @@ impl App {
                     updated_at: util::now_ms(),
                     messages: vec![],
                     context_percent: 0.0,
+                    draft: String::new(),
+                    pinned: body["pinned"].as_bool().unwrap_or(false),
+                    is_main: store.db.chats.is_empty() || body["isMain"].as_bool().unwrap_or(false),
                 };
+                if chat.is_main {
+                    for c in store.db.chats.iter_mut() { c.is_main = false; }
+                }
                 store.db.chats.push(chat.clone());
                 store.save();
                 ok(serde_json::to_value(chat).unwrap())
@@ -836,6 +872,19 @@ impl App {
                     }
                     if let Some(a) = body["archived"].as_bool() {
                         c.archived = a;
+                    }
+                    if let Some(v) = body["pinned"].as_bool() {
+                        c.pinned = v;
+                    }
+                    if let Some(v) = body["draft"].as_str() {
+                        c.draft = v.chars().take(20_000).collect();
+                    }
+                    if body["isMain"].as_bool() == Some(true) {
+                        for other in store.db.chats.iter_mut() { other.is_main = false; }
+                        if let Some(c) = store.db.chats.iter_mut().find(|c| &c.id == id) {
+                            c.is_main = true;
+                            c.archived = false;
+                        }
                     }
                     store.save();
                     ok(json!({"ok":true}))
@@ -934,6 +983,7 @@ impl App {
                 } else if let Some(v) = body["value"].as_str() {
                     resp["value"] = json!(v);
                 }
+                self.pending_helps.lock().unwrap().remove(help_id);
                 // DEMO waiter 優先
                 if let Some(tx) = self.help_waiters.lock().unwrap().remove(help_id) {
                     let _ = tx.send(resp);
@@ -947,6 +997,106 @@ impl App {
                 } else {
                     err("找不到對應 session（核准卡可能已逾時）")
                 }
+            }
+
+            // ---------- v0.2 首頁概覽 / 搜尋 / 身分 / 反應 / 草稿 / Doctor ----------
+            ("GET", ["api", "overview"]) => {
+                let pending = self.pending_helps.lock().unwrap().len();
+                ok(self.store.lock().unwrap().overview_json(pending))
+            }
+            ("GET", ["api", "search"]) => {
+                let q = req.query.get("q").cloned().unwrap_or_default();
+                let limit = req.query.get("limit").and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(30).min(100);
+                ok(json!({"query": q, "results": self.store.lock().unwrap().search_chats(&q, limit)}))
+            }
+            ("GET", ["api", "identity"]) => ok(self.store.lock().unwrap().identity_json()),
+            ("PUT", ["api", "identity"]) | ("POST", ["api", "identity"]) => {
+                let mut store = self.store.lock().unwrap();
+                match store.apply_identity(
+                    body["assistantName"].as_str(),
+                    body["assistantEmoji"].as_str(),
+                    body["personality"].as_str(),
+                    body["theme"].as_str(),
+                ) {
+                    Ok(()) => { store.save(); ok(store.identity_json()) }
+                    Err(e) => err(&e),
+                }
+            }
+            ("POST", ["api", "chats", id, "messages", msg_id, "reaction"]) => {
+                let emoji = body["emoji"].as_str().unwrap_or("");
+                let mut store = self.store.lock().unwrap();
+                match store.toggle_reaction(id, msg_id, emoji) {
+                    Ok(reactions) => {
+                        store.save();
+                        ok(json!({"ok": true, "reactions": reactions}))
+                    }
+                    Err(e) => err(&e),
+                }
+            }
+            ("PUT", ["api", "chats", id, "draft"]) | ("POST", ["api", "chats", id, "draft"]) => {
+                let mut store = self.store.lock().unwrap();
+                if let Some(c) = store.db.chats.iter_mut().find(|c| &c.id == id) {
+                    c.draft = body["draft"].as_str().unwrap_or("").chars().take(20_000).collect();
+                    store.save();
+                    ok(json!({"ok": true}))
+                } else { err("找不到對話") }
+            }
+            ("POST", ["api", "inbox", "read-all"]) => {
+                let mut store = self.store.lock().unwrap();
+                let unread = store.mark_inbox_read(None);
+                store.save();
+                self.broadcast("*", json!({"type":"inbox"}));
+                ok(json!({"ok": true, "unread": unread}))
+            }
+            ("GET", ["api", "doctor"]) => {
+                // 先取出 store 資料並釋放鎖，避免 routing() 再次 lock 死結
+                let (identity, unread) = {
+                    let store = self.store.lock().unwrap();
+                    (store.identity_json(),
+                     store.db.inbox.iter().filter(|i| !i.read).count())
+                };
+                let ext = util::user_home().join(".pi/agent/extensions/meowse-approval.ts");
+                ok(json!({
+                    "version": VERSION,
+                    "demo": self.demo,
+                    "home": self.home.display().to_string(),
+                    "homeExists": self.home.exists(),
+                    "pi": self.pi_info.lock().unwrap().to_json(),
+                    "modelsCount": self.models.lock().unwrap().len(),
+                    "modelsError": self.models_error.lock().unwrap().clone(),
+                    "routing": self.routing(),
+                    "identity": identity,
+                    "approvalExtensionInstalled": ext.exists(),
+                    "approvalExtensionPath": ext.display().to_string(),
+                    "unreadInbox": unread,
+                    "pendingApprovals": self.pending_helps.lock().unwrap().len(),
+                    "pendingHelps": self.pending_helps.lock().unwrap().values().cloned().collect::<Vec<_>>(),
+                }))
+            }
+            ("POST", ["api", "feed", "generate"]) => {
+                // 背景產生一則 Feed（真跑 agent；DEMO 模式為 echo 並在標題標示）
+                let prompt = body["prompt"].as_str().unwrap_or(
+                    "產生一則今日 Feed：讀 MEMORY.md 與最近筆記，整理值得注意的重點。沒有資料就誠實說沒有，不要捏造。"
+                ).to_string();
+                let app = self.clone();
+                std::thread::spawn(move || {
+                    let (title, body_text) = match app.run_oneshot(&prompt, "fast") {
+                        Ok((text, _)) => (format!("今日 Feed{}", if app.demo { "（DEMO）" } else { "" }), text),
+                        Err(e) => ("Feed 產生失敗".to_string(), format!("產生失敗：{}", e)),
+                    };
+                    {
+                        let mut store = app.store.lock().unwrap();
+                        store.db.feed.insert(0, FeedItem {
+                            id: util::new_id("feed"), title, body: body_text,
+                            source: "manual-generate".into(), ts: util::now_ms(),
+                        });
+                        store.save();
+                    }
+                    app.broadcast("*", json!({"type":"inbox"}));
+                    app.broadcast("*", json!({"type":"notify","message":"Feed 已產生新的一則","level":"info"}));
+                });
+                ok(json!({"ok": true, "message": "已在背景產生 Feed，完成後會通知"}))
             }
             // ---------- 目標 ----------
             ("GET", ["api", "goals"]) => {
@@ -1280,20 +1430,29 @@ impl App {
                     "deepPattern": cfg.deep_pattern, "fastPattern": cfg.fast_pattern,
                     "thinking": cfg.thinking, "timezoneOffsetMinutes": cfg.timezone_offset_minutes,
                     "piPath": cfg.pi_path, "onboarded": cfg.onboarded, "port": cfg.port,
+                    "assistantName": cfg.assistant_name, "assistantEmoji": cfg.assistant_emoji,
+                    "personality": cfg.personality, "theme": cfg.theme,
                 }))
             }
             ("PUT", ["api", "config"]) | ("POST", ["api", "onboarding"]) => {
                 {
                     let mut store = self.store.lock().unwrap();
-                    let cfg = &mut store.db.config;
-                    if let Some(v) = body["deepPattern"].as_str() { cfg.deep_pattern = v.into(); }
-                    if let Some(v) = body["fastPattern"].as_str() { cfg.fast_pattern = v.into(); }
-                    if let Some(v) = body["thinking"].as_str() { cfg.thinking = v.into(); }
-                    if let Some(v) = body["timezoneOffsetMinutes"].as_i64() { cfg.timezone_offset_minutes = v; }
-                    if let Some(v) = body["piPath"].as_str() { cfg.pi_path = v.into(); }
-                    if seg == ["api", "onboarding"] {
-                        cfg.onboarded = true;
+                    {
+                        let cfg = &mut store.db.config;
+                        if let Some(v) = body["deepPattern"].as_str() { cfg.deep_pattern = v.into(); }
+                        if let Some(v) = body["fastPattern"].as_str() { cfg.fast_pattern = v.into(); }
+                        if let Some(v) = body["thinking"].as_str() { cfg.thinking = v.into(); }
+                        if let Some(v) = body["timezoneOffsetMinutes"].as_i64() { cfg.timezone_offset_minutes = v; }
+                        if let Some(v) = body["piPath"].as_str() { cfg.pi_path = v.into(); }
+                        if seg == ["api", "onboarding"] {
+                            cfg.onboarded = true;
+                        }
                     }
+                    // 身分欄位走同一套驗證（錯誤時忽略該欄位，細節由 /api/identity 回報）
+                    let _ = store.apply_identity(
+                        body["assistantName"].as_str(), body["assistantEmoji"].as_str(),
+                        body["personality"].as_str(), body["theme"].as_str(),
+                    );
                     store.save();
                 }
                 // piPath 可能變了，重新偵測
@@ -1385,7 +1544,12 @@ impl App {
                     ts: util::now_ms(),
                     model: String::new(),
                     usage: None,
+                    reactions: vec![],
+                    reply_to: body["replyTo"].as_str().unwrap_or("").to_string(),
+                    reply_quote: body["replyQuote"].as_str().unwrap_or("")
+                        .chars().take(300).collect(),
                 });
+                chat.draft.clear();
                 if chat.title == "新對話" && chat.messages.len() <= 2 {
                     chat.title = text.chars().take(30).collect();
                 }
@@ -1429,7 +1593,10 @@ impl App {
                 );
             }
         }
-        let thinking = self.store.lock().unwrap().db.config.thinking.clone();
+        let thinking = body["thinking"].as_str()
+            .filter(|t| ["off","minimal","low","medium","high","xhigh","max"].contains(t))
+            .map(|t| t.to_string())
+            .unwrap_or_else(|| self.store.lock().unwrap().db.config.thinking.clone());
         let _ = session.set_thinking(&thinking);
         {
             let mut store = self.store.lock().unwrap();

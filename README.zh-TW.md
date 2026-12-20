@@ -1,8 +1,24 @@
-# Meowse（喵斯）v0.1.0
+# Meowse（喵斯）v0.2.0
 
 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本地個人助理：單一執行檔、Linux + Windows、免安裝、local-first、資料只存本機。名字 = Muse + meow。
 
 底層 agent 是 Pi 正式 RPC 模式（`pi --mode rpc`，JSONL over stdin/stdout）。Meowse 負責 UI、記憶、目標、排程、子代理、成果庫、核准卡與模型路由；模型推理與工具執行由 Pi 負責。
+
+> 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。
+
+## v0.2.0 UI/UX 對齊改版
+
+打開 Meowse 就像打開一個 chat-first 個人助理：左側邊欄（助理頭像＋名字、主對話、side chats 搜尋／新增／改名／封存／釘選、Goals／Feed／Ideas／Library／排程／記憶／Inbox／子代理／Skills／設定導覽）＋主對話區；手機收合抽屜＋底部導覽；淺／深主題切換並記住（localStorage＋後端身分設定）。
+
+- **對話**：使用者右泡泡、助理左側含頭像、串流逐字＋打字指示、長訊息摺疊、輕量 markdown（標題／列表／粗斜體／程式碼區塊＋複製鈕／行內碼／連結／表格／task list，先轉義防 XSS）、時間戳、emoji 反應（後端持久化 toggle）、複製／重新產生／引用回覆／追蹤、朗讀。
+- **結果優先**：工具步驟摺疊成一行進度可展開；子代理狀態卡（running／done／摘要）進對話；排程與主動結果以 Inbox 通知卡進主對話，未讀徽章＋標已讀／全部標已讀。
+- **需要你幫忙卡**：核准（允許／拒絕＋說明，破壞性操作加警示）／選擇（dotted 邊框 chips 一鍵回覆）／輸入三型；待核准數顯示於側邊欄與頂欄。
+- **Composer**：多行自動增高、Enter 送出／Shift+Enter 換行、中文 IME composition 安全、圖片／檔案附件（拖放／貼上／縮圖預覽）、語音輸入、模型切換 Auto／Opus 5.5／Sonnet 5.5＋thinking 選擇、串流中插話 steer／排隊 follow-up／停止、草稿自動保存（localStorage＋後端）、context 用量指示。
+- **首頁空狀態**：問候語、建議 chips（晨報／整理檔案／研究主題／建立目標一鍵開始）、今日概覽（目標／排程／Feed 最新／待處理，後端 `/api/overview` 聚合真實資料）。
+- **分頁**：Goals（篩選／日誌／完成／重開）、Feed（背景產生／手動新增）、Ideas（執行／略過）、Library（篩選／預覽／下載）、排程（範本／啟停／下次執行／missed）、記憶（搜尋／編輯）、設定（助理名字＋頭像 emoji＋個性、主題、模型 pattern、Pi 路徑、Doctor 狀態、用量路由、匯出匯入）。
+- **Onboarding**：首次選助理名字／頭像／個性／主題、偵測 Pi 與模型 pattern；找不到 Pi 明確橫幅＋修法＋標示 DEMO。
+- **細節**：Cmd/Ctrl+K 跨對話搜尋（後端 `/api/search`，點結果跳到訊息）、Cmd/Ctrl+N 新對話、Esc 關閉、toast、loading skeleton、繁中空狀態、aria-label／focus、prefers-reduced-motion。
+- **新 API**：`GET /api/overview`、`GET /api/search`、`GET/PUT /api/identity`、`POST /api/chats/:id/messages/:msgId/reaction`、`PUT /api/chats/:id/draft`、`POST /api/inbox/read-all`、`GET /api/doctor`、`POST /api/feed/generate`；舊 data.json 自動補新欄位（身分／反應／草稿／主對話標記）。
 
 ## 快速開始
 
@@ -103,9 +119,11 @@ cargo build --release --target x86_64-pc-windows-gnu   # 需 mingw-w64 linker
 
 沒有 Pi 也能測：`tools/fake-pi.py` 是 Pi RPC 模擬器（串流/tool 事件/confirm 核准/U+2028 framing），`MEOWSE_PI=/path/to/fake-pi-wrapper meowse` 即可跑完整流程。
 
-## 誠實未驗證清單（v0.1.0）
+## 誠實未驗證清單（v0.2.0）
 
-已完成並驗證（本機）：Linux release build、Windows 交叉編譯出 exe（PE32+）、`cargo test` 全過（framing U+2028、模型匹配、cron、記憶搜尋、HTTP API、fake-pi 串流+tool+confirm 往返）、DEMO 模式與 fake-pi 模式 HTTP/SSE E2E、doctor/ask/export CLI。
+v0.1.0 已完成並驗證（本機）：Linux release build、Windows 交叉編譯出 exe（PE32+）、`cargo test` 全過（framing U+2028、模型匹配、cron、記憶搜尋、HTTP API、fake-pi 串流+tool+confirm 往返）、DEMO 模式與 fake-pi 模式 HTTP/SSE E2E、doctor/ask/export CLI。
+
+v0.2.0 已驗證（本機）：`cargo test` 全過（新增反應 toggle、跨對話搜尋、身分驗證、首頁概覽、草稿、Feed 背景產生、Inbox 全部標已讀、Doctor 的單元＋整合測試）、UI JS 語法與 markdown 渲染器（XSS 轉義／表格／程式碼複製鈕）node 實測、DEMO 模式 curl 實測主要新 API。未驗證：瀏覽器實機視覺（桌面／手機版面、主題、抽屜、語音）需在真實瀏覽器目視確認；真 Pi 整合與 Windows 實機同 v0.1 清單。
 
 已實作未實機驗證：
 - 真 Pi 整合（開發環境沒有 Pi；RPC 協定依官方文件實作，fake-pi 驗證了協定路徑，但真 Pi 的事件細節、provider 模型清單、`--append-system-prompt` 行為需在你的環境跑 `meowse doctor` 確認）

@@ -199,3 +199,120 @@ fn fake_pi_integration() {
     std::env::remove_var("MEOWSE_PI");
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn v02_api_flow() {
+    let _guard = SERIAL.lock().unwrap();
+    let home = temp_home("v02");
+    let app = App::new(home.clone(), "test-token".into(), true);
+    let port = start_server(app);
+
+    // 身分設定：合法與非法
+    let (status, v) = http_req(port, "PUT", "/api/identity", "test-token",
+        Some(json!({"assistantName":"小喵","assistantEmoji":"😺","personality":"溫暖簡潔","theme":"dark"})));
+    assert_eq!(status, 200, "identity: {}", v);
+    assert_eq!(v["assistantName"], "小喵");
+    assert_eq!(v["theme"], "dark");
+    let (status, _) = http_req(port, "PUT", "/api/identity", "test-token",
+        Some(json!({"theme":"neon"})));
+    assert_eq!(status, 400);
+    let (_, v) = http_req(port, "GET", "/api/status", "test-token", None);
+    assert_eq!(v["identity"]["assistantName"], "小喵");
+    assert_eq!(v["version"], "0.2.0");
+
+    // 主對話 + 訊息 + 草稿 + 反應 + 跨對話搜尋
+    let (_, chat) = http_req(port, "POST", "/api/chats", "test-token",
+        Some(json!({"title":"主對話","isMain":true})));
+    let chat_id = chat["id"].as_str().unwrap().to_string();
+    assert_eq!(chat["isMain"], true);
+    let (status, _) = http_req(port, "PUT", &format!("/api/chats/{}/draft", chat_id),
+        "test-token", Some(json!({"draft":"還沒寫完的草稿"})));
+    assert_eq!(status, 200);
+    let (_, c) = http_req(port, "GET", &format!("/api/chats/{}", chat_id), "test-token", None);
+    assert_eq!(c["draft"], "還沒寫完的草稿");
+
+    let (status, _) = http_req(port, "POST", &format!("/api/chats/{}/messages", chat_id),
+        "test-token", Some(json!({"text":"幫我訂烏龍茶","mode":"fast","thinking":"low"})));
+    assert_eq!(status, 200);
+    let mut msg_id = String::new();
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(200));
+        let (_, c) = http_req(port, "GET", &format!("/api/chats/{}", chat_id), "test-token", None);
+        let msgs = c["messages"].as_array().cloned().unwrap_or_default();
+        if let Some(m) = msgs.iter().find(|m| m["role"] == "assistant") {
+            msg_id = m["id"].as_str().unwrap_or("").to_string();
+            break;
+        }
+    }
+    assert!(!msg_id.is_empty(), "DEMO 回覆應完成");
+    // 送出後草稿清除
+    let (_, c) = http_req(port, "GET", &format!("/api/chats/{}", chat_id), "test-token", None);
+    assert_eq!(c["draft"], "");
+
+    let (status, v) = http_req(port, "POST",
+        &format!("/api/chats/{}/messages/{}/reaction", chat_id, msg_id),
+        "test-token", Some(json!({"emoji":"🐱"})));
+    assert_eq!(status, 200, "reaction: {}", v);
+    assert_eq!(v["reactions"][0], "🐱");
+    // 再按一次取消
+    let (_, v) = http_req(port, "POST",
+        &format!("/api/chats/{}/messages/{}/reaction", chat_id, msg_id),
+        "test-token", Some(json!({"emoji":"🐱"})));
+    assert_eq!(v["reactions"].as_array().unwrap().len(), 0);
+    let (status, _) = http_req(port, "POST",
+        &format!("/api/chats/{}/messages/{}/reaction", chat_id, msg_id),
+        "test-token", Some(json!({"emoji":"💩"})));
+    assert_eq!(status, 400);
+
+    // 跨對話搜尋（烏龍茶 percent-encoded）
+    let (status, v) = http_req(port, "GET",
+        "/api/search?q=%E7%83%8F%E9%BE%8D%E8%8C%B6", "test-token", None);
+    assert_eq!(status, 200, "search: {}", v);
+    let results = v["results"].as_array().cloned().unwrap_or_default();
+    assert!(!results.is_empty(), "應搜到烏龍茶: {}", v);
+    assert!(results[0]["snippet"].as_str().unwrap().contains("烏龍茶"));
+
+    // 首頁概覽 + Doctor
+    let (_, goal) = http_req(port, "POST", "/api/goals", "test-token",
+        Some(json!({"title":"概覽測試目標"})));
+    assert!(goal["id"].is_string());
+    let (status, v) = http_req(port, "GET", "/api/overview", "test-token", None);
+    assert_eq!(status, 200);
+    assert_eq!(v["counts"]["activeGoals"], 1);
+    assert_eq!(v["identity"]["assistantName"], "小喵");
+    assert!(!v["greeting"].as_str().unwrap().is_empty());
+    let (status, v) = http_req(port, "GET", "/api/doctor", "test-token", None);
+    assert_eq!(status, 200);
+    assert_eq!(v["demo"], true);
+    assert_eq!(v["version"], "0.2.0");
+
+    // Feed 背景產生（DEMO echo）+ Inbox 全部標已讀
+    let (status, _) = http_req(port, "POST", "/api/feed/generate", "test-token",
+        Some(json!({"prompt":"產生測試 Feed"})));
+    assert_eq!(status, 200);
+    let mut feed_ok = false;
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(200));
+        let (_, feed) = http_req(port, "GET", "/api/feed", "test-token", None);
+        if feed.as_array().map(|a| !a.is_empty()).unwrap_or(false) { feed_ok = true; break; }
+    }
+    assert!(feed_ok, "Feed 應在背景產生");
+
+    let (status, _) = http_req(port, "POST", "/api/subagents", "test-token",
+        Some(json!({"task":"背景小任務","chatId":chat_id})));
+    assert_eq!(status, 200);
+    let mut inbox_ok = false;
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(200));
+        let (_, inbox) = http_req(port, "GET", "/api/inbox", "test-token", None);
+        if inbox.as_array().map(|a| a.iter().any(|i| i["read"] == false)).unwrap_or(false) {
+            inbox_ok = true; break;
+        }
+    }
+    assert!(inbox_ok, "子代理完成應進 Inbox 未讀");
+    let (status, v) = http_req(port, "POST", "/api/inbox/read-all", "test-token", Some(json!({})));
+    assert_eq!(status, 200);
+    assert_eq!(v["unread"], 0);
+
+    let _ = std::fs::remove_dir_all(&home);
+}

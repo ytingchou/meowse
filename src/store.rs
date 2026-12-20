@@ -15,6 +15,11 @@ pub struct Config {
     pub pi_path: String,
     pub onboarded: bool,
     pub port: u16,
+    /// v0.2 助理身分與外觀（舊 data.json 缺欄位時由 Default 補齊）
+    pub assistant_name: String,
+    pub assistant_emoji: String,
+    pub personality: String,
+    pub theme: String, // system | light | dark
 }
 
 impl Default for Config {
@@ -27,6 +32,10 @@ impl Default for Config {
             pi_path: String::new(),
             onboarded: false,
             port: 7788,
+            assistant_name: "喵斯".into(),
+            assistant_emoji: "🐱".into(),
+            personality: "直接實用、先給結論、繁體中文".into(),
+            theme: "system".into(),
         }
     }
 }
@@ -49,6 +58,10 @@ pub struct Msg {
     pub ts: i64,
     pub model: String,
     pub usage: Option<Value>,
+    /// v0.2：emoji 反應（toggle 儲存）與引用回覆（被引用訊息 id + 摘要）
+    pub reactions: Vec<String>,
+    pub reply_to: String,
+    pub reply_quote: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -61,6 +74,10 @@ pub struct Chat {
     pub updated_at: i64,
     pub messages: Vec<Msg>,
     pub context_percent: f64,
+    /// v0.2：composer 草稿（後端持久化）、釘選、主對話標記
+    pub draft: String,
+    pub pinned: bool,
+    pub is_main: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -234,7 +251,10 @@ impl Store {
     pub fn system_prompt(&self) -> String {
         let mut out = String::new();
         out.push_str(&format!(
-            "你是 Meowse（喵斯），運行在使用者本機的個人助理。資料目錄：{}。工作目錄 workspace/spaces 與 workspace/library 用來放交付物。\n\n",
+            "你是 Meowse（喵斯），運行在使用者本機的個人助理。使用者幫你取的名字是「{}」{}。個性設定：{}。資料目錄：{}。工作目錄 workspace/spaces 與 workspace/library 用來放交付物。\n\n",
+            self.db.config.assistant_name,
+            self.db.config.assistant_emoji,
+            self.db.config.personality,
             self.home.display()
         ));
         for name in ["SOUL.md", "USER.md", "MEMORY.md", "AGENTS.md"] {
@@ -319,6 +339,221 @@ impl Store {
         Some(self.home.join(rel))
     }
 
+
+    /// v0.2 助理身分（名字 / 頭像 emoji / 個性 / 主題）
+    pub fn identity_json(&self) -> Value {
+        let c = &self.db.config;
+        json!({
+            "assistantName": c.assistant_name,
+            "assistantEmoji": c.assistant_emoji,
+            "personality": c.personality,
+            "theme": c.theme,
+            "onboarded": c.onboarded,
+        })
+    }
+
+    /// 驗證並套用身分設定；None 表示不改該欄位。回傳錯誤訊息字串。
+    pub fn apply_identity(
+        &mut self,
+        name: Option<&str>,
+        emoji: Option<&str>,
+        personality: Option<&str>,
+        theme: Option<&str>,
+    ) -> Result<(), String> {
+        if let Some(n) = name {
+            let n = n.trim();
+            if n.is_empty() || n.chars().count() > 24 {
+                return Err("助理名字需為 1–24 字".into());
+            }
+            self.db.config.assistant_name = n.to_string();
+        }
+        if let Some(e) = emoji {
+            let e = e.trim();
+            if e.is_empty() || e.chars().count() > 4 {
+                return Err("頭像 emoji 需為 1–4 個字元".into());
+            }
+            self.db.config.assistant_emoji = e.to_string();
+        }
+        if let Some(p) = personality {
+            if p.chars().count() > 200 {
+                return Err("個性描述最多 200 字".into());
+            }
+            self.db.config.personality = p.trim().to_string();
+        }
+        if let Some(t) = theme {
+            if !["system", "light", "dark"].contains(&t) {
+                return Err("theme 只能是 system / light / dark".into());
+            }
+            self.db.config.theme = t.to_string();
+        }
+        Ok(())
+    }
+
+    /// toggle 一則訊息的 emoji 反應，回傳更新後的反應清單
+    pub fn toggle_reaction(&mut self, chat_id: &str, msg_id: &str, emoji: &str) -> Result<Vec<String>, String> {
+        const ALLOWED: [&str; 8] = ["👍", "❤️", "😂", "🎉", "👀", "🙏", "🐱", "🔥"];
+        if !ALLOWED.contains(&emoji) {
+            return Err(format!("不支援的反應：{}", emoji));
+        }
+        let chat = self
+            .db
+            .chats
+            .iter_mut()
+            .find(|c| c.id == chat_id)
+            .ok_or("找不到對話")?;
+        let msg = chat
+            .messages
+            .iter_mut()
+            .find(|m| m.id == msg_id)
+            .ok_or("找不到訊息")?;
+        if let Some(i) = msg.reactions.iter().position(|r| r == emoji) {
+            msg.reactions.remove(i);
+        } else {
+            msg.reactions.push(emoji.to_string());
+        }
+        Ok(msg.reactions.clone())
+    }
+
+    /// 跨對話搜尋（標題 + 訊息內容），回傳含摘要片段的命中清單
+    pub fn search_chats(&self, q: &str, limit: usize) -> Vec<Value> {
+        let q = q.trim();
+        if q.is_empty() {
+            return vec![];
+        }
+        let ql: Vec<char> = q.to_lowercase().chars().collect();
+        let snippet = |text: &str| -> Option<String> {
+            let chars: Vec<char> = text.chars().collect();
+            let lower: Vec<char> = text.to_lowercase().chars().collect();
+            if ql.is_empty() || lower.len() < ql.len() {
+                return None;
+            }
+            for i in 0..=(lower.len() - ql.len()) {
+                if lower[i..i + ql.len()] == ql[..] {
+                    let start = i.saturating_sub(30);
+                    let end = (i + ql.len() + 50).min(chars.len());
+                    let mut out = String::new();
+                    if start > 0 { out.push('…'); }
+                    out.extend(&chars[start..end]);
+                    if end < chars.len() { out.push('…'); }
+                    return Some(out.replace('\n', " "));
+                }
+            }
+            None
+        };
+        let mut out = Vec::new();
+        let mut chats: Vec<&Chat> = self.db.chats.iter().collect();
+        chats.sort_by_key(|c| -c.updated_at);
+        for chat in chats {
+            if let Some(sn) = snippet(&chat.title) {
+                out.push(json!({"chatId": chat.id, "chatTitle": chat.title, "archived": chat.archived,
+                                "msgId": "", "role": "title", "snippet": sn, "ts": chat.updated_at}));
+            }
+            for msg in chat.messages.iter().rev() {
+                if let Some(sn) = snippet(&msg.text) {
+                    out.push(json!({"chatId": chat.id, "chatTitle": chat.title, "archived": chat.archived,
+                                    "msgId": msg.id, "role": msg.role, "snippet": sn, "ts": msg.ts}));
+                    if out.len() >= limit {
+                        return out;
+                    }
+                }
+            }
+            if out.len() >= limit {
+                break;
+            }
+        }
+        out.truncate(limit);
+        out
+    }
+
+    /// 標記通知已讀：id 為 None 時全部標記；回傳剩餘未讀數
+    pub fn mark_inbox_read(&mut self, id: Option<&str>) -> usize {
+        for item in self.db.inbox.iter_mut() {
+            if id.map(|i| i == item.id).unwrap_or(true) {
+                item.read = true;
+            }
+        }
+        self.db.inbox.iter().filter(|i| !i.read).count()
+    }
+
+    /// 首頁「今日概覽」聚合（全部來自真實儲存資料，不假造）
+    pub fn overview_json(&self, pending_approvals: usize) -> Value {
+        let offset = self.db.config.timezone_offset_minutes;
+        let now = util::now_ms();
+        let civil = util::civil_from_ms(now, offset);
+        let greeting = match civil.hour {
+            5..=10 => "早安",
+            11..=13 => "午安",
+            14..=17 => "下午好",
+            18..=22 => "晚安",
+            _ => "夜深了",
+        };
+        let today = util::date_key(now, offset);
+        let day = self
+            .db
+            .usage_days
+            .iter()
+            .find(|d| d["date"].as_str() == Some(today.as_str()))
+            .cloned()
+            .unwrap_or(json!({"tokens":0,"cost":0.0,"costKnown":false}));
+        let trunc = |s: &str, n: usize| -> String {
+            let t: String = s.chars().take(n).collect();
+            if s.chars().count() > n { format!("{}…", t) } else { t }
+        };
+        let active_goals: Vec<Value> = self
+            .db
+            .goals
+            .iter()
+            .filter(|g| g.status != "done")
+            .take(5)
+            .map(|g| json!({"id": g.id, "title": g.title, "status": g.status,
+                            "logCount": g.logs.len(), "createdAt": g.created_at}))
+            .collect();
+        let mut upcoming: Vec<&Schedule> = self
+            .db
+            .schedules
+            .iter()
+            .filter(|s| s.enabled && s.next_run.is_some())
+            .collect();
+        upcoming.sort_by_key(|s| s.next_run.unwrap_or(i64::MAX));
+        let upcoming: Vec<Value> = upcoming
+            .iter()
+            .take(5)
+            .map(|s| json!({"id": s.id, "name": s.name, "nextRun": s.next_run,
+                            "target": s.target, "missed": s.missed}))
+            .collect();
+        json!({
+            "greeting": greeting,
+            "date": today,
+            "weekday": civil.weekday,
+            "identity": self.identity_json(),
+            "counts": {
+                "activeGoals": self.db.goals.iter().filter(|g| g.status != "done").count(),
+                "doneGoals": self.db.goals.iter().filter(|g| g.status == "done").count(),
+                "enabledSchedules": self.db.schedules.iter().filter(|s| s.enabled).count(),
+                "openIdeas": self.db.ideas.iter().filter(|i| i.status == "open").count(),
+                "unreadInbox": self.db.inbox.iter().filter(|i| !i.read).count(),
+                "runningSubagents": self.db.subagents.iter().filter(|s| s.status == "running").count(),
+                "pendingApprovals": pending_approvals,
+                "chats": self.db.chats.iter().filter(|c| !c.archived).count(),
+            },
+            "activeGoals": active_goals,
+            "upcomingSchedules": upcoming,
+            "latestFeed": self.db.feed.iter().take(3)
+                .map(|f| json!({"id": f.id, "title": f.title, "body": trunc(&f.body, 240),
+                                "source": f.source, "ts": f.ts}))
+                .collect::<Vec<_>>(),
+            "latestInbox": self.db.inbox.iter().take(5)
+                .map(|i| json!({"id": i.id, "title": i.title, "body": trunc(&i.body, 240),
+                                "source": i.source, "read": i.read, "ts": i.ts}))
+                .collect::<Vec<_>>(),
+            "runningSubagents": self.db.subagents.iter().filter(|s| s.status == "running").take(5)
+                .map(|s| json!({"id": s.id, "task": trunc(&s.task, 120), "status": s.status,
+                                "chatId": s.chat_id, "createdAt": s.created_at}))
+                .collect::<Vec<_>>(),
+            "usage": {"todayTokens": day["tokens"], "todayCost": day["cost"], "costKnown": day["costKnown"]},
+        })
+    }
+
     pub fn add_usage(&mut self, usage: &Value) {
         let tokens = usage
             .get("totalTokens")
@@ -371,4 +606,82 @@ mod tests {
         assert_eq!(store.db.usage_days[0]["tokens"], 15);
         let _ = fs::remove_dir_all(&dir);
     }
+    fn chat_with_msg() -> (Store, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("meowse-test-{}", util::new_id("t")));
+        let mut store = Store::open(dir.clone());
+        store.db.chats.push(Chat {
+            id: "chat1".into(),
+            title: "晨報討論".into(),
+            updated_at: 2000,
+            messages: vec![
+                Msg { id: "m1".into(), role: "user".into(), text: "幫我整理烏龍茶訂單".into(), ts: 1000, ..Default::default() },
+                Msg { id: "m2".into(), role: "assistant".into(), text: "好的，烏龍茶共三箱".into(), ts: 1100, ..Default::default() },
+            ],
+            ..Default::default()
+        });
+        (store, dir)
+    }
+
+    #[test]
+    fn reaction_toggle_and_validation() {
+        let (mut store, dir) = chat_with_msg();
+        assert_eq!(store.toggle_reaction("chat1", "m2", "👍").unwrap(), vec!["👍"]);
+        assert_eq!(store.toggle_reaction("chat1", "m2", "🐱").unwrap().len(), 2);
+        assert!(store.toggle_reaction("chat1", "m2", "👍").unwrap().iter().all(|r| r != "👍"));
+        assert!(store.toggle_reaction("chat1", "m2", "💩").is_err());
+        assert!(store.toggle_reaction("nope", "m2", "👍").is_err());
+        assert!(store.toggle_reaction("chat1", "nope", "👍").is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_chats_title_and_messages() {
+        let (store, dir) = chat_with_msg();
+        let hits = store.search_chats("烏龍茶", 10);
+        assert_eq!(hits.len(), 2);
+        assert!(hits.iter().all(|h| h["chatId"] == "chat1"));
+        assert!(hits[0]["snippet"].as_str().unwrap().contains("烏龍茶"));
+        let title_hits = store.search_chats("晨報", 10);
+        assert_eq!(title_hits.len(), 1);
+        assert_eq!(title_hits[0]["role"], "title");
+        assert!(store.search_chats("  ", 10).is_empty());
+        assert!(store.search_chats("不存在的詞", 10).is_empty());
+        assert_eq!(store.search_chats("烏龍茶", 1).len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn identity_validation_and_overview() {
+        let (mut store, dir) = chat_with_msg();
+        assert!(store.apply_identity(Some("  "), None, None, None).is_err());
+        assert!(store.apply_identity(None, None, None, Some("neon")).is_err());
+        store
+            .apply_identity(Some("小喵"), Some("😺"), Some("溫暖簡潔"), Some("dark"))
+            .unwrap();
+        let id = store.identity_json();
+        assert_eq!(id["assistantName"], "小喵");
+        assert_eq!(id["theme"], "dark");
+
+        store.db.goals.push(Goal { id: "g1".into(), title: "目標一".into(), status: "active".into(), ..Default::default() });
+        store.db.goals.push(Goal { id: "g2".into(), title: "目標二".into(), status: "done".into(), ..Default::default() });
+        store.db.inbox.push(InboxItem { id: "i1".into(), title: "通知".into(), read: false, ..Default::default() });
+        store.db.feed.push(FeedItem { id: "f1".into(), title: "Feed 一".into(), body: "內容".into(), ..Default::default() });
+        store.db.schedules.push(Schedule {
+            id: "s1".into(), name: "晨報".into(), enabled: true,
+            next_run: Some(util::now_ms() + 3_600_000), ..Default::default()
+        });
+        let ov = store.overview_json(2);
+        assert_eq!(ov["counts"]["activeGoals"], 1);
+        assert_eq!(ov["counts"]["doneGoals"], 1);
+        assert_eq!(ov["counts"]["unreadInbox"], 1);
+        assert_eq!(ov["counts"]["pendingApprovals"], 2);
+        assert_eq!(ov["latestFeed"][0]["title"], "Feed 一");
+        assert_eq!(ov["upcomingSchedules"][0]["name"], "晨報");
+        assert!(!ov["greeting"].as_str().unwrap().is_empty());
+        // 全部標已讀
+        assert_eq!(store.mark_inbox_read(None), 0);
+        assert_eq!(store.overview_json(0)["counts"]["unreadInbox"], 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
 }
