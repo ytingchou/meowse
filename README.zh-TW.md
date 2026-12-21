@@ -1,5 +1,7 @@
 # Meowse（喵斯）v0.16.0
 
+> 本檔是詳細文件（逐版紀錄/功能對照/架構）。GitHub 首頁與快速上手見 [README.md](README.md)。
+
 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本地個人助理：單一執行檔、Linux + Windows、免安裝、local-first、資料只存本機。名字 = Muse + meow。
 
 底層 agent 是 Pi 正式 RPC 模式（`pi --mode rpc`，JSONL over stdin/stdout）。Meowse 負責 UI、記憶、目標、排程、子代理、成果庫、核准卡與模型路由；模型推理與工具執行由 Pi 負責。
@@ -101,120 +103,27 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 - **Feed 品味＋記憶出處**：Love/討論/刪除累積 `memory/TASTE.md` 品味摘要（規則式彙整，非語意學習）注入生成 prompt；記憶 claim 出處鏈（來源對話/日期/claim id），`memory_explain` 可查、`memory_correct` 可糾正並保留取代鏈，Identity 可查可糾正。
 - 截圖：`docs/screenshots/v0.9-cards-approvals.png`。誠實未驗證：真 Pi extension 載入、Windows 實跑（含 Schannel）、真麥克風、公司 MCP 型態。
 
-## 截圖（v0.5.0）
+## 截圖（v0.16.0）
 
-桌面：rail＋對話＋右側狀態面板（Activity/Approvals/Identity）
+桌面對話（截圖為示範資料）
 
-![桌面對話與狀態面板](docs/screenshots/v0.5-desktop-chat.png)
+![桌面對話](docs/screenshots/v0.16-desktop-chat.svg)
 
-桌面：Settings 對話框（七 panes 照 Muse 結構）
+狀態面板（Activity/Approvals/Identity＋服務狀態）
 
-![Settings 對話框](docs/screenshots/v0.5-desktop-settings.png)
+![狀態面板](docs/screenshots/v0.16-status-panel.svg)
 
-手機：底部五分頁對話
+Settings 對話框
 
-<img src="docs/screenshots/v0.5-mobile-chat.png" width="360" alt="手機對話">
+![Settings](docs/screenshots/v0.16-settings.svg)
 
-手機：Feed
+Library 成果庫（Spaces/Documents/Databases）
 
-<img src="docs/screenshots/v0.5-mobile-feed.png" width="360" alt="手機 Feed">
+![Library](docs/screenshots/v0.16-library.svg)
 
-## v0.8.0 資料地基＋HTTPS MCP＋自我改進＋citations
+手機：Feed（底部五分頁）
 
-依 gap 盤點 v0.8 路線：
-
-- **資料層**：append-only journal（crc32 entity ops）＋compact 快照取代 JSON 全檔 pretty 重寫，零新依賴（不用 SQLite：離線 registry/交叉編譯取捨）；v0.7 data.json 自動遷移備份 `.bak-v07`、失敗回退；倒排索引搜尋；壓力實測小寫入 9.23→1.43ms、search miss 29.8→0.27ms、併發搜尋 2292→29ms。Pi zombie 回收、session LRU 8 個/閒置 30 分、version 快取不阻塞啟動。手寫 DEFLATE gzip（index 161KB→52.5KB）＋ETag/keep-alive。
-- **HTTPS MCP**：作業系統 TLS（Linux 動態載入 OpenSSL、Windows Schannel），TLS1.2+、SNI、主機名驗證、系統 CA＋自訂 `caFile`（公司 CA）、憑證錯誤白話分類；resources/prompts 支援（工具 mcp_resources/mcp_resource_read/mcp_prompts/mcp_prompt_get，權限閘門沿用）。
-- **自我改進**：每日 03:30 背景整理（記憶去重/拆 topic/claim 出處、relationships、goals 停滯、alignment PROFILE、skill 建議），每項記 `memory/NOTES.md`；匯入其他 AI 記憶真萃取。
-- **搜尋/citations**：web_search/web_fetch 工具（per-site 權限）、來源引用存訊息、UI inline [n]＋View sources；browser_screenshot 圖片回傳 Pi。
-- **排程強化**：blocked 狀態與解除、中斷補跑、hook 程序結束/網路可達/時間窗/去抖動。前端長對話分頁渲染（最近 200 則＋「顯示更早訊息」分頁，非真虛擬化）。
-- 截圖：`docs/screenshots/v0.8-citations.png`。誠實未驗證：Windows Schannel 實機、真公司 HTTPS MCP/自簽 CA、真 Pi 多模態截圖、多日自我改進。
-
-## v0.7.0 信任修復＋工具二波＋桌面常駐
-
-依 [docs/gap-audit-v0.6.zh-TW.md](docs/gap-audit-v0.6.zh-TW.md) 修 v0.7 批次：把「以為有其實沒有」清掉、補 agent 工具閉環第二波、讓主動層真的常駐。
-
-- **Agent 工具第二波**：`goal_create/list/update/log/complete`、`tracking_create/list/update/complete`（獨立期限追蹤，逾期標示）、`subagent_spawn`（附 context 派工、真 Stop kill Pi 子程序、結果 handoff 回主對話卡；v0.9 起 handoff 喚醒主 agent 自動彙整）、`feed_prompt_get/set`＋`feed_unit_create`、`ideas_list/act`。對話內渲染目標/追蹤/子代理/排程/語音卡（子代理卡 Stop 鈕、追蹤卡完成鈕）。
-- **假設定清零續**：Permissions Spaces/Schedules/connector Ask 真生效（Spaces Ask 讀放行、寫跳卡；Schedules Ask 進 Inbox 等手動核准、手動即核准；connector Ask 最嚴格者勝）；Settings>Browser 四權限（造訪/下載/上傳/填憑證）接真 API（下載 Ask 改事後放行：檔案先進 Library，前景跳卡核准保留/拒絕移除，背景移除＋Inbox；填憑證永不自動填）；Feed Why 填值＋刪除/Discuss 記 taste；Identity 記憶搜尋未定義變數 bug 修復；晚間巡邏 cap 矛盾修復。
-- **桌面常駐雙平台**：系統匣＋開機啟動＋Quick chat 全域快捷鍵＋原生通知（核准卡建立/排程結果/巡邏變化觸發；被抑制或不可用落 Inbox）；匣「暫停主動」真 gate 巡邏/Feed/Ideas/萃取；Settings>General 桌面開關（autostart/tray/nativeNotifications/hotkey/proactivePaused）＋降級狀態明示。CLI：`meowse autostart on|off|status`、`meowse quick-chat [--start]`、`meowse notify`。差異表見下。
-- **語音訊息真存音檔**：錄音上傳存 `workspace/library/voice/`、對話內 audio 播放；本機無轉錄引擎，誠實標示「未轉錄」，不假裝聽懂。
-- **Space 狀態 bridge**：sandbox iframe 內以 `parent.postMessage({meowse:"space-state",id,op:"get"|"set",state},"*")` 讀寫自己的狀態；parent 驗證來源 iframe 後以該 space 路徑轉發 `/api/spaces/state`，space 不能自報路徑讀寫別的 space。
-- **備份含 workspace**：export 打包 spaces/library（含語音）/uploads/.trash/.versions/skills/memory 全檔＋設定，逐檔 size+checksum 與整體 checksum；import 先完整性驗證（不合格整包拒絕），衝突策略為同路徑覆蓋（覆蓋前現況另存 `backup-before-import-*.json`）、本機多餘檔案保留；MCP/connectors 密鑰遮罩維持、`$VAR` 不還原明文；desktop 設定寫回但不自動同步 OS 開機啟動。
-- **密鑰掃描檢查**：`cargo test --test secret_scan` 掃 repo 文字檔（前綴型 token、私鑰區塊、Bearer 長字串、關鍵字賦值、假 auth 字面量），命中 fail；掃描器本身模式以字元組裝、不含範例字面量。測試/fixtures/文件一律不得含看起來像 credentials 的字串（連假的也不行），替代用 `$VAR` 引用、中文佔位、執行期組裝。
-
-截圖：`docs/screenshots/v0.7-cards.png`（對話含目標/追蹤/子代理卡與 Stop 鈕，DEMO 種子資料）。
-
-### 桌面常駐雙平台差異（誠實）
-
-| 能力 | Windows | Linux |
-|---|---|---|
-| 系統匣 | Win32 Shell_NotifyIcon（手寫 FFI） | StatusNotifierItem + dbusmenu（KDE/XFCE/Cinnamon 原生；GNOME 需 AppIndicator 擴充，無 watcher 誠實降級並寫 desktop-status.json） |
-| 原生通知 | 氣泡通知（Win10/11 渲染為 toast；未封裝 exe 無 WinRT 身分） | org.freedesktop.Notifications，失敗退 notify-send，再失敗落 Inbox |
-| 開機啟動 | HKCU Run 登錄 | XDG autostart .desktop |
-| 全域快捷鍵 | RegisterHotKey | X11 XGrabKey（dlopen libX11）；**Wayland 無標準全域快捷鍵**，請用桌面環境自訂快捷鍵綁 `meowse quick-chat` |
-| 驗證狀態 | **未實機驗證**（交叉編譯＋程式碼路徑） | 本機 headless 降級路徑已驗；真桌面環境匣/通知未驗 |
-
-## v0.6.0 主動層通電（假設定/假宣稱清零）
-
-依 [docs/audit-performance-proactive-memory.zh-TW.md](docs/audit-performance-proactive-memory.zh-TW.md) 盤點修 P0 四組，每個假設定都有消費者程式碼＋測試：
-
-- **假設定清零**：proactive 開關/頻率（低 1／中 2／高 3 次巡邏上限）/主題/免打擾/目標 mute 真正生效（巡邏類執行前 gate、免打擾只進 Inbox 亮徽章不跳瀏覽器通知、topics 注入巡邏/Feed/Ideas prompt、muted 目標跳過 check-in）；真 TF-IDF（中文 bigram＋英數詞、多詞、IDF 排序、cap 正確＋截斷標示）；forget 對齊（Goals 真刪、擴掃 ideas/inbox/排程 prompt/chat 標題/workspace 文字檔、擴大重掃驗證＋殘留清單）；排程失敗誠實通知「執行失敗」＋退避重試一次（history 記 attempt）、target chat 不存在 fallback Inbox；once 錯過補跑一次標示遲到；未讀徽章真渲染（rail＋手機分頁，SSE 更新）。
-- **主動層通電**：首次/升級 seed 預設啟用巡邏早/午/晚＋feed-daily＋ideas-daily＋每日記憶萃取（flag 防復活、Settings 一鍵全關、Inbox 告知）；巡邏快照變化偵測（無變化不通知只記 Activity）；feed-daily 注入 brief+taste 真值；ideas-daily 真產卡＋去重；對話安靜 >4 小時背景回顧（非免打擾、每日上限依頻率、結果只進 Inbox、DEMO 誠實跳過）。
-- **Agent 工具閉環**：新 extension `meowse-agent-tools.ts`（`meowse install-extension` 一併安裝）提供 `schedule_create/list/update/delete/run_now`＋`memory_search/save/forget`，經 Meowse API＋token、chatId 歸屬驗證、破壞性工具跳確認卡（背景拒絕）；建立排程對話出現排程卡（名稱/下次執行/按鈕開 Activity）；Edit in chat 草稿帶 id，agent 用 schedule_update 真改。
-- **記憶召回修復**：注入分段配額（規則段最前不截斷；IDENTITY/SOUL/USER/AGENTS/MEMORY/daily/people+groups INDEX 各配額、超額保尾段標示截斷；INDEX 自動生成）；記憶 mtime 變更下一則訊息重啟 session 重新注入（明示通知）；每日背景萃取預設啟用（事實寫當日筆記＋提升 MEMORY、附來源對話 id 與日期、去重、DEMO 跳過記 Activity）。
-
-截圖：`docs/screenshots/v0.6-proactive.png`（Activity 巡邏/排程＋Inbox 未讀徽章）。
-
-## v0.5.0 Muse 1:1 複製（UI + 功能）
-
-定調：先 1:1 複製 Muse bot 的 UI 美感、UX flow 與功能，之後再思考客製化（本版不加客製化）。
-無設計稿、依 Muse 公開文件對齊、非像素級；保留 Meowse 名字與貓咪頭像。
-
-- **殼層**：左側窄 icon rail（Chat/Search 固定最上、Feed/Ideas/Goals/Library、分隔線後 Spaces、底部 menu 開 Settings 對話框）；窄視窗底部 icon bar（前五+More，More sheet 有 Tabs/Spaces 兩區可排序）；手機底部五分頁。
-- **Chat**：頂部中央頭像+名字、點開右側狀態面板（Activity/Approvals/Identity，排程在 Activity 頂部 Upcoming）；使用者右泡泡/助理左帶頭像；反應 tray、引用、複製、刪除自己訊息（確認對話框）、**無編輯/無重新產生**；dotted 選項 chips；核准卡 Allow/Deny；步驟摺疊一行；串流逐字；composer 圓角 pill（附件/聽寫/送出，模型低調收內）；Esc 停止、Shift+Esc 聚焦。
-- **快捷鍵**：Cmd/Ctrl+K palette（對話全文/成果/檔案/目標+導覽+直接送出訊息）、Cmd+J、Cmd+Shift+K、Cmd+,、Cmd+P、Cmd+/。
-- **功能補齊**：Feed brief Edit/Generate+intro posts+Love/討論/Why+口味回饋；Ideas 背景策展/starter/滑動/執行變對話或目標；Goals 子目標/拖曳排序/簡報/check-in/mute；排程 run history/event hooks（檔案條件）/結果回原對話/Edit in chat；Library Files/Media/System files+排序/grid-list/Select/Pin/Share 匯出/Download/Delete 進回收桶+版本還原+space 狀態 API；記憶匯入/forget 流程/TF-IDF 搜尋（誠實標示非語意）；Permissions 逐項 Allow/Ask/Deny（connector Deny 實際攔截）；Approvals 面板、Activity Stop；Settings 七 panes 照 Muse 結構（General/Browser/Connectors/Permissions/Data Controls/Help/Legal），MCP/Skills/瀏覽器/排程/記憶/子代理/Inbox 全歸位、舊平鋪導覽移除。
-- **分版**：Windows 系統匣/開機啟動/Quick chat 全域快捷鍵排 v0.5.1（本版 server 常駐、關分頁不退出，但無匣圖示）。
-- 截圖：`docs/screenshots/v0.5-*.png`（桌面 chat+狀態面板、Settings、手機五分頁、手機 Feed）。
-
-## v0.2.0 UI/UX 對齊改版
-
-
-打開 Meowse 就像打開一個 chat-first 個人助理：左側邊欄（助理頭像＋名字、主對話、side chats 搜尋／新增／改名／封存／釘選、Goals／Feed／Ideas／Library／排程／記憶／Inbox／子代理／Skills／設定導覽）＋主對話區；手機收合抽屜＋底部導覽；淺／深主題切換並記住（localStorage＋後端身分設定）。
-
-- **對話**：使用者右泡泡、助理左側含頭像、串流逐字＋打字指示、長訊息摺疊、輕量 markdown（標題／列表／粗斜體／程式碼區塊＋複製鈕／行內碼／連結／表格／task list，先轉義防 XSS）、時間戳、emoji 反應（後端持久化 toggle）、複製／重新產生／引用回覆／追蹤、朗讀。
-- **結果優先**：工具步驟摺疊成一行進度可展開；子代理狀態卡（running／done／摘要）進對話；排程與主動結果以 Inbox 通知卡進主對話，未讀徽章＋標已讀／全部標已讀。
-- **需要你幫忙卡**：核准（允許／拒絕＋說明，破壞性操作加警示）／選擇（dotted 邊框 chips 一鍵回覆）／輸入三型；待核准數顯示於側邊欄與頂欄。
-- **Composer**：多行自動增高、Enter 送出／Shift+Enter 換行、中文 IME composition 安全、圖片／檔案附件（拖放／貼上／縮圖預覽）、語音輸入、模型切換 Auto／Opus 5.5／Sonnet 5.5＋thinking 選擇、串流中插話 steer／排隊 follow-up／停止、草稿自動保存（localStorage＋後端）、context 用量指示。
-- **首頁空狀態**：問候語、建議 chips（晨報／整理檔案／研究主題／建立目標一鍵開始）、今日概覽（目標／排程／Feed 最新／待處理，後端 `/api/overview` 聚合真實資料）。
-- **分頁**：Goals（篩選／日誌／完成／重開）、Feed（背景產生／手動新增）、Ideas（執行／略過）、Library（篩選／預覽／下載）、排程（範本／啟停／下次執行／missed）、記憶（搜尋／編輯）、設定（助理名字＋頭像 emoji＋個性、主題、模型 pattern、Pi 路徑、Doctor 狀態、用量路由、匯出匯入）。
-- **Onboarding**：首次選助理名字／頭像／個性／主題、偵測 Pi 與模型 pattern；找不到 Pi 明確橫幅＋修法＋標示 DEMO。
-- **細節**：Cmd/Ctrl+K 跨對話搜尋（後端 `/api/search`，點結果跳到訊息）、Cmd/Ctrl+N 新對話、Esc 關閉、toast、loading skeleton、繁中空狀態、aria-label／focus、prefers-reduced-motion。
-- **新 API**：`GET /api/overview`、`GET /api/search`、`GET/PUT /api/identity`、`POST /api/chats/:id/messages/:msgId/reaction`、`PUT /api/chats/:id/draft`、`POST /api/inbox/read-all`、`GET /api/doctor`、`POST /api/feed/generate`；舊 data.json 自動補新欄位（身分／反應／草稿／主對話標記）。
-
-## v0.3.0 公司內 MCP
-
-
-MCP 只連**公司內網／本機** server（內網 GitLab、Jira Data Center、檔案系統、資料庫唯讀等），不做外部雲端 connectors／OAuth 目錄。支援 stdio 本機程序與 streamable HTTP 內網 endpoint，`protocolVersion 2025-03-26` 握手，tools 為主；resources/prompts 已於 v0.8 支援。
-
-- **UI**：「Skills/MCP」頁管理 server 卡片（狀態、啟用、背景排程可用、測試連線、刪除）、編輯表單、範本（只填形狀、預設停用，placeholder 須改成公司實際位址）、工具清單（唯讀／可寫徽章、權限 select、inputSchema、試呼叫）。
-- **設定檔**：`~/.meowse/mcp.json`（Windows `%APPDATA%\Meowse\mcp.json`），`mcpServers` 格式；密鑰用 `$VAR` 引用環境變數，不寫明文、不進匯出備份。
-- **權限**：唯讀工具預設 `allow`、可寫預設 `ask`（跳「需要你幫忙」卡）、可設 `deny`；背景排程預設不可用（`allowBackground` 逐台開），`ask` 在背景直接擋下。
-- **Agent／CLI**：`meowse install-extension` 後 Pi 多了 `mcp_list`／`mcp_call` 工具；CLI 有 `meowse mcp list|test|tools|call`，`meowse doctor` 含 MCP 狀態段。
-- HTTPS 已於 v0.8 支援（作業系統 TLS：Linux OpenSSL、Windows Schannel，SNI/主機名驗證/系統 CA＋`caFile` 公司 CA）；v0.12 起 **mTLS（clientCert/clientKey，Windows 用 PFX）＋`revocationCheck` 系統吊銷檢查＋OAuth 2.1 PKCE＋sampling/roots/elicitation** 已支援；自訂 `crlFile`/`ocspStapling` 仍明確報 `tls_unsupported`。詳見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)。
-
-## v0.4.0 本機瀏覽器自動化
-
-
-CDP 直連你自己的 Chrome/Edge（不用 Playwright/Puppeteer，公司離線可用），
-WebSocket client 手寫、無新依賴。登入狀態存獨立 profile
-（`~/.meowse/browser-profile`，Windows `%APPDATA%\Meowse\browser-profile`），不碰日常 profile。
-
-- **UI**：「瀏覽器」分頁看狀態（未啟動/執行中/錯誤+修法）、啟動/停止、headed/headless 切換、分頁列表（切換/關閉）、網址列、截圖預覽、per-site 權限（allow/ask/deny 可撤銷）、最近動作紀錄。
-- **Agent**：`meowse install-extension` 後 Pi 多了 `browser_open/navigate/extract/screenshot/click/type/select/scroll/key/tabs/close/upload/evaluate` 工具；權限閘門在 Meowse 端，首次新網站跳卡問你。
-- **安全邊界**：agent 絕不輸入密碼/驗證碼/信用卡——password 欄位或結帳頁停下跳「需要你幫忙」卡請你接管可見視窗；evaluate 預設 ask 且擋 cookie/localStorage/sessionStorage；上傳必核准；下載進 Library 並告知；CDP 只連 localhost（attach 非 localhost 拒絕）。
-- **CLI**：`meowse browser status|open <url> [--headless]|extract|screenshot|close`，`meowse doctor` 含瀏覽器段（路徑/版本/CDP 狀態）。
-- 誠實限制：無 CAPTCHA 代解、無雲端同步、網站可能擋自動化、agent 看不到截圖內容。詳見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
+<img src="docs/screenshots/v0.16-mobile-feed.svg" width="360" alt="手機 Feed">
 
 ## 快速開始
 
