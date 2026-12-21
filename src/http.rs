@@ -102,9 +102,24 @@ enum ParseResult {
 
 const MAX_BODY: usize = 64 * 1024 * 1024;
 
+/// v0.15：header 行長上限（原 read_line 無界，2MB 未結束 header 全進記憶體）
+const MAX_HEADER_LINE: u64 = 64 * 1024;
+const MAX_HEADERS: usize = 100;
+
+fn read_line_limited<S: Read>(reader: &mut BufReader<S>, out: &mut String) -> std::io::Result<usize> {
+    let n = reader.by_ref().take(MAX_HEADER_LINE).read_line(out)?;
+    if n as u64 >= MAX_HEADER_LINE && !out.ends_with('\n') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "header line too long",
+        ));
+    }
+    Ok(n)
+}
+
 fn parse_request<S: Read>(reader: &mut BufReader<S>) -> ParseResult {
     let mut line = String::new();
-    match reader.read_line(&mut line) {
+    match read_line_limited(reader, &mut line) {
         Ok(0) | Err(_) => return ParseResult::Closed,
         Ok(_) => {}
     }
@@ -129,8 +144,11 @@ fn parse_request<S: Read>(reader: &mut BufReader<S>) -> ParseResult {
     };
     let mut headers = HashMap::new();
     loop {
+        if headers.len() >= MAX_HEADERS {
+            return ParseResult::Closed;
+        }
         let mut h = String::new();
-        match reader.read_line(&mut h) {
+        match read_line_limited(reader, &mut h) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
@@ -194,13 +212,13 @@ fn gzip_cached(body: &[u8]) -> Vec<u8> {
     let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
     let key = util::fnv1a64(body);
     {
-        let guard = cache.lock().unwrap();
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, _, hit)) = guard.iter().find(|(k, l, _)| *k == key && *l == body.len()) {
             return (**hit).clone();
         }
     }
     let compressed = Arc::new(util::gzip_compress(body));
-    let mut guard = cache.lock().unwrap();
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     if guard.len() >= 4 {
         guard.remove(0);
     }
@@ -247,7 +265,32 @@ pub fn serve_bind(
     tls: Option<Arc<crate::v11::TlsServerConfig>>,
 ) -> std::io::Result<()> {
     let listener = TcpListener::bind((bind_addr, port))?;
-    listener.set_nonblocking(true)?;
+    // v0.15：blocking accept，消除非阻塞輪詢的 100ms 延遲地板
+    // （每條新連線原本平均等半個輪詢週期、p50 約 100ms）。
+    // stop 時由喚醒執行緒自連線把 accept 叫醒，檢查旗標後退出。
+    let local = listener.local_addr()?;
+    {
+        let stop = stop.clone();
+        std::thread::spawn(move || loop {
+            if stop.load(Ordering::SeqCst) {
+                let wake = if local.ip().is_unspecified() {
+                    std::net::SocketAddr::new(
+                        if local.is_ipv6() {
+                            std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
+                        } else {
+                            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+                        },
+                        local.port(),
+                    )
+                } else {
+                    local
+                };
+                let _ = TcpStream::connect_timeout(&wake, Duration::from_millis(500));
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        });
+    }
     let active = Arc::new(AtomicUsize::new(0));
     loop {
         if stop.load(Ordering::SeqCst) {
@@ -255,6 +298,9 @@ pub fn serve_bind(
         }
         match listener.accept() {
             Ok((s, peer_addr)) => {
+                if stop.load(Ordering::SeqCst) {
+                    return Ok(());
+                }
                 if active.load(Ordering::SeqCst) >= 128 {
                     drop(s);
                     continue;
@@ -265,23 +311,40 @@ pub fn serve_bind(
                 let peer = peer_addr.ip().to_string();
                 active.fetch_add(1, Ordering::SeqCst);
                 std::thread::spawn(move || {
+                    // v0.15：RAII 歸還計數＋catch_unwind 隔離。
+                    // handler panic 不再洩漏 active 計數（累積 128 次
+                    // 永久拒服，gap-audit S-1），連線執行緒死、服務活。
+                    struct ActiveGuard(Arc<AtomicUsize>);
+                    impl Drop for ActiveGuard {
+                        fn drop(&mut self) {
+                            self.0.fetch_sub(1, Ordering::SeqCst);
+                        }
+                    }
+                    let _guard = ActiveGuard(active);
                     let _ = s.set_nodelay(true);
                     // 握手/讀取逾時：慢速連線不佔執行緒太久
                     let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
-                    match tls {
-                        Some(cfg) => match crate::v11::TlsStream::accept(s, &cfg) {
-                            Ok(stream) => handle_conn(stream, h, peer),
-                            Err(_) => { /* TLS 握手失敗直接關閉（不洩漏細節） */ }
-                        },
-                        None => handle_conn(s, h, peer),
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        match tls {
+                            Some(cfg) => match crate::v11::TlsStream::accept(s, &cfg) {
+                                Ok(stream) => handle_conn(stream, h, peer),
+                                Err(_) => { /* TLS 握手失敗直接關閉（不洩漏細節） */ }
+                            },
+                            None => handle_conn(s, h, peer),
+                        }
+                    }));
+                    if result.is_err() {
+                        eprintln!("[meowse] HTTP handler panic 已隔離，連線關閉、服務繼續");
                     }
-                    active.fetch_sub(1, Ordering::SeqCst);
                 });
             }
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(100));
+            Err(_) => {
+                if stop.load(Ordering::SeqCst) {
+                    return Ok(());
+                }
+                // accept 暫時性錯誤（EMFILE 等）短暫退避，不忙迴圈
+                std::thread::sleep(Duration::from_millis(10));
             }
-            Err(_) => continue,
         }
     }
 }
@@ -317,7 +380,18 @@ fn handle_conn<S: Read + Write>(stream: S, handler: Handler, peer: String) {
         let accept_gzip = accepts_gzip(&req);
         let if_none_match = req.header("if-none-match").map(|s| s.to_string());
         let is_get = req.method == "GET";
-        match handler(req) {
+        // v0.15：handler panic 隔離成 500，不殺連線執行緒、不洩漏計數
+        let resp = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(req))) {
+            Ok(r) => r,
+            Err(_) => {
+                eprintln!("[meowse] handler panic 已隔離，回 500");
+                Response::json(
+                    500,
+                    &serde_json::json!({"error": "內部錯誤（已記錄），請重試；若持續發生請看 Activity/doctor"}),
+                )
+            }
+        };
+        match resp {
             Response::Bytes {
                 status,
                 content_type,
@@ -399,7 +473,8 @@ fn handle_conn<S: Read + Write>(stream: S, handler: Handler, peer: String) {
                 }
                 let _ = reader.get_mut().flush();
                 loop {
-                    match rx.recv_timeout(Duration::from_secs(25)) {
+                    // v0.15：ping 5 秒，斷線 SSE 更快回收（原 25 秒滯留）
+                    match rx.recv_timeout(Duration::from_secs(5)) {
                         Ok(data) => {
                             if reader
                                 .get_mut()

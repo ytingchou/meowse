@@ -34,6 +34,13 @@ pub struct Config {
     pub proactive_topics: String,
     pub quiet_hours: String, // 如 22:00-08:00
     pub notifications: bool,
+    /// v0.14 權限變更通知（Always allow 建立/撤銷、逐項權限變更）可關；
+    /// 關閉只停通知，Activity/核准歷史照記
+    pub permission_notifications: bool,
+    /// v0.14 通知逐類開關（approval/schedule/patrol/feed/ideas/update/
+    /// system）；缺鍵 = 開。關閉只停打擾（toast/桌面/ntfy），Inbox/
+    /// 徽章/狀態列照累積可查
+    pub notify_categories: std::collections::BTreeMap<String, bool>,
     pub seeded_intro: bool,
     /// v0.6：主動排程 seed flag（刪掉/關掉不復活）
     pub seeded_proactive: bool,
@@ -68,6 +75,8 @@ impl Default for Config {
             proactive_topics: String::new(),
             quiet_hours: "22:00-08:00".into(),
             notifications: true,
+            permission_notifications: true,
+            notify_categories: std::collections::BTreeMap::new(),
             seeded_intro: false,
             seeded_proactive: false,
             browser_visit: "ask".into(),
@@ -122,6 +131,8 @@ pub struct Chat {
     pub draft: String,
     pub pinned: bool,
     pub is_main: bool,
+    /// v0.14：最後已讀時間（對話列表未讀徽章；0 = 舊資料，視為全已讀）
+    pub last_read_at: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -351,6 +362,9 @@ struct PersistState {
     snapshot_bytes: u64,
     /// 遷移驗證失敗時回退舊行為（全檔 pretty 原子寫），不冒資料風險
     legacy_fallback: bool,
+    /// v0.15 (S-12)：最近一次 save 失敗訊息（成功後清除）。
+    /// save() 簽名不變（168+ 呼叫端），失敗改由此查詢 / try_save 回傳。
+    last_save_error: Option<String>,
 }
 
 /// 快速雜湊（8 bytes 一步的 FxHash 變體）：entity 變更偵測用，非密碼學。
@@ -373,8 +387,20 @@ fn hash_i64(v: i64, h: u64) -> u64 {
 }
 
 /// Chat 全欄位指紋（避免每次 save 序列化全部對話）。
-/// ⚠️ Chat/Msg/Step 新增欄位必須同步這裡，否則該欄位變更不會落盤。
-fn chat_fingerprint(c: &Chat) -> u64 {
+/// ⚠️ Chat/Msg/Step 新增欄位必須同步這裡與下方欄位清單常數，
+/// 否則該欄位變更不會落盤（S-13：last_read_at 曾漏）。
+/// tests/v15_store.rs 會比對序列化欄位與清單，漏了就 fail。
+pub const CHAT_FINGERPRINT_FIELDS: &[&str] = &[
+    "id", "title", "archived", "createdAt", "updatedAt", "messages",
+    "contextPercent", "draft", "pinned", "isMain", "lastReadAt",
+];
+pub const MSG_FINGERPRINT_FIELDS: &[&str] = &[
+    "id", "role", "text", "steps", "ts", "model", "usage", "reactions",
+    "replyTo", "replyQuote", "card", "attachments",
+];
+pub const STEP_FINGERPRINT_FIELDS: &[&str] = &["name", "detail", "status"];
+
+pub fn chat_fingerprint(c: &Chat) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     h = hash_str(&c.id, h);
     h = hash_str(&c.title, h);
@@ -385,6 +411,7 @@ fn chat_fingerprint(c: &Chat) -> u64 {
     h = hash_str(&c.draft, h);
     h = hash_i64(c.pinned as i64, h);
     h = hash_i64(c.is_main as i64, h);
+    h = hash_i64(c.last_read_at, h);
     h = hash_i64(c.messages.len() as i64, h);
     for m in &c.messages {
         h = hash_str(&m.id, h);
@@ -394,20 +421,25 @@ fn chat_fingerprint(c: &Chat) -> u64 {
         h = hash_str(&m.model, h);
         h = hash_str(&m.reply_to, h);
         h = hash_str(&m.reply_quote, h);
+        h = hash_i64(m.reactions.len() as i64, h);
         for r in &m.reactions {
             h = hash_str(r, h);
         }
+        h = hash_i64(m.steps.len() as i64, h);
         for st in &m.steps {
             h = hash_str(&st.name, h);
             h = hash_str(&st.detail, h);
             h = hash_str(&st.status, h);
         }
+        h = hash_i64(m.usage.is_some() as i64, h);
         if let Some(u) = &m.usage {
             h = fast_hash(u.to_string().as_bytes(), h);
         }
+        h = hash_i64(m.card.is_some() as i64, h);
         if let Some(card) = &m.card {
             h = fast_hash(card.to_string().as_bytes(), h);
         }
+        h = hash_i64(m.attachments.len() as i64, h);
         for a in &m.attachments {
             h = fast_hash(a.to_string().as_bytes(), h);
         }
@@ -746,6 +778,7 @@ fn load_or_migrate(home: &Path) -> (Db, PersistState) {
         journal_entries: je,
         snapshot_bytes: sb,
         legacy_fallback: legacy,
+        last_save_error: None,
     };
     // ---- 已有 journal：快照 + 重播 ----
     if journal_path.exists() {
@@ -900,38 +933,64 @@ impl Store {
     }
 
     /// 落盤：只 append 變更的 entity/field 至 journal（+fsync），
-    /// journal 達門檻時 compaction 成 compact 快照。簽名與 v0.7 相同。
+    /// journal 達門檻時 compaction 成 compact 快照。
+    /// v0.15 (S-12)：簽名不變（既有呼叫端免改），但失敗不再靜默——
+    /// 記錄到 last_save_error 可查詢；關鍵路徑請用 try_save() 拿 Result。
     pub fn save(&self) {
-        let mut state = self.persist.lock().unwrap();
-        if state.legacy_fallback {
-            if let Ok(s) = serde_json::to_string_pretty(&self.db) {
-                let _ = util::atomic_write(&self.home.join("data.json"), s.as_bytes());
+        let _ = self.try_save();
+    }
+
+    /// save 的誠實版：落盤失敗（磁碟滿/權限/journal append 失敗）回 Err，
+    /// 且 baseline 不更新，下次 save 會重試同一批變更。
+    /// compaction 失敗但 journal 已落盤時回 Ok（資料安全），
+    /// 警告留在 last_save_error 供 UI 提示。
+    pub fn try_save(&self) -> Result<(), String> {
+        let mut state = self.persist.lock().unwrap_or_else(|e| e.into_inner());
+        state.last_save_error = None;
+        let result = self.try_save_locked(&mut state);
+        match &result {
+            // Ok 時保留 try_save_locked 可能留下的 compaction 警告
+            Ok(()) => {}
+            Err(e) => {
+                eprintln!("[meowse] save 失敗，變更未落盤，下次 save 重試：{}", e);
+                state.last_save_error = Some(e.clone());
             }
-            return;
+        }
+        result
+    }
+
+    fn try_save_locked(&self, state: &mut PersistState) -> Result<(), String> {
+        if state.legacy_fallback {
+            let s = serde_json::to_string_pretty(&self.db).map_err(|e| e.to_string())?;
+            util::atomic_write(&self.home.join("data.json"), s.as_bytes())
+                .map_err(|e| format!("data.json 寫入失敗：{}", e))?;
+            return Ok(());
         }
         let (ops, new_baseline, changed_chats) = compute_diff(&self.db, &state.baseline, true);
         if ops.is_empty() {
-            return;
+            return Ok(());
         }
         let ops_bytes: usize = ops.iter().map(|o| o.len()).sum();
         if ops_bytes > (COMPACT_MAX_BYTES * 2) as usize {
-            // 大批變更（匯入/首次種子）：直接寫快照，避免巨型 journal 紀錄
-            state.seq += 1;
+            // 大批變更（匯入/首次種子）：直接寫快照，避免巨型 journal 紀錄。
+            // 快照成功才更新 seq/baseline，失敗保留待重試（舊版先更新
+            // baseline，compaction 失敗會把變更誤認已落盤）。
+            let new_seq = state.seq + 1;
+            let sb = write_snapshot(&self.home, &self.db, new_seq)
+                .map_err(|e| format!("compaction 快照寫入失敗：{}", e))?;
+            state.seq = new_seq;
             state.baseline = new_baseline;
-            self.compact_locked(&mut state);
-            if !changed_chats.is_empty() {
-                let mut idx = self.chat_index.write().unwrap();
-                if idx.built {
-                    for id in &changed_chats {
-                        idx.reindex_chat(&self.db, id);
-                    }
-                    idx.maybe_rebuild();
-                }
+            state.snapshot_bytes = sb;
+            match truncate_journal(&self.home) {
+                Ok(()) => { state.journal_bytes = 0; state.journal_entries = 0; }
+                Err(e) => state.last_save_error =
+                    Some(format!("compaction 後 journal 截斷失敗（資料已在快照）：{}", e)),
             }
-            return;
+            self.reindex_changed(&changed_chats);
+            return Ok(());
         }
-        state.seq += 1;
-        let payload = format!("{{\"seq\":{},\"ops\":[{}]}}", state.seq, ops.join(","));
+        let new_seq = state.seq + 1;
+        let payload = format!("{{\"seq\":{},\"ops\":[{}]}}", new_seq, ops.join(","));
         let line = format!("{:08x} {}\n", util::crc32(payload.as_bytes()), payload);
         let journal_path = self.home.join(JOURNAL_FILE);
         let appended = (|| -> std::io::Result<()> {
@@ -942,62 +1001,95 @@ impl Store {
         })();
         match appended {
             Ok(()) => {
+                state.seq = new_seq;
                 state.baseline = new_baseline;
                 state.journal_bytes += line.len() as u64;
                 state.journal_entries += 1;
             }
-            Err(e) => {
-                // journal 寫失敗：不更新 baseline，下次 save 重試同一批 ops；
-                // seq 已遞增造成跳號無妨（重播不要求連續）。
-                eprintln!("[meowse] journal append 失敗（{}），變更未落盤，下次 save 重試", e);
-                return;
-            }
+            Err(e) => return Err(format!("journal append 失敗：{}", e)),
         }
-        // 索引增量更新（只重建變更的對話）
-        if !changed_chats.is_empty() {
-            let mut idx = self.chat_index.write().unwrap();
-            if idx.built {
-                for id in &changed_chats {
-                    idx.reindex_chat(&self.db, id);
-                }
-                idx.maybe_rebuild();
-            }
-        }
+        self.reindex_changed(&changed_chats);
         if state.journal_entries >= COMPACT_MAX_ENTRIES
             || state.journal_bytes >= COMPACT_MAX_BYTES
             || (state.journal_bytes > 32 * 1024
                 && state.journal_bytes * 2 > state.snapshot_bytes)
         {
-            self.compact_locked(&mut state);
+            // journal 已落盤，compaction 失敗不算 save 失敗，只留警告
+            if let Err(e) = self.compact_locked(state) {
+                state.last_save_error = Some(e);
+            }
+        }
+        Ok(())
+    }
+
+    fn reindex_changed(&self, changed_chats: &[String]) {
+        if changed_chats.is_empty() {
+            return;
+        }
+        let mut idx = self.chat_index.write().unwrap_or_else(|e| e.into_inner());
+        if idx.built {
+            for id in changed_chats {
+                idx.reindex_chat(&self.db, id);
+            }
+            idx.maybe_rebuild();
         }
     }
 
-    fn compact_locked(&self, state: &mut PersistState) {
-        match write_snapshot(&self.home, &self.db, state.seq) {
-            Ok(sb) => {
-                state.snapshot_bytes = sb;
-                if truncate_journal(&self.home).is_ok() {
-                    state.journal_bytes = 0;
-                    state.journal_entries = 0;
-                }
-            }
-            Err(e) => eprintln!("[meowse] compaction 快照寫入失敗：{}", e),
-        }
+    fn compact_locked(&self, state: &mut PersistState) -> Result<(), String> {
+        let sb = write_snapshot(&self.home, &self.db, state.seq)
+            .map_err(|e| format!("compaction 快照寫入失敗：{}", e))?;
+        state.snapshot_bytes = sb;
+        truncate_journal(&self.home)
+            .map_err(|e| format!("compaction 後 journal 截斷失敗（資料已在快照）：{}", e))?;
+        state.journal_bytes = 0;
+        state.journal_entries = 0;
+        Ok(())
     }
 
     /// 強制 compaction（關機/匯出前可呼叫，讓 data.json 與記憶體一致）
     pub fn compact(&self) {
-        let mut state = self.persist.lock().unwrap();
-        if !state.legacy_fallback {
-            self.compact_locked(&mut state);
+        let _ = self.try_compact();
+    }
+
+    /// compact 的誠實版：失敗回 Err 並記錄 last_save_error。
+    pub fn try_compact(&self) -> Result<(), String> {
+        let mut state = self.persist.lock().unwrap_or_else(|e| e.into_inner());
+        if state.legacy_fallback {
+            return Ok(());
+        }
+        // 先把未落盤變更 append 進 journal 再 compaction，避免快照
+        // seq 與 journal 不一致；try_save_locked 內含 compaction 門檻判斷。
+        // 這裡直接 compact：快照寫的是目前 db 全量，seq 維持現值，
+        // journal 中 seq<=快照 seq 的紀錄重播時會被跳過，安全。
+        // 但若有未 append 的變更，快照已含之、baseline 卻未更新，
+        // 下次 save 會把同一批 ops 再 append（upsert 冪等，安全）。
+        match self.compact_locked(&mut state) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                eprintln!("[meowse] {}", e);
+                state.last_save_error = Some(e.clone());
+                Err(e)
+            }
         }
     }
 
+    /// 最近一次 save/compaction 失敗訊息（成功 save 後清除；compaction
+    /// 警告保留到下一次無警告的成功 save）。供 UI 儲存失敗提示。
+    pub fn last_save_error(&self) -> Option<String> {
+        self.persist.lock().unwrap_or_else(|e| e.into_inner()).last_save_error.clone()
+    }
+
+    /// 取走並清除 last_save_error（提示只跳一次的路徑用）。
+    pub fn take_last_save_error(&self) -> Option<String> {
+        self.persist.lock().unwrap_or_else(|e| e.into_inner()).last_save_error.take()
+    }
+
     pub fn persist_stats(&self) -> Value {
-        let s = self.persist.lock().unwrap();
+        let s = self.persist.lock().unwrap_or_else(|e| e.into_inner());
         json!({"seq": s.seq, "journalBytes": s.journal_bytes,
             "journalEntries": s.journal_entries, "snapshotBytes": s.snapshot_bytes,
-            "legacyFallback": s.legacy_fallback})
+            "legacyFallback": s.legacy_fallback,
+            "lastSaveError": s.last_save_error})
     }
 
     /// 建立目錄與範本檔（已存在不覆寫）
@@ -1533,7 +1625,7 @@ impl Store {
         if terms.is_empty() { return (vec![], false, 0); }
         // v0.8：倒排索引（postings 含 tf），只碰命中文件，不再全掃讀檔。
         // 計分公式與 v0.6 完全相同。
-        let mut idx = self.mem_index.write().unwrap();
+        let mut idx = self.mem_index.write().unwrap_or_else(|e| e.into_inner());
         idx.sync(self);
         let n = (idx.docs.len() - idx.dead).max(1) as f64;
         let ql = q.trim().to_lowercase();
@@ -1749,6 +1841,15 @@ impl Store {
     }
 
     /// 跨對話搜尋（標題 + 訊息內容），回傳含摘要片段的命中清單
+    /// v0.16 啟動背景預熱搜尋索引（首次搜尋不卡 1.6s）
+    pub fn warm_search_index(&self) {
+        let mut idx = self.chat_index.write().unwrap_or_else(|e| e.into_inner());
+        idx.sync(&self.db);
+    }
+    pub fn search_index_docs(&self) -> usize {
+        self.chat_index.read().unwrap_or_else(|e| e.into_inner()).docs.len()
+    }
+
     pub fn search_chats(&self, q: &str, limit: usize) -> Vec<Value> {
         let q = q.trim();
         if q.is_empty() {
@@ -1777,7 +1878,7 @@ impl Store {
         };
         // v0.8：bigram 倒排索引取候選 → 子字串驗證；排序/limit 語意同舊全掃
         // （對話 updatedAt 降冪、標題先於訊息、訊息新到舊）。
-        let mut idx = self.chat_index.write().unwrap();
+        let mut idx = self.chat_index.write().unwrap_or_else(|e| e.into_inner());
         idx.sync(&self.db);
         let live: HashMap<&str, (usize, &Chat)> = self.db.chats.iter().enumerate()
             .map(|(i, c)| (c.id.as_str(), (i, c))).collect();

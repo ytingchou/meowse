@@ -51,6 +51,9 @@
 | 1.21 | Onboarding 精靈＋Feed 入門帖 | ✅ | v0.5；DEMO 誠實橫幅 |
 | 1.22 | 錯誤與空狀態誠實說明 | ✅ | 各分頁空狀態＋修法指引 |
 | 1.23 | 手機手勢（滑動回覆/長按 tray/Ideas 滑動） | ✅ 🔬 | v0.5 程式路徑；真機手勢未驗證 |
+| 1.24 | 處理中仍可對話（平行 side chats/steer/follow-up/composer 不阻塞） | ✅ 🔬 | v0.14 實測附數字（長任務中切換 11–18ms、平行完成約 200ms、steer/followUp 約 100ms、核准等待中其他對話可用）；tests/v14 chat_stays_responsive。真 Pi steer 即時性未實機 |
+| 1.25 | 頭像下即時狀態列（優先序/SSE/點擊對應分頁/匣 tooltip） | ✅ | v0.14 headline 純函式優先序測試＋SSE status＋Activity 服務卡；tests/v14 |
+| 1.26 | 對話精修（串流不搶捲動/長訊息摺疊/日期分隔/markdown 補齊/反應即時/未讀徽章/錯誤重試） | ✅ | v0.14，盤整表 docs/gap-audit-fine.zh-TW.md 對話專章；多泡泡分段等明列 v0.15 |
 
 ## 2. 記憶與身份（memory.md、data-handling.md）
 
@@ -294,6 +297,11 @@
 | 18.8 | 單例鎖（避免雙開搶埠/profile） | ✅ | v0.12 單例鎖：meowse.lock {pid,port}，雙開啟提示既有實例 pid/port（--allow-multiple 繞過），stale 鎖自動接管。tests/v12 instance lock |
 | 18.9 | exe 簽章 | ☁️ | 憑證成本；SmartScreen 提示明說 |
 | 18.10 | 電話外撥/簡訊 | ☁️ | 需電信整合（calls-texts-notifications.md） |
+| 18.11 | Supervisor watchdog（崩潰退避重啟/熔斷/正常退出不重啟/doctor） | ✅ 🔬 | v0.14 fake child 整合測試（崩潰拉回/熔斷/75 重啟/stop 請求）；tests/v14。Windows 實機未驗 |
+| 18.12 | 自動更新三檔＋更新後自動重啟＋版本確認＋崩潰回退 | ✅ 🔬 | v0.14 fake release 下載暫存/套用/pending/確認/回退測試；tests/v14。Windows 執行中替換+回退未實機 |
+| 18.13 | /api/status 聚合＋/api/health＋CLI status/stop/restart | ✅ | v0.14；tests/v14 status_aggregation |
+| 18.14 | 權限事件整合（狀態列計數/Activity/通知可關） | ✅ | v0.14 Always allow/撤銷/逐項變更事件；tests/v14 |
+| 18.15 | 精巧通知（分級路由/合併去重/已讀消除/核准提醒/逐類開關/通知歷史） | ✅ 🔬 | v0.14 v14::notify_channels 路由表＋合併窗＋2/5 分提醒＋Settings 逐類開關；tests/v14 notify_*。真桌面/ntfy 未實機 |
 
 ## 19. 法規與地區（regulations/）
 
@@ -326,11 +334,13 @@ P0＝不過核心鏈路斷掉；P1＝影響日常；P2＝後補。詳見 gap-aud
 | 15 | v0.12：桌面截圖/剪貼簿/視窗列舉（Linux/Windows）、本地 TTS（espeak-ng/System.Speech）、ffmpeg 影片抽幀、圖片生成真 endpoint | P1 |
 | 16 | v0.12：workflow 核准點全流程、Feed idea 帖一鍵執行、螢幕閱讀器實測 | P2 |
 | 17 | v0.13：Windows winsqlite3.dll 實機（建庫/查詢/核准卡）、公司機器 libsqlite3 存在與否、真 Pi db_*/space_* 工具呼叫 | P1 |
+| 18 | v0.14：Windows supervisor 崩潰重啟/更新套用重啟與回退/匣 tooltip 狀態列、真 Pi steer 即時生效、真桌面通知＋ntfy 手機端收到服務/更新事件 | P1 |
 
 ## 後續版本建議（依價值排序）
 
 - **v0.12 已清零**：⬜/🟡 全部完成（見版本紀錄），無新增雲端簽核；☁️ 33 項維持雲端替代結案。
 - **v0.13 新增 6 項全 ✅**（6.16–6.21 本地資料庫＋Spaces 資料層，使用者追問後補齊原清單未涵蓋的 records/actions 與使用者可用 DB）；分享/公開連結維持 ☁️。
+- **v0.14 新增 8 項全 ✅**（1.24–1.26 處理中可對話/即時狀態列/對話精修、18.11–18.15 supervisor/自動更新重啟回退/status 聚合/權限事件/精巧通知）；對話細部待補（多泡泡分段等）明列 gap-audit-fine v0.15 第一優先，不計入本清單分母。
 - **持續**：🔬 未實機逐項在公司機器驗證後移除 🔬；每版更新本清單狀態與完成度。
 
 ## 版本紀錄
@@ -341,6 +351,7 @@ P0＝不過核心鏈路斷掉；P1＝影響日常；P2＝後補。詳見 gap-aud
 | v0.9.0 | 2026-12-20 | 信任修復/附件語音/handoff/結構化卡片/品味出處鏈 | — | — |
 | v0.10.0 | 2026-12-21 | 本清單建立；16.1–16.3 語意整理、6.4–6.8 文件產出、11.8–11.9 Skills 管理、18.2–18.4 更新機制、1.18/1.19 無障礙+i18n 第一批 | 本地名目 78.5%（風險調整 72.2%） | 73.0% |
 | v0.11.0 | 2026-12-21 | PWA＋ntfy＋區網 TLS（4.15/4.10/13.6）、備份加密自動化（2.12）、語音轉錄（9.3）、widget/Letter/地圖卡（1.10–1.12/3.5）、IANA 時區 DST（4.13）、品味深度（7.5）、claim 回填（2.4）、i18n 主要頁面（1.18） | 本地名目 83.8%（風險調整 76.1%） | 77.3% |
+| v0.14.0 | 2026-12-21 | Supervisor watchdog（18.11）、自動更新三檔＋自動重啟回退（18.12）、即時狀態列＋status 聚合/CLI（1.25/18.13）、權限事件整合（18.14）、處理中仍可對話實測（1.24）、對話精修（1.26，盤整表 gap-audit-fine）；新增 8 項全 ✅ | 本地名目 100%（風險調整 87.9%） | 91.3% |
 | v0.13.0 | 2026-12-21 | Spaces 資料層＋本地資料庫：OS SQLite dlopen FFI（6.16）、db 工具/UI/核准卡（6.17）、manifest schema/actions（6.18）、bridge+權限（6.19）、agent records/actions（6.20）、範例記帳 space＋備份/版本含 db（6.21）；新增 6 項全 ✅ | 本地名目 100%（風險調整 88.6%） | 90.9% |
 | v0.12.0 | 2026-12-21 | 100% 收尾：⬜16＋🟡14 全清零（MCP OAuth/mTLS/sampling-roots-elicitation、加密憑證庫＋OS keychain、Telegram 通道、媒體生成/本地 TTS/Podcast/影片抽幀、workflow 編排、子代理即時進度、聊天 ZIP 匯入、語意向量、預算警戒、桌面工具、結帳卡/租約、單例鎖、i18n 深層、對比量測等），15.5 由 ☁️ 轉 ✅；無新增雲端簽核 | 本地名目 100%（風險調整 88.8%） | 90.6% |
 
@@ -362,3 +373,10 @@ P0＝不過核心鏈路斷掉；P1＝影響日常；P2＝後補。詳見 gap-aud
 - **本地完成度（名目）100%**（149／149）；**風險調整 88.6%**（未實機 ✅ 計 0.5：(149－17)／149）。
 - **全功能完成度 90.9%**（(149＋16.5)／182）。
 - v0.13 誠實限制：Windows winsqlite3 與公司機器 libsqlite3 未實機（缺庫會誠實報錯給修法、不降級）；space 資料層 manifest 為 Meowse 自訂形狀（對齊 Muse records/actions 語意，非官方格式）；分享/公開連結仍雲端天花板（匯出檔案替代）；UI SQL 框不支援參數綁定（agent 工具支援）。
+
+### v0.14.0 統計（依本清單逐項計）
+
+- 項目總數 **190**：✅ 157、🟡 0、⬜ 0、☁️ 33；其中 🔬 未實機 38 項。
+- **本地完成度（名目）100%**（157／157）；**風險調整 87.9%**（未實機 ✅ 計 0.5：(157－19)／157）。
+- **全功能完成度 91.3%**（(157＋16.5)／190）。
+- v0.14 誠實限制：supervisor/更新回退/匣 tooltip 已在 Linux fake child 與 fake release 驗證，Windows 實機未驗；steer/follow-up 以 fake-pi 驗證 POST 不阻塞，真 Pi 即時生效未實機；對話多泡泡分段、對話內搜尋多筆跳轉、滑動回覆視覺回饋明列 v0.15（docs/gap-audit-fine.zh-TW.md）。

@@ -83,6 +83,8 @@ pub struct DesktopShared {
     pub paused: AtomicBool,
     pub tray_status: Mutex<String>,
     pub hotkey_status: Mutex<String>,
+    /// v0.14 頭像下即時狀態列文字（app 依優先序計算後寫入，匣 tooltip 同步）
+    pub status_line: Mutex<String>,
 }
 
 impl DesktopShared {
@@ -95,23 +97,39 @@ impl DesktopShared {
             paused: AtomicBool::new(paused),
             tray_status: Mutex::new("starting".into()),
             hotkey_status: Mutex::new("starting".into()),
+            status_line: Mutex::new(String::new()),
         })
     }
     pub fn set_tray_status(&self, s: impl Into<String>) {
-        *self.tray_status.lock().unwrap() = s.into();
+        *self.tray_status.lock().unwrap_or_else(|e| e.into_inner()) = s.into();
         self.write_status_file();
     }
     pub fn set_hotkey_status(&self, s: impl Into<String>) {
-        *self.hotkey_status.lock().unwrap() = s.into();
+        *self.hotkey_status.lock().unwrap_or_else(|e| e.into_inner()) = s.into();
         self.write_status_file();
+    }
+    /// v0.14 狀態列文字更新（匣 tooltip 與 desktop-status.json 同步）
+    pub fn set_status_line(&self, s: impl Into<String>) {
+        let s = s.into();
+        let mut cur = self.status_line.lock().unwrap_or_else(|e| e.into_inner());
+        if *cur == s {
+            return;
+        }
+        *cur = s;
+        drop(cur);
+        self.write_status_file();
+    }
+    pub fn status_line(&self) -> String {
+        self.status_line.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
     /// desktop-status.json：UI/doctor 讀取降級狀態（無匣/無 watcher/Wayland 等誠實標示）
     pub fn write_status_file(&self) {
         let doc = serde_json::json!({
-            "tray": self.tray_status.lock().unwrap().clone(),
-            "hotkey": self.hotkey_status.lock().unwrap().clone(),
+            "tray": self.tray_status.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            "hotkey": self.hotkey_status.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             "unread": self.unread.load(Ordering::SeqCst),
             "pendingApprovals": self.pending.load(Ordering::SeqCst),
+            "statusLine": self.status_line.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             "proactivePaused": self.paused.load(Ordering::SeqCst),
             "platform": std::env::consts::OS,
             "sessionType": session_type(),
@@ -124,8 +142,10 @@ impl DesktopShared {
         );
     }
     pub fn tooltip(&self) -> String {
+        let line = self.status_line.lock().unwrap_or_else(|e| e.into_inner()).clone();
         format!(
-            "Meowse - unread {}, approvals {}{}",
+            "Meowse{} - unread {}, approvals {}{}",
+            if line.is_empty() { String::new() } else { format!(" - {}", line) },
             self.unread.load(Ordering::SeqCst),
             self.pending.load(Ordering::SeqCst),
             if self.paused.load(Ordering::SeqCst) { " (proactive paused)" } else { "" }
@@ -1403,7 +1423,7 @@ mod platform {
         }
         let mut registered = false;
         let mut revision: u32 = 1;
-        let mut last_counts = (usize::MAX, usize::MAX, false);
+        let mut last_counts = (usize::MAX, usize::MAX, false, String::new());
         let mut ticks = 0u32;
         conn.set_read_timeout(Some(Duration::from_secs(2)));
         loop {
@@ -1434,9 +1454,10 @@ mod platform {
                 hooks.shared.unread.load(Ordering::SeqCst),
                 hooks.shared.pending.load(Ordering::SeqCst),
                 hooks.shared.paused.load(Ordering::SeqCst),
+                hooks.shared.status_line(),
             );
             if counts != last_counts {
-                last_counts = counts;
+                last_counts = counts.clone();
                 revision += 1;
                 let _ = conn.signal("/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewToolTip", "", &[]);
                 let status = if counts.1 > 0 { "NeedsAttention" } else { "Active" };

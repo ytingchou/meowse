@@ -1104,6 +1104,18 @@ pub struct UpdateSettings {
     pub last_check_ms: i64,
     pub last_latest: String,
     pub last_error: String,
+    /// v0.14 更新模式三檔：notify（只通知，預設）| download（自動下載校驗
+    /// 暫存，不套用）| auto（自動下載+套用+supervisor 重啟，失敗回退）
+    pub mode: String,
+    /// 已自動下載暫存的版本（home/updates/ 下，套用時優先用暫存檔）
+    pub downloaded_version: String,
+    pub downloaded_at: i64,
+    /// 最近一次套用並經新版啟動確認的版本
+    pub last_applied_version: String,
+}
+
+pub fn valid_update_mode(mode: &str) -> bool {
+    ["notify", "download", "auto"].contains(&mode)
 }
 
 impl Default for UpdateSettings {
@@ -1115,6 +1127,10 @@ impl Default for UpdateSettings {
             last_check_ms: 0,
             last_latest: String::new(),
             last_error: String::new(),
+            mode: "notify".into(),
+            downloaded_version: String::new(),
+            downloaded_at: 0,
+            last_applied_version: String::new(),
         }
     }
 }
@@ -1129,6 +1145,12 @@ pub fn load_update_settings(home: &Path) -> UpdateSettings {
             s.last_check_ms = v["lastCheckMs"].as_i64().unwrap_or(0);
             s.last_latest = v["lastLatest"].as_str().unwrap_or("").into();
             s.last_error = v["lastError"].as_str().unwrap_or("").into();
+            if let Some(m) = v["mode"].as_str() {
+                if valid_update_mode(m) { s.mode = m.into(); }
+            }
+            s.downloaded_version = v["downloadedVersion"].as_str().unwrap_or("").into();
+            s.downloaded_at = v["downloadedAt"].as_i64().unwrap_or(0);
+            s.last_applied_version = v["lastAppliedVersion"].as_str().unwrap_or("").into();
         }
     }
     // 環境變數覆寫（公司內網鏡像/測試用；不寫回檔案）
@@ -1144,7 +1166,9 @@ pub fn load_update_settings(home: &Path) -> UpdateSettings {
 pub fn save_update_settings(home: &Path, s: &UpdateSettings) -> Result<(), String> {
     let v = json!({"enabled": s.enabled, "repo": s.repo, "apiBase": s.api_base,
         "lastCheckMs": s.last_check_ms, "lastLatest": s.last_latest,
-        "lastError": s.last_error});
+        "lastError": s.last_error, "mode": s.mode,
+        "downloadedVersion": s.downloaded_version, "downloadedAt": s.downloaded_at,
+        "lastAppliedVersion": s.last_applied_version});
     util::atomic_write(&home.join("update.json"),
         serde_json::to_string_pretty(&v).unwrap().as_bytes())
         .map_err(|e| e.to_string())
@@ -1501,6 +1525,39 @@ pub fn apply_update(current_exe: &Path, new_bytes: &[u8], version: &str)
             }
         }
     }
+}
+
+/// v0.14 自動下載暫存路徑：home/updates/meowse-<version>-<asset>。
+/// 暫存檔已過 checksum 校驗（download_update），套用時再驗魔術字與大小。
+pub fn staged_update_path(home: &Path, version: &str) -> PathBuf {
+    home.join("updates")
+        .join(format!("meowse-{}-{}", version, platform_asset_name()))
+}
+
+pub fn stage_update_bytes(home: &Path, version: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let path = staged_update_path(home, version);
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("建立 updates 目錄失敗：{}", e))?;
+    }
+    util::atomic_write(&path, bytes).map_err(|e| format!("寫入更新暫存失敗：{}", e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o755));
+    }
+    Ok(path)
+}
+
+/// 讀暫存更新包（存在且像執行檔才回 bytes；否則 None，呼叫端重新下載）。
+pub fn load_staged_update(home: &Path, version: &str) -> Option<Vec<u8>> {
+    let bytes = fs::read(staged_update_path(home, version)).ok()?;
+    if bytes.len() < 1024 {
+        return None;
+    }
+    if !(bytes.starts_with(b"\x7fELF") || bytes.starts_with(b"MZ")) {
+        return None;
+    }
+    Some(bytes)
 }
 
 // ============================================================

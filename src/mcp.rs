@@ -260,14 +260,14 @@ pub type VaultResolver = std::sync::Arc<dyn Fn(&str) -> Result<String, String> +
 static VAULT_RESOLVER: std::sync::OnceLock<std::sync::Mutex<Option<VaultResolver>>> = std::sync::OnceLock::new();
 pub fn set_vault_resolver(resolver: VaultResolver) {
     let cell = VAULT_RESOLVER.get_or_init(|| std::sync::Mutex::new(None));
-    *cell.lock().unwrap() = Some(resolver);
+    *cell.lock().unwrap_or_else(|e| e.into_inner()) = Some(resolver);
 }
 pub fn expand_vault(s: &str) -> Result<String, McpError> {
     if !s.contains("vault:") {
         return Ok(s.to_string());
     }
     let cell = VAULT_RESOLVER.get_or_init(|| std::sync::Mutex::new(None));
-    let resolver = cell.lock().unwrap().clone();
+    let resolver = cell.lock().unwrap_or_else(|e| e.into_inner()).clone();
     match resolver {
         Some(r) => r(s).map_err(McpError::config),
         None => Err(McpError::config("設定含 vault: 引用但憑證庫未解鎖（Settings > Data > 憑證庫解鎖）".into())),
@@ -278,11 +278,11 @@ pub fn expand_vault(s: &str) -> Result<String, McpError> {
 static REVERSE_CTX: std::sync::OnceLock<std::sync::Mutex<Option<std::sync::Arc<crate::v12::ReverseContext>>>> = std::sync::OnceLock::new();
 pub fn set_reverse_context(ctx: crate::v12::ReverseContext) {
     let cell = REVERSE_CTX.get_or_init(|| std::sync::Mutex::new(None));
-    *cell.lock().unwrap() = Some(std::sync::Arc::new(ctx));
+    *cell.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(ctx));
 }
 pub fn handle_reverse(req: &Value) -> Value {
     let cell = REVERSE_CTX.get_or_init(|| std::sync::Mutex::new(None));
-    let ctx = cell.lock().unwrap().clone();
+    let ctx = cell.lock().unwrap_or_else(|e| e.into_inner()).clone();
     match ctx {
         Some(c) => crate::v12::handle_reverse_request(req, &c),
         None => {
@@ -644,6 +644,7 @@ impl StdioConn {
             cmd.env(k, expand_vars(v)?);
         }
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        crate::v15::configure_child_tree(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| {
             McpError::new(
                 "spawn",
@@ -668,7 +669,7 @@ impl StdioConn {
                     match reader.read_line(&mut line) {
                         Ok(0) | Err(_) => break,
                         Ok(_) => {
-                            let mut t = tail.lock().unwrap();
+                            let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
                             t.push_str(&line);
                             if t.len() > 4000 {
                                 let cut = t.len() - 4000;
@@ -713,14 +714,14 @@ impl StdioConn {
                         continue;
                     }
                     if let Some(id) = id {
-                        if let Some(tx) = pending.lock().unwrap().remove(&id) {
+                        if let Some(tx) = pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
                             let _ = tx.send(v);
                         }
                     }
                     // notification 直接忽略
                 }
                 // 程序結束：喚醒所有等待者
-                let mut p = pending.lock().unwrap();
+                let mut p = pending.lock().unwrap_or_else(|e| e.into_inner());
                 for (_, tx) in p.drain() {
                     let _ = tx.send(json!({"_meowse_dead": true}));
                 }
@@ -743,7 +744,7 @@ impl StdioConn {
     }
 
     fn send(&self, v: &Value) -> Result<(), McpError> {
-        let mut w = self.stdin.lock().unwrap();
+        let mut w = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
         writeln!(w, "{}", v).map_err(|e| {
             McpError::new(
                 "process_died",
@@ -766,9 +767,9 @@ impl StdioConn {
         }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = channel();
-        self.pending.lock().unwrap().insert(id, tx);
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(id, tx);
         if let Err(e) = self.send(&rpc_request(id, method, params)) {
-            self.pending.lock().unwrap().remove(&id);
+            self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             return Err(e);
         }
         match rx.recv_timeout(timeout) {
@@ -784,7 +785,7 @@ impl StdioConn {
                 }
             }
             Err(_) => {
-                self.pending.lock().unwrap().remove(&id);
+                self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
                 Err(McpError::new(
                     "timeout",
                     format!("MCP {} 逾時（{} 秒）", method, timeout.as_secs()),
@@ -800,8 +801,7 @@ impl StdioConn {
 
     fn kill(&self) {
         if let Ok(mut c) = self.child.lock() {
-            let _ = c.kill();
-            let _ = c.wait();
+            let _ = crate::v15::kill_tree(&mut c);
         }
     }
 }
@@ -2359,10 +2359,10 @@ impl HttpConn {
             host_header,
             body.len()
         );
-        if let Some(sid) = self.session_id.lock().unwrap().clone() {
+        if let Some(sid) = self.session_id.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             req.push_str(&format!("Mcp-Session-Id: {}\r\n", sid));
         }
-        let pv = self.protocol_version.lock().unwrap().clone();
+        let pv = self.protocol_version.lock().unwrap_or_else(|e| e.into_inner()).clone();
         req.push_str(&format!("MCP-Protocol-Version: {}\r\n", pv));
         for (k, v) in &self.headers {
             // header 值可能含密鑰，只寫進請求、不進 log
@@ -2423,7 +2423,7 @@ impl HttpConn {
             }
         }
         if let Some(sid) = resp_headers.get("mcp-session-id") {
-            *self.session_id.lock().unwrap() = Some(sid.clone());
+            *self.session_id.lock().unwrap_or_else(|e| e.into_inner()) = Some(sid.clone());
         }
         let decoded = if resp_headers
             .get("transfer-encoding")
@@ -2559,7 +2559,7 @@ impl Conn {
     }
     fn stderr_tail(&self) -> String {
         match self {
-            Conn::Stdio(c) => c.stderr_tail.lock().unwrap().clone(),
+            Conn::Stdio(c) => c.stderr_tail.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             Conn::Http(_) => String::new(),
         }
     }
@@ -2633,11 +2633,11 @@ impl McpManager {
 
     /// 設定變更後清掉連線與狀態（stdio 程序 kill，下次使用重連）
     pub fn invalidate(&self) {
-        let conns: Vec<Arc<Conn>> = self.conns.lock().unwrap().drain().map(|(_, c)| c).collect();
+        let conns: Vec<Arc<Conn>> = self.conns.lock().unwrap_or_else(|e| e.into_inner()).drain().map(|(_, c)| c).collect();
         for c in conns {
             c.kill();
         }
-        self.status.lock().unwrap().clear();
+        self.status.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     fn connect(&self, cfg: &ServerCfg, force: bool) -> Result<Arc<Conn>, McpError> {
@@ -2650,13 +2650,13 @@ impl McpManager {
             ));
         }
         if !force {
-            if let Some(c) = self.conns.lock().unwrap().get(&cfg.name).cloned() {
+            if let Some(c) = self.conns.lock().unwrap_or_else(|e| e.into_inner()).get(&cfg.name).cloned() {
                 if c.alive() {
                     return Ok(c);
                 }
             }
         }
-        if let Some(old) = self.conns.lock().unwrap().remove(&cfg.name) {
+        if let Some(old) = self.conns.lock().unwrap_or_else(|e| e.into_inner()).remove(&cfg.name) {
             old.kill();
         }
         let conn = if cfg.transport() == "http" {
@@ -2674,18 +2674,18 @@ impl McpManager {
             .unwrap_or(PROTOCOL_VERSION)
             .to_string();
         if let Conn::Http(h) = &conn {
-            *h.protocol_version.lock().unwrap() = negotiated.clone();
+            *h.protocol_version.lock().unwrap_or_else(|e| e.into_inner()) = negotiated.clone();
         }
         conn.notify("notifications/initialized", timeout)?;
         {
-            let mut st = self.status.lock().unwrap();
+            let mut st = self.status.lock().unwrap_or_else(|e| e.into_inner());
             let entry = st.entry(cfg.name.clone()).or_default();
             entry.server_info = init.get("serverInfo").cloned().unwrap_or(json!(null));
             entry.capabilities = init.get("capabilities").cloned().unwrap_or(json!({}));
             entry.protocol_version = negotiated;
         }
         let conn = Arc::new(conn);
-        self.conns.lock().unwrap().insert(cfg.name.clone(), conn.clone());
+        self.conns.lock().unwrap_or_else(|e| e.into_inner()).insert(cfg.name.clone(), conn.clone());
         Ok(conn)
     }
 
@@ -2726,8 +2726,15 @@ impl McpManager {
             .collect()
     }
 
+    /// v0.15 降級狀態：目前 error 狀態的 server 名稱（狀態列用）
+    pub fn degraded_servers(&self) -> Vec<String> {
+        self.status.lock().unwrap_or_else(|e| e.into_inner()).iter()
+            .filter(|(_, st)| st.state == "error")
+            .map(|(n, _)| n.clone()).collect()
+    }
+
     fn record_error(&self, name: &str, e: &McpError, stderr_tail: String) {
-        let mut st = self.status.lock().unwrap();
+        let mut st = self.status.lock().unwrap_or_else(|e| e.into_inner());
         let entry = st.entry(name.to_string()).or_default();
         entry.state = "error".into();
         entry.detail = format!("{}（{}）", e.message, e.hint);
@@ -2749,7 +2756,7 @@ impl McpManager {
             Ok((conn, tools)) => {
                 let decorated = self.decorate_tools(&cfg, &tools);
                 let (server_info, pv, capabilities) = {
-                    let mut st = self.status.lock().unwrap();
+                    let mut st = self.status.lock().unwrap_or_else(|e| e.into_inner());
                     let entry = st.entry(cfg.name.clone()).or_default();
                     entry.state = "connected".into();
                     entry.detail = format!("已連接，{} 個工具", tools.len());
@@ -2792,7 +2799,7 @@ impl McpManager {
     pub fn tools(&self, name: &str, force: bool) -> Result<Vec<Value>, McpError> {
         let cfg = self.find(name)?;
         if !force {
-            let st = self.status.lock().unwrap();
+            let st = self.status.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(s) = st.get(name) {
                 if s.state == "connected" && !s.tools.is_empty() {
                     return Ok(self.decorate_tools(&cfg, &s.tools));
@@ -2805,7 +2812,7 @@ impl McpManager {
             e
         })?;
         {
-            let mut st = self.status.lock().unwrap();
+            let mut st = self.status.lock().unwrap_or_else(|e| e.into_inner());
             let entry = st.entry(name.to_string()).or_default();
             entry.state = "connected".into();
             entry.detail = format!("已連接，{} 個工具", tools.len());
@@ -2851,7 +2858,7 @@ impl McpManager {
             }
             Err(e) => {
                 if e.kind == "process_died" || e.kind == "connect" {
-                    if let Some(old) = self.conns.lock().unwrap().remove(&cfg.name) {
+                    if let Some(old) = self.conns.lock().unwrap_or_else(|e| e.into_inner()).remove(&cfg.name) {
                         old.kill();
                     }
                     self.record_error(&cfg.name, &e, conn.stderr_tail());
@@ -3018,7 +3025,7 @@ impl McpManager {
         let path = config_path(&self.home);
         match self.servers() {
             Ok((servers, exists)) => {
-                let st = self.status.lock().unwrap();
+                let st = self.status.lock().unwrap_or_else(|e| e.into_inner());
                 let list: Vec<Value> = servers
                     .iter()
                     .map(|cfg| {
@@ -3069,7 +3076,7 @@ impl McpManager {
             if test && cfg.enabled {
                 let _ = self.test(&cfg.name);
             }
-            let st = self.status.lock().unwrap();
+            let st = self.status.lock().unwrap_or_else(|e| e.into_inner());
             let s = st.get(&cfg.name);
             rows.push(json!({
                 "name": cfg.name, "transport": cfg.transport(), "enabled": cfg.enabled,

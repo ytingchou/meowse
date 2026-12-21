@@ -352,7 +352,7 @@ fn file_sig(path: &Path) -> (i64, u64) {
 
 pub fn cached_pi_version(path: &Path) -> Option<String> {
     let sig = file_sig(path);
-    let cache = version_cache().lock().unwrap();
+    let cache = version_cache().lock().unwrap_or_else(|e| e.into_inner());
     cache
         .get(path)
         .filter(|(mtime, size, _)| *mtime == sig.0 && *size == sig.1)
@@ -474,6 +474,8 @@ last_activity_ms: Arc<AtomicI64>,
 last_model: Mutex<Option<(String, String)>>,
 model_skips: AtomicU64,
 alive: Arc<AtomicBool>,
+/// v0.15：agent 執行中（agent_start..agent_end），LRU/閒置回收不淘汰
+busy: Arc<AtomicBool>,
 }
 
 impl Session {
@@ -507,6 +509,7 @@ cmd.current_dir(home.join("workspace"))
 for (k, v) in envs {
 cmd.env(k, v);
 }
+crate::v15::configure_child_tree(&mut cmd);
 let mut child = cmd
 .spawn()
 .map_err(|e| format!("啟動 Pi 失敗（{}）：{}", pi_path, e))?;
@@ -515,7 +518,7 @@ let stdout = child.stdout.take().ok_or("無法取得 Pi stdout")?;
 if let Some(mut stderr) = child.stderr.take() {
 std::thread::spawn(move || {
 let mut s = String::new();
-let _ = stderr.read_to_string(&mut s);
+let _ = stderr.by_ref().take(64 * 1024).read_to_string(&mut s);
 if!s.trim().is_empty() {
 eprintln!("[pi stderr] {}", s.trim().chars().take(2000).collect::<String>());
 }
@@ -530,11 +533,13 @@ let last_activity_ms = Arc::new(AtomicI64::new(util::now_ms()));
 let activity2 = last_activity_ms.clone();
 let alive = Arc::new(AtomicBool::new(true));
 let alive2 = alive.clone();
+let busy = Arc::new(AtomicBool::new(false));
+let busy2 = busy.clone();
 std::thread::spawn(move || {
 let mut reader = BufReader::new(stdout);
 loop {
 let mut raw: Vec<u8> = Vec::new();
-match reader.read_until(b'\n', &mut raw) {
+match reader.by_ref().take(16 * 1024 * 1024).read_until(b'\n', &mut raw) {
 Ok(0) => break, // EOF
 Ok(_) => {}
 Err(_) => break,
@@ -551,19 +556,25 @@ Err(_) => continue,
 };
 if v.get("type").and_then(|t| t.as_str()) == Some("response") {
 if let Some(id) = v.get("id").and_then(|i| i.as_str()) {
-if let Some(tx) = pending2.lock().unwrap().remove(id) {
+if let Some(tx) = pending2.lock().unwrap_or_else(|e| e.into_inner()).remove(id) {
 let _ = tx.send(v);
 continue;
 }
 }
 }
 activity2.store(util::now_ms(), Ordering::SeqCst);
+match v.get("type").and_then(|t| t.as_str()) {
+Some("agent_start") => busy2.store(true, Ordering::SeqCst),
+Some("agent_end") => busy2.store(false, Ordering::SeqCst),
+_ => {}
+}
 cb(v);
 }
 // EOF：排空 pending，等待中的 request 立刻得到錯誤而非等逾時
 alive2.store(false, Ordering::SeqCst);
+busy2.store(false, Ordering::SeqCst);
 {
-let mut waiters = pending2.lock().unwrap();
+let mut waiters = pending2.lock().unwrap_or_else(|e| e.into_inner());
 for (_, tx) in waiters.drain() {
 let _ = tx.send(json!({"type":"response","success":false,"error":"Pi session 已結束"}));
 }
@@ -571,7 +582,7 @@ let _ = tx.send(json!({"type":"response","success":false,"error":"Pi session 已
 cb(json!({"type":"_session_closed"}));
 // Pi 自行結束（或 stdin 關閉後退出）：wait 回收，不留 zombie。
 // kill() 路徑已先取出 child，這裡拿到 None 不重複 wait。
-if let Some(mut c) = child_for_reader.lock().unwrap().take() {
+if let Some(mut c) = child_for_reader.lock().unwrap_or_else(|e| e.into_inner()).take() {
 let _ = c.wait();
 }
 });
@@ -586,6 +597,7 @@ last_activity_ms,
 last_model: Mutex::new(None),
 model_skips: AtomicU64::new(0),
 alive,
+busy,
 })
 }
 
@@ -597,6 +609,7 @@ last_activity_ms: Arc::new(AtomicI64::new(util::now_ms())),
 last_model: Mutex::new(None),
 model_skips: AtomicU64::new(0),
 alive: Arc::new(AtomicBool::new(true)),
+busy: Arc::new(AtomicBool::new(false)),
 }
 }
 
@@ -604,6 +617,8 @@ alive: Arc::new(AtomicBool::new(true)),
 pub fn last_activity_ms(&self) -> i64 {
 self.last_activity_ms.load(Ordering::SeqCst)
 }
+pub fn is_busy(&self) -> bool { self.busy.load(Ordering::SeqCst) }
+pub fn set_busy(&self, b: bool) { self.busy.store(b, Ordering::SeqCst); }
 pub fn idle_ms(&self, now_ms: i64) -> i64 {
 now_ms - self.last_activity_ms()
 }
@@ -619,7 +634,7 @@ if !self.alive.load(Ordering::SeqCst) {
 return false;
 }
 if let Backend::Pi { child, .. } = &self.backend {
-let mut guard = child.lock().unwrap();
+let mut guard = child.lock().unwrap_or_else(|e| e.into_inner());
 match guard.as_mut() {
 Some(c) => match c.try_wait() {
 Ok(Some(_)) => {
@@ -637,7 +652,7 @@ false
 }
 pub fn child_pid(&self) -> Option<u32> {
 if let Backend::Pi { child, .. } = &self.backend {
-child.lock().unwrap().as_ref().map(|c| c.id())
+child.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|c| c.id())
 } else {
 None
 }
@@ -650,7 +665,7 @@ self.model_skips.load(Ordering::SeqCst)
 fn write_line(&self, v: &Value) -> Result<(), String> {
 match &self.backend {
 Backend::Pi { stdin,..} => {
-let mut w = stdin.lock().unwrap();
+let mut w = stdin.lock().unwrap_or_else(|e| e.into_inner());
 writeln!(w, "{}", v.to_string()).map_err(|e| format!("寫入 Pi stdin 失敗：{}", e))?;
 w.flush().map_err(|e| e.to_string())
 }
@@ -667,12 +682,12 @@ Backend::Pi { pending,..} => {
 let id = util::new_id("req");
 cmd["id"] = json!(id);
 let (tx, rx) = channel();
-pending.lock().unwrap().insert(id.clone(), tx);
+pending.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), tx);
 self.write_line(&cmd)?;
 match rx.recv_timeout(timeout) {
 Ok(v) => Ok(v),
 Err(_) => {
-pending.lock().unwrap().remove(&id);
+pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
 Err(format!(
 "Pi 指令 {} 逾時（{} 秒無回應）",
 cmd.get("type").and_then(|t| t.as_str()).unwrap_or("?"),
@@ -691,6 +706,7 @@ self.write_line(&cmd)
 
 pub fn prompt(&self, text: &str, images: &[Value], behavior: &str) -> Result<(), String> {
 self.touch();
+self.busy.store(true, Ordering::SeqCst);
 match &self.backend {
 Backend::Pi {..} => {
 let mut cmd = json!({"type":"prompt","message":text});
@@ -714,7 +730,8 @@ Backend::Demo { cb, waiters} => {
 let cb = cb.clone();
 let waiters = waiters.clone();
 let text = text.to_string();
-std::thread::spawn(move || demo_run(&cb, &waiters, &text));
+let busy = self.busy.clone();
+std::thread::spawn(move || { demo_run(&cb, &waiters, &text); busy.store(false, Ordering::SeqCst); });
 Ok(())
 }
 }
@@ -727,12 +744,13 @@ pub fn follow_up(&self, text: &str) -> Result<(), String> {
 self.fire(json!({"type":"follow_up","message":text}))
 }
 pub fn abort(&self) -> Result<(), String> {
+self.busy.store(false, Ordering::SeqCst);
 self.fire(json!({"type":"abort"}))
 }
 pub fn set_model(&self, provider: &str, model_id: &str) -> Result<Value, String> {
 // v0.8：同模型跳過 RPC（每則訊息少一次往返）；失敗時清除記錄下次重送
 {
-let last = self.last_model.lock().unwrap();
+let last = self.last_model.lock().unwrap_or_else(|e| e.into_inner());
 if last.as_ref().map(|(p, m)| p == provider && m == model_id).unwrap_or(false) {
 self.model_skips.fetch_add(1, Ordering::SeqCst);
 return Ok(json!({"type":"response","success":true,"skipped":true,
@@ -745,10 +763,10 @@ Duration::from_secs(15),
 );
 match &resp {
 Ok(v) if v.get("success").and_then(|s| s.as_bool()) != Some(false) => {
-*self.last_model.lock().unwrap() = Some((provider.to_string(), model_id.to_string()));
+*self.last_model.lock().unwrap_or_else(|e| e.into_inner()) = Some((provider.to_string(), model_id.to_string()));
 }
 _ => {
-*self.last_model.lock().unwrap() = None;
+*self.last_model.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 }
 resp
@@ -772,11 +790,10 @@ self.write_line(&resp)
 pub fn kill(&self) {
 self.alive.store(false, Ordering::SeqCst);
 if let Backend::Pi { child, .. } = &self.backend {
-let taken = child.lock().unwrap().take();
+let taken = child.lock().unwrap_or_else(|e| e.into_inner()).take();
 if let Some(mut c) = taken {
-let _ = c.kill();
 std::thread::spawn(move || {
-let _ = c.wait();
+let _ = crate::v15::kill_tree(&mut c);
 });
 }
 }
@@ -856,7 +873,7 @@ while self.map.len() > self.max_sessions {
 let lru = self
 .map
 .iter()
-.filter(|(k, _)| *k != &id)
+.filter(|(k, (s, _, _))| *k != &id && !s.is_busy())
 .min_by_key(|(_, (_, _, used_seq))| *used_seq)
 .map(|(k, _)| k.clone());
 match lru {
@@ -884,6 +901,7 @@ let victims: Vec<String> = self
 .iter()
 .filter(|(k, (s, last_used, _))| {
 Some(k.as_str()) != except
+&& !s.is_busy()
 && (now_ms - *last_used > self.idle_limit_ms
 || s.idle_ms(now_ms) > self.idle_limit_ms
 || !s.is_alive())
@@ -920,7 +938,7 @@ let demo_cmd = if demo_ps { "Remove-Item -Recurse -Force C:\\demo" } else { "rm 
 emit(json!({"type":"tool_execution_start","toolCallId":"demo-2","toolName":"bash","args":{"command":demo_cmd}}));
 let help_id = util::new_id("help");
 let (tx, rx) = channel::<Value>();
-waiters.lock().unwrap().insert(help_id.clone(), tx);
+waiters.lock().unwrap_or_else(|e| e.into_inner()).insert(help_id.clone(), tx);
 emit(json!({"type":"extension_ui_request","id":help_id,"method":"confirm",
 "title":"核准危險指令？","message":format!("bash: {}（DEMO 模擬核准卡）", demo_cmd)}));
 let confirmed = rx
@@ -928,7 +946,7 @@ let confirmed = rx
 .ok()
 .and_then(|v| v.get("confirmed").and_then(|c| c.as_bool()))
 .unwrap_or(false);
-waiters.lock().unwrap().remove(&help_id);
+waiters.lock().unwrap_or_else(|e| e.into_inner()).remove(&help_id);
 emit(json!({"type":"tool_execution_end","toolCallId":"demo-2","toolName":"bash",
 "result":{"content":[{"type":"text","text": if confirmed {"(demo) 已核准，模擬執行完成"} else {"(demo) 已阻擋，未執行"}}]},
 "isError":!confirmed}));

@@ -73,28 +73,109 @@ pub fn user_home() -> PathBuf {
     PathBuf::from(home)
 }
 
-/// 原子寫入：先寫暫存檔再 rename，避免寫一半當機毀損
+/// 原子寫入：先寫暫存檔再 rename，避免寫一半當機毀損。
+/// v0.15 (S-9)：暫存名含 pid + thread id 雜湊 + 全域計數 + 隨機段，
+/// 同程序多執行緒並行寫同一路徑不再共用暫存檔互撞。
 pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
     }
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    {
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    let tid = format!("{:?}", std::thread::current().id());
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let tmp = parent.join(format!(
+        "{}.tmp{}-{:x}-{}-{}",
+        file_name,
+        std::process::id(),
+        fnv1a64(tid.as_bytes()),
+        n,
+        &random_token()[..8]
+    ));
+    let write_tmp = (|| -> std::io::Result<()> {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(data)?;
         f.sync_all().ok();
+        Ok(())
+    })();
+    if let Err(e) = write_tmp {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
     }
     let r = fs::rename(&tmp, path).or_else(|_| {
         // Windows 上 rename 不能覆寫既有檔案，先移除再 rename
         let _ = fs::remove_file(path);
         fs::rename(&tmp, path)
     });
-    if r.is_ok() {
-        if let Some(parent) = path.parent() {
-            sync_dir(parent);
-        }
+    match &r {
+        Ok(()) => sync_dir(parent),
+        Err(_) => { let _ = fs::remove_file(&tmp); }
     }
     r
+}
+
+// ---------- v0.15 (S-10)：sidecar 損壞備份共用 helper ----------
+// sidecar 設定檔（v08/v11/v12/workflows 等）load 失敗不得靜默重置：
+// 檔案存在但讀取/解析失敗時，先把壞檔搬到 `<name>.bak-<時間>` 保留證據
+// 並 eprintln 通知，再回預設值；檔案不存在是正常首啟，不備份、不吵。
+
+/// 把損壞的 sidecar 檔備份為同目錄 `<檔名>.bak-<now_ms>`（撞名加計數）。
+/// 成功回傳備份路徑；原檔不存在或備份失敗回 None。優先 rename（壞檔
+/// 離開原位，下次 load 不會重複備份、之後 save 寫全新檔），rename
+/// 失敗（如唯讀目錄）退回 copy。
+pub fn backup_corrupt_file(path: &Path) -> Option<PathBuf> {
+    if !path.exists() {
+        return None;
+    }
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    let stamp = now_ms();
+    for attempt in 0..100u32 {
+        let bak = if attempt == 0 {
+            parent.join(format!("{}.bak-{}", file_name, stamp))
+        } else {
+            parent.join(format!("{}.bak-{}-{}", file_name, stamp, attempt))
+        };
+        if bak.exists() {
+            continue;
+        }
+        if fs::rename(path, &bak).is_ok() || fs::copy(path, &bak).is_ok() {
+            eprintln!("[meowse] {} 損壞無法解析，已備份至 {}，改用預設值",
+                path.display(), bak.display());
+            sync_dir(parent);
+            return Some(bak);
+        }
+        return None;
+    }
+    None
+}
+
+/// 讀 sidecar JSON：不存在回 None；存在但損壞先備份壞檔再回 None。
+pub fn load_json_sidecar<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => {
+            backup_corrupt_file(path);
+            return None;
+        }
+    };
+    match serde_json::from_str::<T>(&text) {
+        Ok(v) => Some(v),
+        Err(_) => {
+            backup_corrupt_file(path);
+            None
+        }
+    }
+}
+
+/// `load_json_sidecar` 的預設值版，供各 sidecar load 直接接。
+pub fn load_json_sidecar_or_default<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    load_json_sidecar(path).unwrap_or_default()
 }
 
 // ---------- 時間（無外部 crate；以固定時區偏移計算，預設 UTC+8，可在設定改） ----------

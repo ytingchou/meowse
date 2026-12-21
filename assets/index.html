@@ -86,6 +86,11 @@ a{color:var(--accent)} .muted{color:var(--muted);font-size:13px}.small{font-size
 .avatar{width:46px;height:46px;border-radius:50%;background:var(--accent-soft);display:flex;align-items:center;justify-content:center;font-size:25px;border:1px solid var(--border)}
 .avatar.sm{width:30px;height:30px;font-size:16px;flex:0 0 30px}
 #assistantName{font-weight:600;font-size:14.5px}
+#statusLine{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);line-height:1.3;max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#statusLine .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:0 0 7px}
+#statusLine.warn{color:var(--warn)} #statusLine.warn .dot{background:var(--warn)}
+#statusLine.bad{color:var(--danger)} #statusLine.bad .dot{background:var(--danger)}
+#statusLine.info .dot{background:var(--accent)}
 #demoBanner{display:none;margin:6px auto 0;max-width:720px;background:#fdf6e0;color:#7a5c00;border:1px solid #ecd98a;border-radius:12px;padding:8px 14px;font-size:13px;text-align:left}
 html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-color:#6b5f2e}
 #messages{flex:1;overflow-y:auto;padding:14px 18px 10px}
@@ -110,6 +115,27 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 .msg code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
 .msg :not(pre)>code{background:var(--muted-bg);padding:1px 5px;border-radius:6px}
 .msg table{border-collapse:collapse;margin:8px 0}.msg td,.msg th{border:1px solid var(--border);padding:5px 10px}
+.msg th{background:var(--muted-bg);font-weight:650;text-align:left}
+.table-wrap{overflow-x:auto;margin:8px 0}.table-wrap table{margin:0}
+.msg blockquote{border-left:3px solid var(--border);color:var(--muted);margin:8px 0;padding:2px 12px}
+.msg hr{border:0;border-top:1px solid var(--border);margin:14px 0}
+.msg ol{padding-left:22px}.msg li.nested{margin-left:18px;list-style-type:circle}
+.code-head{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:12px;margin:8px 0 -6px}
+.code-head button{color:var(--muted);font-size:12px;padding:2px 8px;border-radius:7px}
+.code-head button:hover{background:var(--hover);color:var(--text)}
+.long-msg{position:relative}
+.long-msg.collapsed .body{max-height:300px;overflow:hidden;-webkit-mask-image:linear-gradient(#000 72%,transparent);mask-image:linear-gradient(#000 72%,transparent)}
+.long-toggle{color:var(--accent);font-size:13px;padding:4px 2px}
+.date-sep{text-align:center;color:var(--muted);font-size:12px;margin:18px 0 6px}
+.date-sep span{background:var(--muted-bg);border-radius:999px;padding:3px 12px}
+#jumpBottom{position:sticky;bottom:12px;left:50%;transform:translateX(-50%);z-index:5;display:none;
+  background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow);border-radius:999px;padding:7px 16px;font-size:13px}
+.err-card{border:1px solid var(--danger);border-radius:14px;padding:12px 16px;margin:10px 0;max-width:760px}
+.chat-item .unread-dot{background:var(--accent);color:#fff;border-radius:999px;font-size:11px;min-width:18px;height:18px;
+  display:inline-flex;align-items:center;justify-content:center;padding:0 5px;flex:0 0 auto}
+.chat-item .dot.running{animation:pulse 1.2s infinite;background:var(--accent)}
+#composer.tall #input{max-height:50dvh}
+#expandBtn{display:none}
 .msg img{max-width:100%;border-radius:12px}
 .quote{border-left:3px solid var(--border);color:var(--muted);padding:2px 10px;margin-bottom:6px;font-size:13.5px}
 .msg-meta{color:var(--muted);font-size:11.5px;margin-top:4px}
@@ -234,6 +260,11 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
 }
 #mobileHead{display:none;align-items:center;gap:4px;padding:8px 10px 0}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.msg .bubble.seg{margin-bottom:4px}
+.msg{position:relative}
+.swipe-reply-icon{position:absolute;left:2px;top:50%;transform:translateY(-50%);opacity:0;pointer-events:none;font-size:18px}
+#inChatBar{position:sticky;top:0;z-index:5;display:flex;gap:8px;align-items:center;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:6px 10px;margin:8px}
+.search-hit{background:var(--accent-soft);border-radius:12px}
 </style>
 </head>
 <body>
@@ -258,10 +289,12 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
         <button id="avatarBtn" aria-label="開啟狀態面板">
           <span class="avatar" id="avatarCircle">🐱</span>
           <span id="assistantName">喵斯</span>
+          <span id="statusLine" role="status" aria-live="polite"><span class="dot"></span><span id="statusLineText">閒置</span></span>
         </button>
         <div id="demoBanner"></div>
       </header>
-      <div id="messages" role="log" aria-live="polite" aria-label="對話訊息"><div class="msg-wrap" id="msgWrap"></div></div>
+      <div id="messages" role="log" aria-live="polite" aria-label="對話訊息"><div class="msg-wrap" id="msgWrap"></div>
+        <button id="jumpBottom" type="button">↓ 回到最新</button></div>
       <div id="queueBar"></div>
       <div id="replyBar"></div>
       <div id="attachBar"></div>
@@ -269,6 +302,7 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
         <div id="composer">
           <button class="icon-btn" id="attachBtn" aria-label="附件"></button>
           <textarea id="input" rows="1" placeholder="傳訊息給喵斯…" aria-label="訊息輸入"></textarea>
+          <button class="icon-btn" id="expandBtn" aria-label="展開輸入框" title="展開/收合長輸入">⤢</button>
           <select id="modeSelect" aria-label="模型模式" title="模型模式">
             <option value="auto">Auto</option><option value="deep">Deep</option><option value="fast">Fast</option>
           </select>
@@ -317,8 +351,27 @@ const get=p=>api(p), post=(p,b)=>api(p,{method:"POST",body:JSON.stringify(b||{})
       put=(p,b)=>api(p,{method:"PUT",body:JSON.stringify(b||{})}),
       del=p=>api(p,{method:"DELETE"});
 const fileUrl=path=>`/api/spaces/file?path=${encodeURIComponent(path)}&token=${encodeURIComponent(token)}`;
-function toast(msg,kind){const el=document.createElement("div");el.className="toast"+(kind?" "+kind:"");el.setAttribute("role",kind==="error"?"alert":"status");el.setAttribute("aria-live",kind==="error"?"assertive":"polite");el.textContent=msg;
-  $("#toasts").appendChild(el);setTimeout(()=>el.remove(),3800);
+function toast(msg,kind,action){
+  /* v0.14 精巧通知：toast 可點直達（對話/面板/分頁）；同訊息短時間
+     合併計數不洗版 */
+  const box=$("#toasts");
+  const existing=[...box.children].find(el=>el.dataset.msg===msg);
+  if(existing){
+    const n=(+existing.dataset.count||1)+1;existing.dataset.count=n;
+    existing.textContent=`${msg}（×${n}）`;
+    clearTimeout(existing._timer);
+    existing._timer=setTimeout(()=>existing.remove(),3800);
+    return;
+  }
+  const el=document.createElement("div");el.className="toast"+(kind?" "+kind:"");
+  el.setAttribute("role",kind==="error"?"alert":"status");
+  el.setAttribute("aria-live",kind==="error"?"assertive":"polite");
+  el.dataset.msg=msg;el.dataset.count=1;el.textContent=msg;
+  if(action){
+    el.style.cursor="pointer";el.title="點擊查看";
+    el.onclick=()=>{el.remove();action()};
+  }
+  box.appendChild(el);el._timer=setTimeout(()=>el.remove(),action?6000:3800);
   if(kind!=="error"&&state.config&&state.config.notifications&&"Notification"in window&&Notification.permission==="granted"&&document.hidden){
     try{new Notification(state.identity.assistantName||"喵斯",{body:msg})}catch(e){}}}
 function guard(p){return Promise.resolve(p).catch(e=>{toast(e.message||String(e),"error")})}
@@ -355,6 +408,7 @@ const icon=(n,sz)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 const state={view:"chat",chats:[],chatId:null,chat:null,running:false,streamText:"",thinkingText:"",streamSteps:[],
   identity:{assistantName:"喵斯",assistantEmoji:"🐱",theme:"light"},config:{},status:null,replyTo:null,attachments:[],
   spTab:"activity",setPane:"general",libSection:"spaces",libSort:"mtime",libGrid:true,libSelect:false,libSelected:new Set(),
+  expandedMsgs:new Set(),lastSentText:"",nearBottom:true,
   spaces:[],dbName:"",dbSql:"",goalFilter:"active",overview:null,helps:new Map(),feed:[],ideas:[],goals:[],tracking:[],msgShown:60,libShown:80,feedShown:30};
 const TABS=[["chat","Chat","chat"],["feed","Feed","feed"],["ideas","Ideas","ideas"],["goals","Goals","goals"],["library","Library","library"]];
 /* v0.10 i18n 第一批：主要介面字串 zh-TW/en 切換（設定持久化於 config.language）。
@@ -456,30 +510,47 @@ function applyI18n(){
 /* markdown (escape-first) */
 function md(src){
   let s=esc(src||"");
-  s=s.replace(/```(\w*)\n([\s\S]*?)```/g,(m,l,c)=>`<pre><code>${c}</code></pre>`);
+  /* v0.14 對話精修：程式碼區塊語言標籤＋複製鈕（bindMsgActions 綁定） */
+  s=s.replace(/```(\w*)\n([\s\S]*?)```/g,(m,l,c)=>
+    `<div class="code-head"><span>${l||"code"}</span><button data-copy-code type="button">複製</button></div><pre><code>${c}</code></pre>`);
   s=s.replace(/`([^`\n]+)`/g,"<code>$1</code>");
-  s=s.replace(/!\[([^\]]*)\]\((https?:[^)\s]+)\)/g,'<img alt="$1" src="$2" loading="lazy">');
+  s=s.replace(/!\[([^\]]*)\]\((https?:[^)\s]+)\)/g,'<img alt="$1" src="$2" loading="lazy" data-zoom>');
   s=s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
   s=s.replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>").replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<em>$2</em>");
   s=s.replace(/~~([^~]+)~~/g,"<del>$1</del>");
-  const lines=s.split("\n");let out="",inList=false,inTable=false;
+  const lines=s.split("\n");let out="",inList=false,inTable=false,tableHead=true,inQuote=false;
+  const closeList=()=>{if(inList){out+=inList==="ol"?"</ol>":"</ul>";inList=false}};
+  const closeQuote=()=>{if(inQuote){out+="</blockquote>";inQuote=false}};
   for(const line of lines){
     if(/^\|.*\|$/.test(line.trim())){
-      if(/^\|[\s:|-]+\|$/.test(line.trim()))continue;
+      closeList();closeQuote();
+      if(/^\|[\s:|-]+\|$/.test(line.trim())){tableHead=false;continue}
       const cells=line.trim().slice(1,-1).split("|").map(c=>c.trim());
-      if(!inTable){out+="<table>";inTable=true}
-      out+="<tr>"+cells.map(c=>`<td>${c}</td>`).join("")+"</tr>";continue;
-    } else if(inTable){out+="</table>";inTable=false}
+      if(!inTable){out+='<div class="table-wrap"><table>';inTable=true;tableHead=true}
+      const tag=tableHead?"th":"td";
+      out+="<tr>"+cells.map(c=>`<${tag}>${c}</${tag}>`).join("")+"</tr>";
+      if(tableHead)tableHead=false;
+      continue;
+    } else if(inTable){out+="</table></div>";inTable=false}
     const h=line.match(/^(#{1,4})\s+(.*)/);
-    if(h){if(inList){out+="</ul>";inList=false}out+=`<h${h[1].length+2}>${h[2]}</h${h[1].length+2}>`;continue}
-    const li=line.match(/^\s*[-*]\s+(.*)/)||line.match(/^\s*\d+[.)]\s+(.*)/);
-    if(li){if(!inList){out+="<ul>";inList=true}
-      let t=li[1].replace(/^\[x\]\s*/i,"☑ ").replace(/^\[ \]\s*/,"☐ ");
-      out+=`<li>${t}</li>`;continue}
-    if(inList){out+="</ul>";inList=false}
+    if(h){closeList();closeQuote();out+=`<h${h[1].length+2}>${h[2]}</h${h[1].length+2}>`;continue}
+    if(/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)){closeList();closeQuote();out+="<hr>";continue}
+    const q=line.match(/^&gt;\s?(.*)/);
+    if(q){closeList();if(!inQuote){out+="<blockquote>";inQuote=true}
+      if(q[1].trim())out+=`<p>${q[1]}</p>`;continue}
+    closeQuote();
+    const li=line.match(/^(\s*)[-*]\s+(.*)/);
+    const oli=line.match(/^(\s*)\d+[.)]\s+(.*)/);
+    if(li||oli){
+      const kind=oli?"ol":"ul";
+      if(inList!==kind){closeList();out+=kind==="ol"?"<ol>":"<ul>";inList=kind}
+      const indent=(li||oli)[1].length>=2?' class="nested"':"";
+      let t=(li||oli)[2].replace(/^\[x\]\s*/i,"☑ ").replace(/^\[ \]\s*/,"☐ ");
+      out+=`<li${indent}>${t}</li>`;continue}
+    closeList();
     if(line.trim())out+=`<p>${line}</p>`;
   }
-  if(inList)out+="</ul>";if(inTable)out+="</table>";
+  closeList();closeQuote();if(inTable)out+="</table></div>";
   return out||"<p></p>";
 }
 function parseOptions(text){
@@ -584,21 +655,32 @@ function switchView(v){
 }
 /* ============ chats / side chats ============ */
 async function loadChats(){
-  state.chats=await get("/api/chats");renderChatList();
+  const r=await get("/api/chats?limit=100&offset=0");
+  state.chats=r.items||r;state.chatsTotal=r.total??state.chats.length;
+  renderChatList();
+}
+async function loadMoreChats(){
+  const r=await get(`/api/chats?limit=100&offset=${state.chats.length}`);
+  state.chats=state.chats.concat(r.items||[]);
+  state.chatsTotal=r.total??state.chats.length;renderChatList();
 }
 function renderChatList(){
   const q=($("#chatTitleSearch").value||"").toLowerCase();
   const list=state.chats.filter(c=>!q||c.title.toLowerCase().includes(q));
   const main=list.filter(c=>c.isMain),side=list.filter(c=>!c.isMain&&!c.archived),arch=list.filter(c=>c.archived&&!c.isMain);
   const item=c=>`<div class="chat-item ${c.id===state.chatId?"active":""}" data-chat="${c.id}" role="button" tabindex="0">
-    ${c.running?'<span class="dot" title="執行中"></span>':""}
-    <span class="t">${c.pinned?"📌 ":""}${esc(c.title)}${c.hasDraft?' <span class="muted">· 草稿</span>':""}</span>
+    ${c.running?'<span class="dot running" title="處理中"></span>':""}
+    <span class="t">${c.pinned?"📌 ":""}${esc(c.title)}${c.running?' <span class="muted">· 處理中</span>':""}${c.hasDraft?' <span class="muted">· 草稿</span>':""}</span>
+    ${c.unread&&c.id!==state.chatId?`<span class="unread-dot" aria-label="未讀 ${c.unread}">${c.unread>99?"99+":c.unread}</span>`:""}
     <button class="menu-btn" data-cmenu="${c.id}" aria-label="對話選單">${icon("more",16)}</button></div>`;
   $("#chatList").innerHTML=
     (main.length?`<div class="panel-head" style="padding-left:6px">主對話</div>`+main.map(item).join(""):"")+
     `<div class="panel-head" style="padding-left:6px;margin-top:10px">Side chats</div>`+
     (side.length?side.map(item).join(""):'<div class="muted" style="padding:4px 10px">尚無 side chat</div>')+
-    (arch.length?`<div class="panel-head" style="padding-left:6px;margin-top:10px">已封存</div>`+arch.map(item).join(""):"");
+    (arch.length?`<div class="panel-head" style="padding-left:6px;margin-top:10px">已封存</div>`+arch.map(item).join(""):"")+
+    (state.chatsTotal>state.chats.length&&!q
+      ?`<button class="btn" id="loadMoreChats" style="margin:10px">載入更多對話（${state.chats.length} / ${state.chatsTotal}）</button>`:"");
+  const lmb=$("#loadMoreChats");if(lmb)lmb.onclick=()=>guard(loadMoreChats());
   $$("#chatList [data-chat]").forEach(el=>{
     el.onclick=e=>{if(e.target.closest("[data-cmenu]"))return;guard(openChat(el.dataset.chat));switchView("chat")};
   });
@@ -627,7 +709,7 @@ async function ensureChat(){
 }
 async function openChat(id){
   saveDraftNow();
-  state.chatId=id;state.msgShown=60;state.chat=await get("/api/chats/"+id);
+  state.chatId=id;state.msgShown=60;state.chat=await get("/api/chats/"+id+"?msgLimit=60");
   state.running=!!state.chat.running;state.streamText="";state.thinkingText="";state.streamSteps=[];
   renderChatList();renderMessages();restoreDraft();setRunning(state.running);
   connectSSE();
@@ -850,6 +932,20 @@ function sourcesHtml(m){
       </div>`).join("")}
     </div></div>`;
 }
+/* v0.16 多泡泡分段：assistant 回覆依段落拆泡泡（code fence/表格不拆） */
+function splitBubbles(text){
+  const t=(text||"").trim();if(!t)return[""];
+  if(t.length<240)return[t];
+  const parts=[];let cur=[],fence=false;
+  for(const para of t.split(/\n{2,}/)){
+    if(para.includes("```"))fence=!fence;
+    cur.push(para);
+    const joined=cur.join("\n\n");
+    if(!fence&&joined.length>=240){parts.push(joined);cur=[]}
+  }
+  if(cur.length)parts.push(cur.join("\n\n"));
+  return parts.length?parts:[t];
+}
 function msgEl(m){
   const isUser=m.role==="user";
   const opts=(isUser||(m.card&&m.card.type==="options"))?[]:parseOptions(m.text);
@@ -858,31 +954,42 @@ function msgEl(m){
       <div class="muted small">${esc(a.name||"")} · 已存 Library ${esc(a.path||"")}</div></div>`
     :`<div class="attach-chip" style="margin:4px 4px 4px 0">${icon("file",15)} ${esc(a.name||"附件")}
       <span class="muted small">${fmtNum(a.size||0)} B · Library</span></div>`).join("");
-  return `<div class="msg ${isUser?"user":"assistant"}" data-msg="${m.id}">
-    ${isUser?"":`<span class="avatar sm">${esc(state.identity.assistantEmoji||"🐱")}</span>`}
-    <div class="bubble">
-      ${m.replyQuote?`<div class="quote">${esc(m.replyQuote)}</div>`:""}
-      ${stepsHtml(m.steps)}
-      <div class="body">${citeBody(m)}</div>
-      ${atts}
-      ${cardHtml(m.card)}
-      ${sourcesHtml(m)}
-      ${opts.length?`<div>${opts.map(o=>`<button class="chip" data-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`:""}
-      ${(m.reactions&&m.reactions.length)?`<div class="reactions">${m.reactions.map(r=>`<span>${esc(r)}</span>`).join("")}</div>`:""}
-      <div class="msg-meta">${fmtTime(m.ts)}${m.model?" · "+esc(m.model):""}</div>
+  /* v0.14 長訊息摺疊（>1500 字預設收合，展開狀態記在 state） */
+  const long=(m.text||"").length>1500;
+  const collapsed=long&&!state.expandedMsgs.has(m.id);
+  const segs=isUser?[m.text||""]:splitBubbles(m.text);
+  const segHtml=segs.map((seg,i)=>{
+    const first=i===0,last=i===segs.length-1;
+    const segMsg={...m,text:seg};
+    return `<div class="bubble seg">
+      ${first&&m.replyQuote?`<div class="quote">${esc(m.replyQuote)}</div>`:""}
+      ${first?stepsHtml(m.steps):""}
+      <div class="${long&&last?"long-msg":""}${collapsed&&last?" collapsed":""}">
+        <div class="body">${citeBody(segMsg)}</div>
+        ${long&&last?`<button class="long-toggle" data-longtoggle="${m.id}">${collapsed?"展開全文":"收合"}</button>`:""}
+      </div>
+      ${last?atts:""}${last?cardHtml(m.card):""}${last?sourcesHtml(m):""}
+      ${last&&opts.length?`<div>${opts.map(o=>`<button class="chip" data-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`:""}
+      ${last&&(m.reactions&&m.reactions.length)?`<div class="reactions">${m.reactions.map(r=>`<span>${esc(r)}</span>`).join("")}</div>`:""}
+      ${last?`<div class="msg-meta">${fmtTime(m.ts)}${m.model?" · "+esc(m.model):""}</div>
       <div class="msg-actions">
         <button data-act="react">反應</button><button data-act="reply">引用回覆</button>
         <button data-act="copy">複製</button><button data-act="share">分享</button>
         ${isUser?'<button data-act="delete">刪除</button>':`<button data-act="speak">朗讀</button><button data-act="track">追蹤</button>`}
-      </div>
-    </div></div>`;
+      </div>`:""}
+    </div>`;
+  }).join("");
+  return `<div class="msg ${isUser?"user":"assistant"}" data-msg="${m.id}">
+    ${isUser?"":`<span class="avatar sm">${esc(state.identity.assistantEmoji||"🐱")}</span>`}
+    <div class="segs">${segHtml}</div></div>`;
 }
 function homeHtml(){
   const ov=state.overview;const name=state.identity.assistantName||"喵斯";
   return `<div style="text-align:center;padding:36px 10px 8px">
     <div style="font-size:30px;font-weight:650">${esc(ov?ov.greeting:"你好")}，我是${esc(name)}</div>
     <p class="muted">有什麼我可以幫忙的？</p>
-    <div>${["給我今日晨報","整理我的目標進度","研究一個主題","建立一個新目標"].map(s=>`<button class="chip" data-suggest="${s}">${s}</button>`).join("")}</div>
+    <div>${["給我今日晨報","整理我的目標進度","研究一個主題","建立一個新目標"].map(s=>`<button class="chip" data-suggest="${s}">${s}</button>`).join("")}
+    ${ov&&ov.counts.pendingApprovals?`<button class="chip" data-openapprovals>🙋 有 ${ov.counts.pendingApprovals} 件待核准，查看</button>`:""}</div>
   </div>`+(ov?`<div class="card" style="margin-top:26px">
     <div class="row"><strong class="grow">今日概覽</strong><span class="muted">${esc(ov.date||"")}</span></div>
     <div class="row" style="margin-top:8px">
@@ -904,13 +1011,36 @@ function renderMessages(keepScroll){
   else{
     /* 分頁渲染（非真虛擬化）：只渲染最近 msgShown 則（content-visibility 跳過畫面外繪製），
        往上捲或按鈕載入更早訊息 */
-    const total=state.chat.messages.length;
+    const total=state.chat.msgTotal??state.chat.messages.length;
     const shown=state.chat.messages.slice(-state.msgShown);
-    const hidden=total-shown.length;
+    const hidden=(state.chat.msgStart??0)+(state.chat.messages.length-shown.length);
+    /* v0.14 日期分隔線（跨日顯示 今天/昨天/日期） */
+    let lastDay="";
+    const withDates=shown.map(m=>{
+      const d=m.ts?new Date(m.ts):null;
+      const day=d?d.toDateString():"";
+      let sep="";
+      if(day&&day!==lastDay){
+        lastDay=day;
+        const today=new Date().toDateString();
+        const yest=new Date(Date.now()-86400000).toDateString();
+        const label=day===today?"今天":day===yest?"昨天":
+          d.toLocaleDateString("zh-TW",{year:"numeric",month:"long",day:"numeric",weekday:"short"});
+        sep=`<div class="date-sep"><span>${label}</span></div>`;
+      }
+      return sep+msgEl(m);
+    }).join("");
     wrap.innerHTML=(hidden>0?`<div class="virt-bar"><button class="btn" id="loadEarlier">載入更早訊息（還有 ${hidden} 則）</button></div>`:"")
-      +shown.map(msgEl).join("");
+      +withDates;
     const btn=$("#loadEarlier");
-    if(btn)btn.onclick=()=>{state.msgShown+=60;renderMessages(true)};
+    if(btn)btn.onclick=async()=>{
+      if(state.chat.msgHasMore){
+        const older=await get(`/api/chats/${state.chatId}?msgLimit=60&msgBefore=${state.chat.msgStart}`);
+        state.chat.messages=older.messages.concat(state.chat.messages);
+        state.chat.msgStart=older.msgStart;state.chat.msgHasMore=older.msgHasMore;
+        state.msgShown+=older.messages.length;
+      }else state.msgShown+=60;
+      renderMessages(true)};
   }
   for(const h of state.helps.values())wrap.insertAdjacentHTML("beforeend",helpHtml(h.chatId,h.help));
   bindMsgActions();bindWidgets();
@@ -920,7 +1050,11 @@ function renderMessages(keepScroll){
 let virtScrollBusy=false;
 document.addEventListener("DOMContentLoaded",()=>{
   const box=$("#messages");
+  const jump=$("#jumpBottom");
+  if(jump)jump.onclick=()=>scrollBottom();
   if(box)box.addEventListener("scroll",()=>{
+    state.nearBottom=box.scrollHeight-box.scrollTop-box.clientHeight<140;
+    if(state.nearBottom&&jump)jump.style.display="none";
     if(virtScrollBusy||box.scrollTop>240)return;
     if(!state.chat||state.msgShown>=state.chat.messages.length)return;
     virtScrollBusy=true;
@@ -929,6 +1063,20 @@ document.addEventListener("DOMContentLoaded",()=>{
   },{passive:true});
 });
 function bindMsgActions(){
+  $$("#msgWrap [data-longtoggle]").forEach(b=>b.onclick=()=>{
+    const id=b.dataset.longtoggle;
+    if(state.expandedMsgs.has(id))state.expandedMsgs.delete(id);
+    else state.expandedMsgs.add(id);
+    renderMessages(true);});
+  $$("#msgWrap [data-copy-code]").forEach(b=>b.onclick=async()=>{
+    const pre=b.parentElement.nextElementSibling;
+    if(pre){await navigator.clipboard.writeText(pre.textContent);toast("程式碼已複製")}});
+  $$("#msgWrap img[data-zoom], #msgWrap .bubble img").forEach(img=>{
+    img.style.cursor="zoom-in";
+    img.onclick=()=>modal(`<img src="${img.src}" alt="${esc(img.alt||"圖片")}" style="max-width:100%;border-radius:12px">
+      <div class="row" style="justify-content:flex-end;margin-top:12px">
+      <a class="btn" href="${img.src}" download>下載</a>
+      <button class="btn primary" onclick="closeModal()">關閉</button></div>`);});
   $$("#msgWrap [data-sources]").forEach(b=>b.onclick=()=>{
     const panel=document.getElementById("sources-"+b.dataset.sources);
     if(panel){panel.hidden=!panel.hidden;b.setAttribute("aria-expanded",String(!panel.hidden))}});
@@ -948,7 +1096,12 @@ function bindMsgActions(){
     await post(`/api/tracking/${b.dataset.trackdone}/complete`,{});
     toast("追蹤事項已完成");guard(openChat(state.chatId))});
   $$("#msgWrap [data-suggest]").forEach(b=>b.onclick=()=>guard(sendText(b.dataset.suggest)));
-  $$("#msgWrap [data-opt]").forEach(b=>b.onclick=()=>guard(sendText(b.dataset.opt)));
+  $$("#msgWrap [data-openapprovals]").forEach(b=>b.onclick=()=>openStatusPanel("approvals"));
+  $$("#msgWrap [data-opt]").forEach(b=>b.onclick=()=>{
+    /* 選項 chips 點過即停用同組，避免重複送出 */
+    b.parentElement.querySelectorAll("[data-opt]").forEach(x=>{x.disabled=true});
+    b.textContent+=" ✓";
+    guard(sendText(b.dataset.opt))});
   $$("#msgWrap [data-cardopt]").forEach(b=>b.onclick=()=>guard((async()=>{
     b.disabled=true;
     const r=await post("/api/cards/options/answer",
@@ -962,9 +1115,27 @@ function bindMsgActions(){
     let sx=null,lp=null;
     el.addEventListener("touchstart",e=>{sx=e.touches[0].clientX;
       lp=setTimeout(()=>msgMenu(m,e.touches[0].clientX,e.touches[0].clientY),550)},{passive:true});
-    el.addEventListener("touchmove",e=>{if(sx!==null&&e.touches[0].clientX-sx>56){sx=null;clearTimeout(lp);setReply(m)}},{passive:true});
-    el.addEventListener("touchend",()=>{clearTimeout(lp);sx=null});
+    el.addEventListener("touchmove",e=>{
+      if(sx===null)return;
+      const dx=e.touches[0].clientX-sx;
+      if(dx>8){clearTimeout(lp);
+        el.style.transform=`translateX(${Math.min(dx,72)}px)`;
+        el.style.transition="none";
+        let ic=el.querySelector(".swipe-reply-icon");
+        if(!ic){ic=document.createElement("span");ic.className="swipe-reply-icon";
+          ic.textContent="↩";el.appendChild(ic)}
+        ic.style.opacity=String(Math.min(1,dx/56));
+        if(dx>56&&navigator.vibrate)navigator.vibrate(10);
+      }
+      if(dx>72){sx=null;el.style.transform="";setReply(m)}
+    },{passive:true});
+    el.addEventListener("touchend",()=>{clearTimeout(lp);sx=null;
+      el.style.transition="transform .18s";el.style.transform=""});
     el.addEventListener("contextmenu",e=>{e.preventDefault();msgMenu(m,e.clientX,e.clientY)});
+    /* 雙擊 assistant 訊息切換 ❤️（Muse Android 手勢的 web 版） */
+    if(m.role!=="user")el.addEventListener("dblclick",e=>{
+      if(e.target.closest("button,a,pre,table"))return;
+      guard(toggleReaction(m,"❤️"))});
   });
   bindHelpCards();
 }
@@ -975,6 +1146,9 @@ function msgMenu(m,x,y){
     {label:"Select 選取文字",fn:()=>{const sel=getSelection();sel.removeAllRanges();
       const el=document.querySelector(`[data-msg="${m.id}"] .body`);if(el){const r=document.createRange();r.selectNodeContents(el);sel.addRange(r)}}},
     {label:"Share 分享（匯出）",fn:()=>msgAction(m,"share")},
+    ...(msgSources(m).length?[{label:"View sources 查看來源",fn:()=>{
+      const panel=document.getElementById("sources-"+m.id);
+      if(panel){panel.hidden=false;panel.scrollIntoView({behavior:"smooth",block:"nearest"})}}}]:[]),
     ...(m.role==="user"?[{label:"Delete 刪除",danger:true,fn:()=>msgAction(m,"delete")}]:[]),
   ]);
   const tr=document.createElement("div");tr.className="reaction-tray";
@@ -983,8 +1157,24 @@ function msgMenu(m,x,y){
   tr.querySelectorAll("button").forEach(b=>b.onclick=()=>{closeMenu();guard(toggleReaction(m,b.dataset.r))});
 }
 async function toggleReaction(m,emoji){
-  const r=await post(`/api/chats/${state.chatId}/messages/${m.id}/reaction`,{emoji});
-  m.reactions=r.reactions;renderMessages();
+  /* 反應即時：先樂觀更新 DOM，失敗才回滾重繪（不全量 render 跳捲） */
+  const before=[...(m.reactions||[])];
+  m.reactions=before.includes(emoji)?before.filter(x=>x!==emoji):[...before,emoji];
+  paintReactions(m);
+  try{
+    const r=await post(`/api/chats/${state.chatId}/messages/${m.id}/reaction`,{emoji});
+    m.reactions=r.reactions;paintReactions(m);
+  }catch(e){m.reactions=before;paintReactions(m);toast(e.message,"error")}
+}
+function paintReactions(m){
+  const el=document.querySelector(`[data-msg="${m.id}"] .bubble`);
+  if(!el)return;
+  let box=el.querySelector(".reactions");
+  if(!m.reactions||!m.reactions.length){if(box)box.remove();return}
+  if(!box){box=document.createElement("div");box.className="reactions";
+    const meta=el.querySelector(".msg-meta");
+    if(meta)el.insertBefore(box,meta);else el.appendChild(box)}
+  box.innerHTML=m.reactions.map(r=>`<span>${esc(r)}</span>`).join("");
 }
 function setReply(m){
   state.replyTo={id:m.id,quote:m.text.slice(0,140)};
@@ -1019,7 +1209,13 @@ async function msgAction(m,act,e){
     speechSynthesis.speak(u)}
   else if(act==="track"){await post(`/api/chats/${state.chatId}/track`,{text:m.text.slice(0,200)});toast("已加入 Goals 追蹤")}
 }
-function scrollBottom(){const el=$("#messages");el.scrollTop=el.scrollHeight}
+function scrollBottom(){const el=$("#messages");el.scrollTop=el.scrollHeight;
+  state.nearBottom=true;const j=$("#jumpBottom");if(j)j.style.display="none"}
+/* v0.14 串流不搶捲動：使用者往上看時不強制拉回，顯示「回到最新」pill */
+function maybeScrollBottom(){
+  if(state.nearBottom)scrollBottom();
+  else{const j=$("#jumpBottom");if(j)j.style.display="block"}
+}
 /* streaming bubble */
 let streamRaf=0;
 function paintStream(){
@@ -1032,16 +1228,31 @@ function paintStreamNow(){
     `<div class="msg assistant" id="streamMsg"><span class="avatar sm">${esc(state.identity.assistantEmoji||"🐱")}</span>
      <div class="bubble"><div id="streamSteps"></div><div class="body" id="streamBody"></div></div></div>`);el=$("#streamMsg")}
   $("#streamSteps").innerHTML=stepsHtml(state.streamSteps);
-  $("#streamBody").innerHTML=state.streamText?md(state.streamText):
+  $("#streamBody").innerHTML=state.streamText?splitBubbles(state.streamText).map(seg=>`<div class="body seg-body">${md(seg)}</div>`).join('<hr class="seg-sep">'):
     (state.thinkingText?`<span class="muted">${esc(state.thinkingText.slice(-160))}</span>`:'<span class="typing"><i></i><i></i><i></i></span>');
-  scrollBottom();
+  maybeScrollBottom();
 }
 function clearStreamBubble(){const el=$("#streamMsg");if(el)el.remove();state.streamText="";state.thinkingText="";state.streamSteps=[]}
 function setRunning(r){
   state.running=r;
-  $("#sendBtn").innerHTML=icon(r?"stop":"send");
-  $("#sendBtn").title=r?"停止（Esc）":"送出";
-  $("#composerHint").textContent=r?"執行中：直接輸入可插話調整方向 · Esc 停止":"Enter 送出 · Shift+Enter 換行 · Esc 停止";
+  /* v0.14 處理中仍可對話：composer 永遠可輸入；有輸入文字時送出鈕是
+     插話送出（steer），沒輸入時才是停止，避免打字後點按誤停任務 */
+  const hasText=!!(input.value.trim()||state.attachments.length);
+  $("#sendBtn").innerHTML=icon(r&&!hasText?"stop":"send");
+  $("#sendBtn").title=r?(hasText?"插話送出（steer）":"停止（Esc）"):"送出";
+  $("#composerHint").textContent=r?"執行中：Enter 插話調整方向 · Alt+Enter 排隊接著做 · 可切換其他對話繼續聊 · Esc 停止":"Enter 送出 · Shift+Enter 換行 · Esc 停止";
+  input.placeholder=r?"插話或排隊下一件事…":t("placeholder");
+}
+/* v0.14 頭像名字下方即時狀態列（後端依優先序算 headline，SSE 推送） */
+function renderStatusLine(){
+  const svc=state.status&&state.status.service;
+  const h=svc&&svc.headline;
+  const el=$("#statusLine");if(!el)return;
+  if(!h){$("#statusLineText").textContent="閒置";el.className="";return}
+  $("#statusLineText").textContent=h.label||"閒置";
+  el.className=h.level||"";
+  el.title=h.detail||"";
+  state.statusTab=h.tab||"activity";
 }
 /* help / approval cards */
 function helpHtml(chatId,help){
@@ -1080,18 +1291,33 @@ async function answerHelp(chatId,id,act,card,value){
 }
 function showHelp(chatId,help){
   state.helps.set(help.id,{chatId,help});
-  if(chatId===state.chatId){$("#msgWrap").insertAdjacentHTML("beforeend",helpHtml(chatId,help));bindHelpCards();scrollBottom()}
-  toast("需要你幫忙："+(help.title||"核准"));
+  if(chatId===state.chatId){$("#msgWrap").insertAdjacentHTML("beforeend",helpHtml(chatId,help));bindHelpCards();maybeScrollBottom()}
+  /* 正在看這個對話：核准卡本身可見，不再跳 toast 打斷 */
+  const viewing=chatId===state.chatId&&!document.hidden&&state.view==="chat";
+  if(!viewing)toast("需要你幫忙："+(help.title||"核准"),"",()=>openStatusPanel("approvals"));
   renderNav();
 }
 /* composer */
 const input=$("#input");
-function autoGrow(){input.style.height="auto";input.style.height=Math.min(input.scrollHeight,180)+"px"}
-input.addEventListener("input",()=>{autoGrow();scheduleDraftSave()});
+function autoGrow(){
+  const tall=$("#composer").classList.contains("tall");
+  input.style.height="auto";
+  input.style.height=Math.min(input.scrollHeight,tall?innerHeight*0.5:180)+"px";
+  /* 長輸入摺疊/展開：超過 300 字出現展開鈕 */
+  $("#expandBtn").style.display=input.value.length>300?"flex":"none";
+}
+$("#expandBtn").onclick=()=>{$("#composer").classList.toggle("tall");autoGrow();input.focus()};
+input.addEventListener("input",()=>{autoGrow();scheduleDraftSave();setRunning(state.running)});
 input.addEventListener("keydown",e=>{
-  if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();guard(sendFromInput())}
+  /* IME 組字中不送出（含舊瀏覽器 keyCode 229） */
+  if(e.isComposing||e.keyCode===229)return;
+  if(e.key==="Enter"&&e.altKey){e.preventDefault();guard(sendFromInput("followUp"))}
+  else if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();guard(sendFromInput())}
 });
-$("#sendBtn").onclick=()=>{if(state.running)guard(stopStreaming());else guard(sendFromInput())};
+$("#sendBtn").onclick=()=>{
+  /* 執行中且有輸入 = 插話送出；執行中沒輸入 = 停止；閒置 = 送出 */
+  if(state.running&&!input.value.trim()&&!state.attachments.length)guard(stopStreaming());
+  else guard(sendFromInput())};
 async function stopStreaming(){await post(`/api/chats/${state.chatId}/abort`,{});setRunning(false);toast("已停止")}
 let draftTimer=null;
 function draftKey(){return "meowse-draft-"+state.chatId}
@@ -1249,16 +1475,18 @@ async function recordVoice(){
     toast(`開始錄音（上限 ${VOICE_MAX_SEC} 秒${dictRec?"，同步聽寫中":""}）…再按「語音訊息」停止`);
   }catch(e){toast("麥克風未授權","error")}
 }
-async function sendFromInput(){
+async function sendFromInput(behaviorOverride){
   const text=input.value.trim();
   if(!text&&!state.attachments.length)return;
   input.value="";autoGrow();
   try{localStorage.removeItem(draftKey())}catch(e){}
-  await sendText(text);
+  await sendText(text,behaviorOverride);
 }
-async function sendText(text){
+async function sendText(text,behaviorOverride){
   if(!state.chatId)await ensureChat();
-  const behavior=state.running?"steer":"prompt";
+  if(text)state.lastSentText=text;
+  /* 執行中 Enter=steer 插話、Alt+Enter=followUp 排隊（做完目前這輪再處理） */
+  const behavior=state.running?(behaviorOverride==="followUp"?"followUp":"steer"):"prompt";
   const images=state.attachments.filter(a=>a.kind==="image")
     .map(a=>({name:a.name,data:a.data,mimeType:a.mimeType}));
   const files=state.attachments.filter(a=>a.kind==="file")
@@ -1268,12 +1496,29 @@ async function sendText(text){
   if(state.replyTo){body.replyTo=state.replyTo.id;body.replyQuote=state.replyTo.quote;
     state.replyTo=null;$("#replyBar").style.display="none"}
   if(state.chat){state.chat.messages.push({id:"tmp"+Date.now(),role:"user",
-    text:(behavior==="steer"?"↪ 插話：":"")+text,steps:[],ts:Date.now(),reactions:[],
+    text:(behavior==="steer"?"↪ 插話：":behavior==="followUp"?"⏭ 排隊：":"")+text,steps:[],ts:Date.now(),reactions:[],
     replyQuote:body.replyQuote||""});renderMessages()}
   setRunning(true);paintStream();
   try{await post(`/api/chats/${state.chatId}/messages`,body)}
-  catch(e){clearStreamBubble();setRunning(false);toast(e.message,"error");guard(openChat(state.chatId))}
+  catch(e){clearStreamBubble();setRunning(false);showInlineError(e.message||String(e))}
   guard(loadChats());
+}
+/* v0.14 錯誤誠實呈現：inline 錯誤卡＋重試上一則（不只 toast 消失） */
+function showInlineError(message){
+  const id="err"+Date.now();
+  $("#msgWrap").insertAdjacentHTML("beforeend",
+    `<div class="err-card" id="${id}" role="alert">
+       <strong>⚠️ 這一輪沒有完成</strong>
+       <div class="muted small" style="margin:4px 0 8px">${esc(message)}</div>
+       <div class="row">
+         ${state.lastSentText?`<button class="btn primary" data-retry>重試上一則</button>`:""}
+         <button class="btn" data-dismiss>知道了</button>
+       </div></div>`);
+  const el=document.getElementById(id);
+  const retry=el.querySelector("[data-retry]");
+  if(retry)retry.onclick=()=>{el.remove();guard(sendText(state.lastSentText))};
+  el.querySelector("[data-dismiss]").onclick=()=>el.remove();
+  maybeScrollBottom();
 }
 /* SSE */
 let sse=null;
@@ -1293,19 +1538,33 @@ function handleEvent(d){
       const ex=state.streamSteps.find(s=>s.name===d.step.name&&s.status==="running");
       if(ex)Object.assign(ex,d.step);else state.streamSteps.push(d.step);
       paintStream()}break;
-    case "help":if(d.help)showHelp(d.chatId||state.chatId,d.help);break;
+    case "help":if(d.help)showHelp(d.chatId||state.chatId,d.help);guard(refreshBadges());break;
+    case "status":if(d.service){state.status=state.status||{};state.status.service=d.service;
+      state.status.pendingApprovals=d.service.pendingApprovals;
+      state.status.unreadInbox=d.service.unreadInbox;renderStatusLine();renderNav()}break;
     case "done":if(mine){clearStreamBubble();setRunning(false);
       /* v0.8 串流增量 append：直接把完成訊息接到 DOM，不全量 refetch 對話 */
       if(d.message&&state.chat&&!state.chat.messages.some(x=>x.id===d.message.id)){
         state.chat.messages.push(d.message);state.msgShown+=1;
         $("#msgWrap").insertAdjacentHTML("beforeend",msgEl(d.message));
-        bindMsgActions();scrollBottom();guard(loadChats());
+        bindMsgActions();maybeScrollBottom();guard(loadChats());
       }else if(!d.message){guard(openChat(state.chatId))}}break;
-    case "error":if(mine){clearStreamBubble();setRunning(false);toast(d.message||"發生錯誤","error")}break;
+    case "error":if(mine){clearStreamBubble();setRunning(false);
+      showInlineError(d.message||"發生錯誤")}break;
     case "queue":if(mine){const q=$("#queueBar");
       const parts=[...(d.steering||[]).map(x=>"↪ "+x),...(d.followUp||[]).map(x=>"⏭ "+x)];
       q.style.display=parts.length?"block":"none";q.textContent=parts.join("　")}break;
-    case "notify":toast(d.message||"",d.level==="error"?"error":"");break;
+    case "notify":{
+      /* 正在看該對話且分頁可見：已讀即消，不跳 toast（卡片/訊息本身可見） */
+      const viewing=d.chatId&&d.chatId===state.chatId&&!document.hidden&&state.view==="chat";
+      if(viewing&&d.category==="approval")break;
+      const action=d.category==="approval"?()=>openStatusPanel("approvals")
+        :d.chatId?()=>{switchView("chat");guard(openChat(d.chatId))}
+        :d.category==="feed"?()=>switchView("feed")
+        :d.category==="ideas"?()=>switchView("ideas")
+        :()=>openStatusPanel("activity");
+      toast(d.message||"",d.level==="error"?"error":"",action);
+      break}
     case "browser":if(state.view==="browser")guard(loadBrowser());break;
     case "inbox":guard(refreshBadges());
       if(state.view==="feed")guard(loadFeed());if(state.view==="ideas")guard(loadIdeas());break;
@@ -1325,6 +1584,7 @@ function handleEvent(d){
 }
 async function refreshBadges(){
   try{state.status=await get("/api/status")}catch(e){}
+  renderStatusLine();
   renderNav();
 }
 /* ============ Feed ============ */
@@ -1984,7 +2244,7 @@ function renderBrowser(b){
     $("#brOut").innerHTML=`<div class="body">${md(String(r.text||r.content||JSON.stringify(r)).slice(0,6000))}</div>`})());
 }
 /* ============ status panel (avatar) ============ */
-$("#avatarBtn").onclick=()=>openStatusPanel(state.spTab||"activity");
+$("#avatarBtn").onclick=()=>openStatusPanel(state.statusTab||state.spTab||"activity");
 function openStatusPanel(tab){
   state.spTab=tab||"activity";
   $("#statusPanel").classList.add("open");
@@ -2010,8 +2270,10 @@ async function renderStatusPanel(){
   else await renderIdentity(body);
 }
 async function renderActivity(body,upcomingOnly){
-  const [act,schedules,selfImprove]=await Promise.all([get("/api/activity"),get("/api/schedules"),
-    get("/api/self-improve").catch(()=>null)]);
+  const [act,schedules,selfImprove,status]=await Promise.all([get("/api/activity"),get("/api/schedules"),
+    get("/api/self-improve").catch(()=>null),get("/api/status").catch(()=>null)]);
+  if(status){state.status=status;renderStatusLine()}
+  const svc=status&&status.service;
   const upcoming=schedules.filter(s=>s.enabled);
   const schedRow=s=>`<div class="list-row" data-sched="${s.id}">
       <span class="grow"><strong>${esc(s.name)}</strong>
@@ -2028,6 +2290,17 @@ async function renderActivity(body,upcomingOnly){
       <button class="btn" data-sact="run">立即執行</button>
       <button class="btn" data-sact="menu">${icon("more",15)}</button></div>`;
   body.innerHTML=`
+    ${svc?`<h4>服務狀態</h4>
+    <div class="card" style="margin:6px 0">
+      <div class="row"><span class="grow"><strong>${esc(svc.headline.label)}</strong>
+        <span class="muted small">v${esc(svc.version)} · ${svc.supervised?"supervisor 監控中":"無 supervisor（--no-supervisor）"}</span></span>
+        <span class="pill ${svc.headline.level==="bad"?"bad":svc.headline.level==="warn"?"warn":"ok"}">${esc(svc.state)}</span></div>
+      <p class="muted small" style="margin:6px 0">等待核准 ${svc.pendingApprovals} · 對話處理中 ${svc.chatsRunning} · 子代理 ${svc.subagentsRunning} · 排程 ${svc.schedulesRunning}${svc.patrolRunning?" · 巡邏中":""} · 未讀 ${svc.unreadInbox}<br>
+      supervisor 重啟 ${svc.supervisor.restartCount||0} 次 · 崩潰 ${svc.supervisor.crashCount||0} 次${svc.supervisor.lastCrashReason?` · 上次崩潰：${esc(svc.supervisor.lastCrashReason)}`:""}<br>
+      更新模式 ${esc(svc.update.mode||"notify")}${svc.update.updateAvailable?` · 有新版 v${esc(svc.update.lastLatest)}`:""}${svc.update.downloaded?" · 已下載待套用":""}${svc.update.pendingRestart?" · 已套用待重啟":""}${svc.update.lastError?`<br>⚠️ 更新檢查：${esc(svc.update.lastError)}`:""}</p>
+      <div class="row"><button class="btn" id="svcRestart">重啟服務</button>
+      <button class="btn" id="svcSettings">更新設定</button></div>
+    </div>`:""}
     <h4>Upcoming 排程</h4>
     ${upcoming.length?upcoming.map(schedRow).join(""):'<p class="muted">尚無啟用中的排程</p>'}
     <div class="row" style="margin-top:10px">
@@ -2076,6 +2349,12 @@ async function renderActivity(body,upcomingOnly){
       ${i.read?"":`<button class="btn" data-inboxread="${i.id}">已讀</button>`}</div>`).join("")
       :'<p class="muted">Inbox 是空的</p>'}
     <button class="btn" id="inboxReadAll">全部標已讀</button>
+    <h4>通知歷史</h4>
+    ${(act.notifications&&act.notifications.length)?act.notifications.slice(0,15).map(n=>`
+      <div class="list-row"><span class="pill ${n.notifyLevel==="interrupt"?"warn":n.level==="error"?"bad":""}">${esc({approval:"核准",schedule:"排程",patrol:"巡邏",feed:"Feed",ideas:"Ideas",update:"更新",system:"系統"}[n.category]||n.category||"通知")}</span>
+      <span class="grow">${esc(n.message||"")}${n.count>1?` <span class="muted">（合併 ×${n.count}）</span>`:""}<br>
+      <span class="muted small">${fmtTime(n.ts)} · ${esc({interrupt:"即時打斷",normal:"一般",quiet:"安靜累積"}[n.notifyLevel]||"")}</span></span></div>`).join("")
+      :'<p class="muted">尚無通知紀錄（本次啟動以來）</p>'}
     <h4>核准歷史（append-only）</h4>
     ${(act.approvalHistory&&act.approvalHistory.length)?act.approvalHistory.slice(0,20).map(a=>
       `<div class="list-row"><span class="pill ${a.decision==="allow"?"ok":a.decision==="deny"?"bad":"warn"}">${esc(a.decision)}</span>
@@ -2094,6 +2373,13 @@ async function renderActivity(body,upcomingOnly){
     });
   };
   bindSched();
+  const svcR=$("#svcRestart");
+  if(svcR)svcR.onclick=async()=>{
+    if(!await confirmDialog("重啟服務？","supervisor 會重新啟動 Meowse；進行中的對話串流會中斷，草稿與排程狀態保留。","重啟"))return;
+    try{const r=await post("/api/service/restart",{});toast(r.message||"重啟中")}
+    catch(e){toast(e.message,"error")}};
+  const svcS=$("#svcSettings");
+  if(svcS)svcS.onclick=()=>openSettings("general");
   const siE=$("#siEnabled"),siR=$("#siRerun");
   if(siE)siE.onchange=async()=>{await put("/api/self-improve/settings",{selfImproveEnabled:siE.checked});
     toast(siE.checked?"自我改進已開啟":"自我改進已關閉");guard(renderStatusPanel())};
@@ -2391,7 +2677,7 @@ async function setGeneral(body){
       <span class="muted small">巡邏早/午/晚、Feed/Ideas 每日、每日記憶萃取、安靜 4 小時後回顧（排程在 Activity 管理；巡邏無變化不通知）</span></span>
       <label class="switch"><input type="checkbox" id="cfgProactive" ${cfg.proactiveEnabled?"checked":""}><i></i></label></div>
     <div class="set-row"><span class="grow"><label>頻率</label></span>
-      <select id="cfgFreq">${[["daily","每日"],["twice-daily","每日兩次"],["weekly","每週"],["off","關閉"]].map(([v,l])=>
+      <select id="cfgFreq">${[["high","高（巡邏每日最多 6 次）"],["medium","中（巡邏每日最多 3 次）"],["low","低（巡邏每日最多 1 次）"],["off","關閉"]].map(([v,l])=>
         `<option value="${v}" ${cfg.proactiveFrequency===v?"selected":""}>${l}</option>`).join("")}</select></div>
     <div class="field"><label>主動主題（選填）</label>
       <input id="cfgTopics" value="${esc(cfg.proactiveTopics||"")}" placeholder="例如：目標逾期、重要新聞"></div>
@@ -2401,9 +2687,22 @@ async function setGeneral(body){
       <span class="muted small">核准/排程完成時通知（分頁開著才收得到；無原生 push；免打擾時段只進 Inbox 亮徽章）</span></span>
       <label class="switch"><input type="checkbox" id="cfgNotify" ${cfg.notifications?"checked":""}><i></i></label>
       <button class="btn" id="notifyPerm">授權通知</button></div>
+    <div class="card" style="margin:6px 0">
+      <strong>通知逐類開關</strong>
+      <p class="muted small" style="margin:4px 0">分級：核准/崩潰即時打斷（免打擾仍送）· 排程/更新一般通知 · 巡邏/Feed/Ideas 安靜累積只進 Inbox 徽章。關閉某類只停打擾，Inbox/徽章/狀態列照累積。</p>
+      ${[["approval","🙋 核准等待（即時打斷）"],["schedule","🕐 排程與子代理結果"],["patrol","👀 背景巡邏（安靜累積）"],
+         ["feed","📰 Feed 新帖（安靜累積）"],["ideas","💡 Ideas 新建議（安靜累積）"],
+         ["update","⬆️ 軟體更新"],["system","⚙️ 系統（服務重啟/權限變更/預算）"]].map(([k,label])=>`
+      <div class="set-row" style="border:0;padding:4px 0"><span class="grow"><label>${label}</label></span>
+        <label class="switch"><input type="checkbox" data-notifycat="${k}"
+          ${(cfg.notifyCategories||{})[k]!==false?"checked":""} aria-label="${label}"><i></i></label></div>`).join("")}
+    </div>
     <div class="set-row"><span class="grow"><label>一鍵全關主動功能</label><br>
       <span class="muted small">關閉主動開關並停用全部主動類排程（巡邏/Feed/Ideas/萃取）</span></span>
       <button class="btn danger" id="proactiveOffAll">全關</button></div>
+    <details class="card" id="generalAdvanced" style="margin-top:14px">
+      <summary style="cursor:pointer"><strong>進階設定</strong>
+      <span class="muted small">桌面常駐 / 引擎 / 更新 / 時區 / PWA / ntfy / 區網 / 語音轉錄（預設值通常不需調整）</span></summary>
     <h4>${t("desktop")}</h4>
     <div class="card">
       <div class="set-row"><span class="grow"><label>開機自動啟動</label><br>
@@ -2449,8 +2748,18 @@ async function setGeneral(body){
       <div class="set-row"><span class="grow"><label for="updEnabled">每日自動檢查更新</label><br>
         <span class="muted small">關閉後不連外檢查（公司離線建議關閉或忽略失敗訊息）</span></span>
         <label class="switch"><input type="checkbox" id="updEnabled" ${upd&&upd.enabled?"checked":""} aria-label="每日自動檢查更新"><i></i></label></div>
+      <div class="set-row"><span class="grow"><label for="updMode">更新模式</label><br>
+        <span class="muted small">只通知（預設）／自動下載暫存／自動套用並由 supervisor 重啟（新版啟動失敗自動回退舊版）</span></span>
+        <select id="updMode" aria-label="更新模式">
+          <option value="notify" ${upd&&upd.mode==="notify"?"selected":""}>只通知</option>
+          <option value="download" ${upd&&upd.mode==="download"?"selected":""}>自動下載</option>
+          <option value="auto" ${upd&&upd.mode==="auto"?"selected":""}>自動套用重啟</option>
+        </select></div>
+      ${upd&&upd.downloaded?`<p class="muted small">✅ 新版 v${esc(upd.downloadedVersion)} 已下載並校驗暫存，按「套用更新」生效。</p>`:""}
+      ${upd&&upd.pendingRestart?`<p class="muted small">⏳ 更新已套用待重啟${upd.supervised?"（supervisor 將自動重啟）":"（請手動重啟）"}。</p>`:""}
       <div class="row">
         <button class="btn" id="updCheck">${t("checkUpdate")}</button>
+        <button class="btn" id="updDownload" ${upd&&upd.updateAvailable&&!upd.downloaded?"":"disabled"}>下載新版</button>
         <button class="btn primary" id="updApply" ${upd&&upd.updateAvailable?"":"disabled"}>${t("applyUpdate")}</button>
       </div>
       <div id="updOut" style="margin-top:10px" role="status" aria-live="polite"></div>
@@ -2532,7 +2841,8 @@ async function setGeneral(body){
         <input id="voiceFfmpeg" value="${esc(v11s.voice.ffmpegPath||"")}"></div>
       <div class="field"><label>語言</label><input id="voiceLang" value="${esc(v11s.voice.language||"zh")}"></div>
       <div class="row"><button class="btn primary" id="voiceSave">儲存語音設定</button></div>
-    </div>`;
+    </div>
+    </details>`;
   $$("#setBody [data-theme]").forEach(b=>b.onclick=async()=>{
     state.config.theme=b.dataset.theme;applyTheme();
     await put("/api/identity",{theme:b.dataset.theme});guard(renderSetPane())});
@@ -2554,6 +2864,20 @@ async function setGeneral(body){
   const updEnabledEl=$("#updEnabled");
   if(updEnabledEl)updEnabledEl.onchange=async e=>{
     await put("/api/update",{enabled:e.target.checked});toast(t("saved"))};
+  const updModeEl=$("#updMode");
+  if(updModeEl)updModeEl.onchange=async e=>{
+    await put("/api/update",{mode:e.target.value});
+    toast("更新模式已儲存："+e.target.selectedOptions[0].textContent)};
+  const updDownloadEl=$("#updDownload");
+  if(updDownloadEl)updDownloadEl.onclick=async()=>{
+    const out=$("#updOut");out.innerHTML='<p class="muted small">下載並校驗中…</p>';
+    try{
+      const r=await post("/api/update/download",{});
+      out.innerHTML=`<p class="small">✅ ${esc(r.message||"已下載暫存")}</p>`;
+      guard(renderSetPane());
+    }catch(e){
+      out.innerHTML=`<p class="small">⚠️ 下載失敗：${esc(e.message||String(e))}（離線時請手動 sync 新版）</p>`;
+    }};
   const updCheckEl=$("#updCheck");
   if(updCheckEl)updCheckEl.onclick=async()=>{
     const out=$("#updOut");out.innerHTML='<p class="muted small">檢查中…</p>';
@@ -2568,12 +2892,12 @@ async function setGeneral(body){
     }};
   const updApplyEl=$("#updApply");
   if(updApplyEl)updApplyEl.onclick=async()=>{
-    if(!await confirmDialog("下載並更新？","將下載新版 binary、校驗 SHA256SUMS、備份舊版後替換執行檔；替換後需重啟 Meowse 生效。","更新"))return;
-    const out=$("#updOut");out.innerHTML='<p class="muted small">下載並替換中…</p>';
+    if(!await confirmDialog("套用更新？","將校驗 SHA256SUMS、備份舊版後替換執行檔；supervisor 會自動帶新版重啟，啟動失敗自動回退舊版。","更新"))return;
+    const out=$("#updOut");out.innerHTML='<p class="muted small">套用更新中…</p>';
     try{
       const r=await post("/api/update/apply",{});
-      out.innerHTML=`<p class="small">✅ ${esc(r.message||"已更新，請重啟")}</p>`;
-      toast("已更新，請重啟 Meowse");
+      out.innerHTML=`<p class="small">✅ ${esc(r.message||"已更新")}</p>`;
+      toast(r.restartScheduled?"已更新，自動重啟中":"已更新，請重啟 Meowse");
     }catch(e){
       out.innerHTML=`<p class="small">⚠️ 更新失敗：${esc(e.message||String(e))}（未替換或已回退舊版）</p>`;
     }};
@@ -2582,6 +2906,8 @@ async function setGeneral(body){
   $("#cfgTopics").onchange=e=>guard(saveCfg({proactiveTopics:e.target.value}));
   $("#cfgQuiet").onchange=e=>guard(saveCfg({quietHours:e.target.value}));
   $("#cfgNotify").onchange=e=>guard(saveCfg({notifications:e.target.checked}));
+  $$("[data-notifycat]").forEach(el=>el.onchange=e=>
+    guard(saveCfg({notifyCategories:{[el.dataset.notifycat]:e.target.checked}})));
   $("#proactiveOffAll").onclick=async()=>{
     if(!await confirmDialog("一鍵全關主動功能？","主動開關將關閉，巡邏/Feed/Ideas/記憶萃取排程全部停用。","全關"))return;
     const r=await post("/api/proactive/disable-all",{});
@@ -2929,8 +3255,9 @@ function mcpEdit(existing,tplName){
   };
 }
 async function setPermissions(body){
-  const [perm,mcp,schedules]=await Promise.all([
-    get("/api/permissions"),get("/api/mcp").catch(()=>({servers:[]})),get("/api/schedules")]);
+  const [perm,mcp,schedules,cfg]=await Promise.all([
+    get("/api/permissions"),get("/api/mcp").catch(()=>({servers:[]})),get("/api/schedules"),
+    get("/api/config").catch(()=>({}))]);
   const p=perm.permissions||{};
   for(const k of ["connectors","websites","spaces","schedules"])p[k]=p[k]||{};
   const spaces=state.spaces.filter(f=>f.path.startsWith("workspace/spaces/")&&f.kind==="html");
@@ -2951,6 +3278,9 @@ async function setPermissions(body){
       <div class="row"><span class="grow"><strong>Web access 預設</strong><br>
         <span class="muted small">新網站 Ask；密碼/結帳停下接管</span></span>
         <button class="btn" onclick="openSettings('browser')">Browser 設定</button></div>
+      <div class="set-row"><span class="grow"><label for="permNotify">權限變更通知</label><br>
+        <span class="muted small">Always allow 建立/撤銷與逐項權限變更時跳桌面/ntfy 通知（免打擾與通知總開關仍生效；Activity 照記）</span></span>
+        <label class="switch"><input type="checkbox" id="permNotify" ${cfg.permissionNotifications!==false?"checked":""} aria-label="權限變更通知"><i></i></label></div>
       <div class="row" style="margin-top:10px"><button class="btn danger" id="permReset">Reset approvals to defaults</button></div>
     </div>
     <h4>Always allow 授權（${(perm.alwaysAllow||[]).length}）</h4>
@@ -2989,6 +3319,10 @@ async function setPermissions(body){
   $("#permReset").onclick=async()=>{
     if(await confirmDialog("重設核准權限？","所有逐項 Allow/Ask/Deny 回到預設。","重設")){
       await put("/api/permissions",{reset:true});guard(renderSetPane())}};
+  const permNotifyEl=$("#permNotify");
+  if(permNotifyEl)permNotifyEl.onchange=async e=>{
+    await put("/api/config",{permissionNotifications:e.target.checked});
+    toast(e.target.checked?"權限變更通知已開啟":"權限變更通知已關閉（Activity 照記）")};
 }
 function setData(body){
   body.innerHTML=`
@@ -3376,6 +3710,8 @@ async function updatePalette(q){
       const [search,goals,spaces]=await Promise.all([
         get("/api/search?q="+encodeURIComponent(q)+"&limit=12"),
         get("/api/goals"),get("/api/spaces")]);
+      if(search.indexing)items.push({icon:"search",label:"正在建立搜尋索引…",
+        sub:"首次搜尋需建索引，完成後結果更完整",fn:()=>{}});
       for(const h of search.results||[])items.push({icon:"chat",label:h.chatTitle,
         sub:h.snippet,fn:async()=>{switchView("chat");await openChat(h.chatId);
           const el=document.querySelector(`[data-msg="${h.msgId}"]`);
@@ -3413,7 +3749,8 @@ function showShortcuts(){
     ["Cmd/Ctrl + Shift + K","對話內搜尋"],["Cmd/Ctrl + ,","Settings"],
     ["Cmd/Ctrl + P","檔案 quick-open"],["Cmd/Ctrl + /","快捷鍵表"],
     ["Shift + Esc","聚焦 composer"],["Esc","停止串流 / 關閉對話框"],
-    ["Enter","送出"],["Shift + Enter","換行"]];
+    ["Enter","送出（執行中＝插話 steer）"],["Alt + Enter","排隊 follow-up（做完這輪接著做）"],
+    ["Shift + Enter","換行"],["雙擊訊息","切換 ❤️ 反應"]];
   modal(`<h2>Keyboard shortcuts</h2>`+rows.map(([k,v])=>
     `<div class="shortcut-row"><span>${v}</span><kbd>${k}</kbd></div>`).join("")+
     `<div class="row" style="justify-content:flex-end;margin-top:16px">
@@ -3451,14 +3788,49 @@ document.addEventListener("keydown",e=>{
     else if(state.running)guard(stopStreaming());
   }
 });
+let inChatHits=[],inChatIdx=0;
 function inChatSearch(){
-  switchView("chat");
-  const q=prompt("在目前對話搜尋");if(!q||!state.chat)return;
-  const m=state.chat.messages.find(x=>x.text.toLowerCase().includes(q.toLowerCase()));
-  if(!m)return toast("對話內找不到「"+q+"」","error");
+  switchView("chat");if(!state.chat)return;
+  let bar=$("#inChatBar");
+  if(!bar){bar=document.createElement("div");bar.id="inChatBar";
+    bar.innerHTML=`<input id="inChatQ" class="grow" placeholder="在目前對話搜尋" aria-label="對話內搜尋">
+      <span id="inChatCount" class="muted small"></span>
+      <button class="btn" id="inChatPrev" aria-label="上一筆">↑</button>
+      <button class="btn" id="inChatNext" aria-label="下一筆">↓</button>
+      <button class="btn" id="inChatClose" aria-label="關閉搜尋">✕</button>`;
+    $("#messages").prepend(bar);
+    const run=()=>{
+      const q=$("#inChatQ").value.trim().toLowerCase();
+      $$("#msgWrap .search-hit").forEach(el=>el.classList.remove("search-hit"));
+      inChatHits=q?state.chat.messages.filter(x=>(x.text||"").toLowerCase().includes(q)):[];
+      inChatIdx=0;
+      $("#inChatCount").textContent=q?(inChatHits.length?`1 / ${inChatHits.length}`:"0 筆"):"";
+      if(inChatHits.length)jumpInChat(0);
+    };
+    $("#inChatQ").addEventListener("input",run);
+    $("#inChatQ").addEventListener("keydown",e=>{
+      if(e.key==="Enter"){e.preventDefault();jumpInChat(inChatIdx+(e.shiftKey?-1:1))}
+      if(e.key==="Escape")$("#inChatClose").click();});
+    $("#inChatPrev").onclick=()=>jumpInChat(inChatIdx-1);
+    $("#inChatNext").onclick=()=>jumpInChat(inChatIdx+1);
+    $("#inChatClose").onclick=()=>{bar.remove();
+      $$("#msgWrap .search-hit").forEach(el=>el.classList.remove("search-hit"))};
+  }
+  $("#inChatQ").focus();$("#inChatQ").select();
+}
+function jumpInChat(i){
+  if(!inChatHits.length)return;
+  inChatIdx=((i%inChatHits.length)+inChatHits.length)%inChatHits.length;
+  const m=inChatHits[inChatIdx];
+  $("#inChatCount").textContent=`${inChatIdx+1} / ${inChatHits.length}`;
+  /* 命中在未渲染區先展開 */
+  const pos=state.chat.messages.indexOf(m);
+  const need=state.chat.messages.length-pos;
+  if(need>state.msgShown){state.msgShown=need;renderMessages(true)}
+  $$("#msgWrap .search-hit").forEach(el=>el.classList.remove("search-hit"));
   const el=document.querySelector(`[data-msg="${m.id}"]`);
-  if(el){el.scrollIntoView({behavior:"smooth",block:"center"});
-    el.style.background="var(--accent-soft)";setTimeout(()=>el.style.background="",1600)}
+  if(el){el.classList.add("search-hit");
+    el.scrollIntoView({behavior:"smooth",block:"center"})}
 }
 /* mobile head / drawer */
 $("#drawerBtn").innerHTML=icon("menu");
@@ -3487,6 +3859,7 @@ async function loadStatus(){
       `安裝 Pi 並在 Settings &gt; General 檢查路徑，或跑 <code>meowse doctor</code>。`;
   }else banner.style.display="none";
   applyI18n();
+  renderStatusLine();
   renderNav();
   /* v0.11 PWA：service worker 只快取 UI 殼（API 不快取）；加到主畫面提示 */
   if("serviceWorker" in navigator){

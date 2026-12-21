@@ -53,6 +53,8 @@ pub struct App {
     subagent_sessions: Mutex<pi::SessionPool>,
     /// v0.7 最近通知（供 UI/Activity 查核 error 是否真跳通知）
     recent_notifications: Mutex<Vec<Value>>,
+    /// v0.14 通知合併/去重：key（source|title 或 toast message）-> (首次時間, 次數)
+    notify_seen: Mutex<HashMap<String, (i64, i64)>>,
     /// v0.7 桌面常駐共享狀態（main 啟動匣後 attach；待核准數寫入 pending）
     desktop_shared: Mutex<Option<Arc<desktop::DesktopShared>>>,
     /// v0.8 citations：web_search/web_fetch 收集的來源（chatId -> sources），
@@ -82,6 +84,12 @@ pub struct App {
     workflow_running: Mutex<Vec<String>>,
     /// v0.12 OAuth 進行中流程狀態（server -> 說明）
     oauth_pending: Mutex<HashMap<String, String>>,
+    /// v0.14 服務啟動時間（/api/health 與狀態聚合 uptime）
+    started_at: i64,
+    /// v0.14 上次推送的狀態列 headline key（kind+label，變化才 SSE/通知）
+    last_headline_key: Mutex<String>,
+    /// v0.16 搜尋索引預熱中（首次搜尋進度提示）
+    search_warming: std::sync::atomic::AtomicBool,
 }
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -119,6 +127,7 @@ impl App {
             api_base: Mutex::new(String::new()),
             subagent_sessions: Mutex::new(pi::SessionPool::default_limits()),
             recent_notifications: Mutex::new(Vec::new()),
+            notify_seen: Mutex::new(HashMap::new()),
             desktop_shared: Mutex::new(None),
             pending_citations: Mutex::new(HashMap::new()),
             hook_pending: Mutex::new(HashMap::new()),
@@ -135,7 +144,22 @@ impl App {
             browser_lease: Mutex::new(None),
             workflow_running: Mutex::new(Vec::new()),
             oauth_pending: Mutex::new(HashMap::new()),
+            started_at: util::now_ms(),
+            last_headline_key: Mutex::new(String::new()),
+            search_warming: std::sync::atomic::AtomicBool::new(true),
         });
+        // v0.14 消費 supervisor 事件（崩潰重啟/熔斷/更新回退）進
+        // Activity/Inbox + 通知；確認待確認更新（新版版本吻合才算成功）
+        app.recover_interrupted_work();
+        app.consume_service_events();
+        // v0.16 背景預熱搜尋索引，首次搜尋不卡；完成前 /api/search 標 indexing
+        {
+            let app2 = app.clone();
+            std::thread::spawn(move || {
+                app2.store.lock().unwrap_or_else(|e| e.into_inner()).warm_search_index();
+                app2.search_warming.store(false, std::sync::atomic::Ordering::SeqCst);
+            });
+        }
         app.ensure_self_improve_schedule();
         app.check_missed_schedules();
         app.refresh_models_async();
@@ -148,7 +172,7 @@ impl App {
     fn refresh_models_async(self: &Arc<Self>) {
         if self.demo {
             // DEMO 模式提供假模型清單，明確標示 fake
-            *self.models.lock().unwrap() = vec![
+            *self.models.lock().unwrap_or_else(|e| e.into_inner()) = vec![
                 json!({"provider":"demo","id":"demo-opus-5.5","name":"DEMO Opus 5.5（假）"}),
                 json!({"provider":"demo","id":"demo-sonnet-5.5","name":"DEMO Sonnet 5.5（假）"}),
             ];
@@ -156,14 +180,14 @@ impl App {
         }
         let app = self.clone();
         std::thread::spawn(move || {
-            let path = app.pi_info.lock().unwrap().path.clone();
+            let path = app.pi_info.lock().unwrap_or_else(|e| e.into_inner()).path.clone();
             match pi::probe_models(&path, &app.home) {
                 Ok(models) => {
-                    *app.models.lock().unwrap() = models;
-                    *app.models_error.lock().unwrap() = String::new();
+                    *app.models.lock().unwrap_or_else(|e| e.into_inner()) = models;
+                    *app.models_error.lock().unwrap_or_else(|e| e.into_inner()) = String::new();
                 }
                 Err(e) => {
-                    *app.models_error.lock().unwrap() = e;
+                    *app.models_error.lock().unwrap_or_else(|e| e.into_inner()) = e;
                 }
             }
         });
@@ -171,14 +195,53 @@ impl App {
 
     fn broadcast(&self, chat_id: &str, v: Value) {
         if v["type"].as_str() == Some("notify") {
-            let mut notes = self.recent_notifications.lock().unwrap();
-            notes.insert(0, json!({"ts": util::now_ms(),
-                "message": v["message"].clone(),
-                "level": v["level"].as_str().unwrap_or("info")}));
-            notes.truncate(50);
+            // v0.14 toast 合併/去重：同訊息 30 秒內只跳一次，歷史計數
+            // 合併（失敗類訊息 5 分鐘窗，避免洗版）；歷史帶類別/等級/
+            // chatId 供 Activity 查核與點擊直達
+            let message = v["message"].as_str().unwrap_or("").to_string();
+            let category = v["category"].as_str().unwrap_or("system").to_string();
+            let level = crate::v14::notify_level(&category, &category, &message);
+            let window = crate::v14::coalesce_window_ms(level, &message);
+            let now = util::now_ms();
+            let key = format!("toast|{}", message);
+            let duplicate = {
+                let mut seen = self.notify_seen.lock().unwrap_or_else(|e| e.into_inner());
+                match seen.get_mut(&key) {
+                    Some((first, count)) if now - *first < window => {
+                        *count += 1;
+                        true
+                    }
+                    _ => {
+                        seen.insert(key, (now, 1));
+                        false
+                    }
+                }
+            };
+            {
+                let mut notes = self.recent_notifications.lock().unwrap_or_else(|e| e.into_inner());
+                if duplicate {
+                    if let Some(n) = notes.iter_mut().find(|n| n["message"] == message) {
+                        let c = n["count"].as_i64().unwrap_or(1) + 1;
+                        n["count"] = json!(c);
+                        n["ts"] = json!(now);
+                    }
+                } else {
+                    notes.insert(0, json!({"ts": now,
+                        "message": message,
+                        "level": v["level"].as_str().unwrap_or("info"),
+                        "category": category,
+                        "notifyLevel": level,
+                        "chatId": v["chatId"].as_str().unwrap_or(chat_id),
+                        "count": 1}));
+                    notes.truncate(50);
+                }
+            }
+            if duplicate {
+                return; // 已合併，不再跳 toast
+            }
         }
         let s = v.to_string();
-        let mut subs = self.subs.lock().unwrap();
+        let mut subs = self.subs.lock().unwrap_or_else(|e| e.into_inner());
         subs.retain(|(cid, tx)| {
             if cid == "*" || cid == chat_id {
                 tx.send(s.clone()).is_ok()
@@ -189,8 +252,8 @@ impl App {
     }
 
     fn routing(&self) -> Value {
-        let models = self.models.lock().unwrap().clone();
-        let cfg = self.store.lock().unwrap().db.config.clone();
+        let models = self.models.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let cfg = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.clone();
         let pick = |pattern: &str| -> Value {
             match util::match_model(&models, pattern) {
                 Some((i, reason)) => {
@@ -216,9 +279,9 @@ impl App {
             "fast" => (false, "使用者手動選 fast".to_string()),
             _ => util::classify(text),
         };
-        let cfg = self.store.lock().unwrap().db.config.clone();
+        let cfg = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.clone();
         let pattern = if deep { &cfg.deep_pattern } else { &cfg.fast_pattern };
-        let models = self.models.lock().unwrap().clone();
+        let models = self.models.lock().unwrap_or_else(|e| e.into_inner()).clone();
         match util::match_model(&models, pattern) {
             Some((i, mreason)) => {
                 let m = &models[i];
@@ -235,7 +298,7 @@ impl App {
 
 
     pub fn set_api_base(&self, base: String) {
-        *self.api_base.lock().unwrap() = base;
+        *self.api_base.lock().unwrap_or_else(|e| e.into_inner()) = base;
     }
 
     /// v0.7 main 啟動桌面常駐後 attach：待核准數同步進匣 tooltip/選單，
@@ -245,16 +308,356 @@ impl App {
             desktop::load_settings(&self.home).proactive_paused,
             std::sync::atomic::Ordering::SeqCst,
         );
-        *self.desktop_shared.lock().unwrap() = Some(shared);
+        *self.desktop_shared.lock().unwrap_or_else(|e| e.into_inner()) = Some(shared);
         self.sync_desktop_pending();
     }
 
     /// 待核准數寫入 DesktopShared.pending（匣顯示）；未 attach 時 no-op。
     fn sync_desktop_pending(&self) {
-        let n = self.pending_helps.lock().unwrap().len();
-        if let Some(shared) = self.desktop_shared.lock().unwrap().as_ref() {
+        let n = self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).len();
+        if let Some(shared) = self.desktop_shared.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             shared.pending.store(n, std::sync::atomic::Ordering::SeqCst);
             shared.write_status_file();
+        }
+        self.publish_status();
+    }
+
+    /// v0.14 服務狀態聚合（/api/status 的 service 段 + 狀態列 headline）：
+    /// 服務/supervisor/健康/版本/更新/核准數/子代理/排程/巡邏一次給齊。
+    fn service_status_json(&self) -> Value {
+        let (subagents_running, unread, schedules, save_error) = {
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                store.db.subagents.iter().filter(|s| s.status == "running").count(),
+                store.db.inbox.iter().filter(|i| !i.read).count(),
+                store.db.schedules.clone(),
+                store.last_save_error(),
+            )
+        };
+        let running_ids = self.sched_running.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut schedules_running = 0usize;
+        let mut patrol_running = false;
+        for id in &running_ids {
+            if let Some(s) = schedules.iter().find(|s| &s.id == id) {
+                if schedule_category(s) == "patrol" {
+                    patrol_running = true;
+                } else {
+                    schedules_running += 1;
+                }
+            } else {
+                schedules_running += 1;
+            }
+        }
+        let supervisor = crate::v14::load_supervisor_state(&self.home);
+        let supervised = crate::v14::is_supervised();
+        // 子程序活著時服務就是 running；supervisor 狀態檔的 backoff/
+        // circuit-open 只會在子程序不在時出現，但若狀態檔顯示那些狀態
+        // 且子程序 pid 不是我們，誠實呈現（例如剛被拉起、狀態未更新）。
+        let service_state = match &supervisor {
+            Some(s) if (s.state == "circuit-open" || s.state == "stopped")
+                && s.child_pid != std::process::id() => s.state.clone(),
+            Some(s) if (s.state == "backoff" || s.state == "restarting")
+                && s.child_pid != std::process::id()
+                && util::now_ms() - s.updated_at < 120_000 => s.state.clone(),
+            _ => "running".to_string(),
+        };
+        let update = self.update_status_json();
+        // v0.15 降級狀態（A-10）：DEMO/vault 鎖定/自動備份密碼失效/MCP 錯誤
+        let mut degraded: Vec<String> = Vec::new();
+        if self.demo { degraded.push("DEMO 模式（非真 Pi）".into()); }
+        if crate::v12::vault_exists(&self.home)
+            && self.vault.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+            degraded.push("憑證庫未解鎖".into());
+        }
+        {
+            let v11 = crate::v11::load_v11_settings(&self.home);
+            if v11.backup.auto_enabled
+                && self.backup_passphrase.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+                degraded.push("自動備份密碼未設定（重啟後需重輸）".into());
+            }
+        }
+        for name in self.mcp.degraded_servers() {
+            degraded.push(format!("MCP {} 連線錯誤", name));
+        }
+        let pending_approvals = self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).len();
+        let inputs = crate::v14::StatusInputs {
+            pending_approvals,
+            service_state: service_state.clone(),
+            supervised,
+            update_available: update["updateAvailable"].as_bool().unwrap_or(false),
+            update_latest: update["lastLatest"].as_str().unwrap_or("").to_string(),
+            update_downloaded: update["downloaded"].as_bool().unwrap_or(false),
+            pending_restart: update["pendingRestart"].as_bool().unwrap_or(false),
+            subagents_running,
+            schedules_running,
+            patrol_running,
+            chats_running: self.streams.lock().unwrap_or_else(|e| e.into_inner()).values()
+                .filter(|b| b.running).count(),
+        };
+        json!({
+            "state": service_state,
+            "supervised": supervised,
+            "supervisor": crate::v14::supervisor_json(&self.home),
+            "health": {
+                "ok": true,
+                "version": VERSION,
+                "startedAt": self.started_at,
+                "uptimeMs": (util::now_ms() - self.started_at).max(0),
+                "demo": self.demo,
+                "piFound": self.pi_info.lock().unwrap_or_else(|e| e.into_inner()).found,
+            },
+            "version": VERSION,
+            "update": update,
+            "pendingApprovals": pending_approvals,
+            "subagentsRunning": subagents_running,
+            "chatsRunning": inputs.chats_running,
+            "schedulesRunning": schedules_running,
+            "patrolRunning": patrol_running,
+            "unreadInbox": unread,
+            "saveError": save_error.clone().unwrap_or_default(),
+            "degraded": degraded,
+            "headline": match &save_error {
+                // v0.15 寫入失敗是最高優先警示（磁碟滿等），不假裝正常
+                Some(e) => json!({"kind":"save-error","label":"⚠️ 資料寫入失敗",
+                    "detail": format!("最近一次存檔未落盤：{}。請檢查磁碟空間/權限，修復前新資料可能遺失。", e)}),
+                None if !degraded.is_empty()
+                    && crate::v14::headline(&inputs)["kind"] == "idle" => json!({
+                    "kind":"degraded","label":format!("⚠️ {}", degraded[0]),
+                    "detail": degraded.join("；")}),
+                None => crate::v14::headline(&inputs),
+            },
+        })
+    }
+
+    /// v0.14 狀態變化推送：headline 變化才 SSE 廣播 {type:"status"} 並同步
+    /// 匣 tooltip；重要變化（重啟中/離線/有新版等）另送桌面+ntfy 通知
+    /// （免打擾/總開關由 desktop_notify 既有閘門處理，核准不重複通知）。
+    fn publish_status(&self) {
+        let service = self.service_status_json();
+        let headline = &service["headline"];
+        let key = format!("{}:{}", headline["kind"].as_str().unwrap_or(""),
+            headline["label"].as_str().unwrap_or(""));
+        let (changed, first) = {
+            let mut last = self.last_headline_key.lock().unwrap_or_else(|e| e.into_inner());
+            if *last == key {
+                (false, false)
+            } else {
+                let first = last.is_empty();
+                *last = key;
+                (true, first)
+            }
+        };
+        if let Some(shared) = self.desktop_shared.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            shared.set_status_line(headline["label"].as_str().unwrap_or("").to_string());
+        }
+        if !changed {
+            return;
+        }
+        self.broadcast("*", json!({"type": "status", "service": service.clone()}));
+        let kind = headline["kind"].as_str().unwrap_or("");
+        if !first && crate::v14::headline_is_important(kind) {
+            self.desktop_notify(
+                headline["label"].as_str().unwrap_or("Meowse 狀態變化"),
+                headline["detail"].as_str().unwrap_or(""),
+                NotifyKind::Info, false, "service");
+        }
+    }
+
+    /// v0.14 權限事件整合：Always allow 建立/撤銷、逐項權限變更進
+    /// Activity（呼叫端已寫）＋通知（permissionNotifications 可關；
+    /// 免打擾/總開關由 desktop_notify 閘門處理）。
+    fn permission_event_notify(&self, title: &str, body: &str) {
+        let enabled = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.permission_notifications;
+        if enabled {
+            self.desktop_notify(title, body, NotifyKind::Info, false, "permissions");
+        }
+        self.publish_status();
+    }
+
+    /// v0.15 中斷回復：重啟後 workflow/子代理不卡 running、核准卡不消失。
+    /// 子代理/workflow run 標 interrupted（可由使用者重跑）；上次未決的
+    /// 核准卡（pending-helps.json 持久化）標過期、寫核准歷史、進 Inbox。
+    fn recover_interrupted_work(&self) {
+        let mut notes: Vec<(String, String)> = Vec::new();
+        {
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut changed = false;
+            for sa in store.db.subagents.iter_mut() {
+                if sa.status == "running" {
+                    sa.status = "interrupted".into();
+                    sa.finished_at = Some(util::now_ms());
+                    if sa.result.is_empty() {
+                        sa.result = "服務重啟時中斷，未完成。可重新派工。".into();
+                    }
+                    notes.push((
+                        "子代理因重啟中斷".into(),
+                        format!("任務「{}」在服務重啟時中斷，已標 interrupted，可重新派工。", sa.task),
+                    ));
+                    changed = true;
+                }
+            }
+            // 未決核准卡過期
+            let helps_path = self.home.join("pending-helps.json");
+            if let Ok(text) = std::fs::read_to_string(&helps_path) {
+                if let Ok(list) = serde_json::from_str::<Vec<Value>>(&text) {
+                    for h in &list {
+                        let title = h["title"].as_str().unwrap_or("核准").to_string();
+                        let message = h["message"].as_str().unwrap_or("").to_string();
+                        store.record_approval(
+                            &title, &message, "interrupted",
+                            h["source"].as_str().unwrap_or(""),
+                            h["scope"].as_str().unwrap_or(""),
+                            h["chatId"].as_str().unwrap_or(""),
+                        );
+                        notes.push((
+                            "核准卡因重啟過期".into(),
+                            format!("「{}」在服務重啟時尚未決定，已標過期並記入核准歷史；需要時請重新觸發。", title),
+                        ));
+                        changed = true;
+                    }
+                }
+                let _ = std::fs::remove_file(&helps_path);
+            }
+            for (title, body) in &notes {
+                store.log_activity("interrupted-recovery", title);
+                store.db.inbox.insert(0, InboxItem {
+                    id: util::new_id("inbox"),
+                    title: title.clone(),
+                    body: body.clone(),
+                    source: "interrupted-recovery".into(),
+                    read: false,
+                    ts: util::now_ms(),
+                });
+            }
+            if changed {
+                store.save();
+            }
+        }
+        // workflow runs
+        let mut wf = crate::v12::load_workflows(&self.home);
+        let mut wf_changed = false;
+        for run in wf.runs.iter_mut() {
+            if run.status == "running" || run.status == "waiting-approval" {
+                run.status = "interrupted".into();
+                run.finished_at = Some(util::now_ms());
+                for (_, st) in run.step_states.iter_mut() {
+                    if st["status"].as_str() == Some("running") {
+                        st["status"] = json!("interrupted");
+                        st["error"] = json!("服務重啟時中斷");
+                    }
+                }
+                notes.push((
+                    "Workflow 因重啟中斷".into(),
+                    format!("「{}」在服務重啟時中斷，已標 interrupted，可重新執行。", run.name),
+                ));
+                wf_changed = true;
+            }
+        }
+        if wf_changed {
+            let _ = crate::v12::save_workflows(&self.home, &wf);
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            for (title, body) in notes.iter().skip(notes.len().saturating_sub(1)) {
+                let _ = (title, body);
+            }
+            store.log_activity("interrupted-recovery", "Workflow 中斷回復");
+            store.save();
+        }
+        for (title, body) in &notes {
+            self.desktop_notify(title, body, NotifyKind::Info, false, "interrupted-recovery");
+        }
+    }
+
+    /// v0.15 未決核准卡持久化（重啟回復用；決策後移除）
+    fn persist_pending_helps(&self) {
+        let list: Vec<Value> = self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+        let path = self.home.join("pending-helps.json");
+        if list.is_empty() {
+            let _ = std::fs::remove_file(&path);
+        } else if let Ok(text) = serde_json::to_string(&list) {
+            let _ = util::atomic_write(&path, text.as_bytes());
+        }
+    }
+
+    /// v0.14 啟動時消費 supervisor 事件佇列 + 確認待確認更新。
+    /// 重啟後狀態回復沿用既有機制（check_missed_schedules 的 missed/
+    /// 中斷 run、草稿持久化），這裡只負責事件落地與通知。
+    fn consume_service_events(self: &Arc<Self>) {
+        // v0.15 A-4 更新確認延後到健康：pending.to == 目前版本只代表
+        // 新版啟動了，不代表健康。存活滿健康期（預設 60 秒，與
+        // supervisor healthy_ms 對齊）才清除 pending 並確認；健康期內
+        // 崩潰 pending 還在，supervisor 仍可回退舊版。
+        // 降版相容性明說：回退 binary 不回退資料，新版寫入的新欄位
+        // 舊版以 serde default 忽略，可能遺失新版期間的部分狀態。
+        if let Some(p) = crate::v14::load_pending_update(&self.home) {
+            if p.to_version == VERSION {
+                let app = self.clone();
+                std::thread::spawn(move || {
+                    let healthy_ms: u64 = std::env::var("MEOWSE_UPDATE_HEALTHY_MS")
+                        .ok().and_then(|v| v.parse().ok()).unwrap_or(60_000);
+                    std::thread::sleep(Duration::from_millis(healthy_ms));
+                    // 期間若 pending 已被回退流程處理，不重複確認
+                    match crate::v14::load_pending_update(&app.home) {
+                        Some(cur) if cur.to_version == VERSION => {}
+                        _ => return,
+                    }
+                    crate::v14::clear_pending_update(&app.home);
+                    let mut s = crate::v10::load_update_settings(&app.home);
+                    s.last_applied_version = p.to_version.clone();
+                    if s.downloaded_version == p.to_version {
+                        s.downloaded_version = String::new();
+                        s.downloaded_at = 0;
+                    }
+                    s.last_error = String::new();
+                    let _ = crate::v10::save_update_settings(&app.home, &s);
+                    let title = format!("Meowse 已更新到 v{}", p.to_version);
+                    let body = format!(
+                        "新版 v{} 已存活滿健康期並確認（舊版 v{}，備份 {}）。",
+                        p.to_version, p.from_version, p.backup_path);
+                    {
+                        let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
+                        store.log_activity("update-confirmed", &title);
+                        store.db.inbox.insert(0, InboxItem {
+                            id: util::new_id("inbox"),
+                            title: title.clone(), body: body.clone(),
+                            source: "update-confirmed".into(),
+                            read: false, ts: util::now_ms(),
+                        });
+                        store.save();
+                    }
+                    app.desktop_notify(&title, &body, NotifyKind::Info, false, "service");
+                    app.publish_status();
+                });
+            }
+            // attempted 且版本回到 from：supervisor 已回退並留事件，不重複
+            // 未 attempted 且版本 == from：已套用待重啟，保留 pending
+        }
+        let events = crate::v14::take_service_events(&self.home);
+        if events.is_empty() {
+            return;
+        }
+        let mut notes: Vec<(String, String)> = Vec::new();
+        {
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            for ev in &events {
+                let title = ev["title"].as_str().unwrap_or("服務事件").to_string();
+                let body = ev["body"].as_str().unwrap_or("").to_string();
+                let kind = ev["kind"].as_str().unwrap_or("service").to_string();
+                store.log_activity(&kind, &title);
+                store.db.inbox.insert(0, InboxItem {
+                    id: util::new_id("inbox"),
+                    title: title.clone(),
+                    body: body.clone(),
+                    source: kind,
+                    read: false,
+                    ts: ev["ts"].as_i64().unwrap_or_else(util::now_ms),
+                });
+                notes.push((title, body));
+            }
+            store.save();
+        }
+        for (title, body) in notes {
+            // 已落 Inbox，通知被抑制時不重複落 Inbox
+            self.desktop_notify(&title, &body, NotifyKind::Info, false, "service");
         }
     }
 
@@ -274,13 +677,19 @@ impl App {
                 }
             }
         };
-        let (quiet_hours, offset) = {
-            let store = self.store.lock().unwrap();
+        let (quiet_hours, offset, notifications_on) = {
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             (
                 store.db.config.quiet_hours.clone(),
                 crate::v11::offset_at(&store.db.config.timezone_name, util::now_ms()).0,
+                store.db.config.notifications,
             )
         };
+        // v0.14 通知總開關同時管 ntfy（先前只管桌面通知）；服務/更新/
+        // 權限事件歸入 schedule 事件類，既有 ntfy 事件設定直接生效
+        if !notifications_on {
+            return;
+        }
         let in_quiet = in_quiet_hours(&quiet_hours, util::now_ms(), offset);
         if let Err(reason) = crate::v11::ntfy_should_send(&settings.ntfy, event, in_quiet) {
             // 未啟用/免打擾是正常狀態，不吵；只在啟用但設定錯誤時記錄
@@ -323,16 +732,69 @@ impl App {
 
     fn desktop_notify(&self, title: &str, body: &str, kind: NotifyKind,
                       inbox_on_miss: bool, source: &str) -> String {
+        // v0.14 精巧通知：逐類開關＋合併去重。關閉/合併時不打擾
+        // （桌面/ntfy 都停），但 inbox_on_miss 仍落地累積可查；
+        // quiet 類（巡邏/Feed/Ideas）本來就不走這裡打擾，路由表見
+        // v14::notify_channels。免打擾由 desktop::notify 與 ntfy 閘門
+        // 處理（interrupt 核准繞免打擾、尊重總開關）。
+        let category = crate::v14::notify_category(source);
+        let level = crate::v14::notify_level(category, source, title);
+        let category_enabled = {
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            store.db.config.notify_categories.get(category).copied().unwrap_or(true)
+                && (category != "system"
+                    || source != "permissions"
+                    || store.db.config.permission_notifications)
+        };
+        let now = util::now_ms();
+        let window = crate::v14::coalesce_window_ms(level, title);
+        let key = format!("{}|{}", source, title);
+        let coalesced_count = {
+            let mut seen = self.notify_seen.lock().unwrap_or_else(|e| e.into_inner());
+            match seen.get_mut(&key) {
+                Some((first, count)) if now - *first < window => {
+                    *count += 1;
+                    Some(*count)
+                }
+                _ => {
+                    seen.insert(key, (now, 1));
+                    None
+                }
+            }
+        };
+        if !category_enabled || coalesced_count.is_some() {
+            let desc = if !category_enabled {
+                format!("通知類別「{}」已關閉，只累積 Inbox/徽章", category)
+            } else {
+                format!("同類通知已合併（窗內第 {} 次，不重複打擾）",
+                    coalesced_count.unwrap_or(1))
+            };
+            if inbox_on_miss {
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                store.db.inbox.insert(0, InboxItem {
+                    id: util::new_id("inbox"),
+                    title: title.to_string(),
+                    body: format!("{}\n\n（{}）", body, desc),
+                    source: source.split(':').next().unwrap_or(source).to_string(),
+                    read: false, ts: now,
+                });
+                store.save();
+                drop(store);
+                self.broadcast("*", json!({"type":"inbox"}));
+            }
+            return desc;
+        }
         self.ntfy_dispatch(title, body, kind, source);
         let outcome = desktop::notify(&self.home, title, body, kind);
         let desc = outcome.describe();
         if inbox_on_miss && !matches!(outcome, NotifyOutcome::Delivered(_)) {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.db.inbox.insert(0, InboxItem {
                 id: util::new_id("inbox"),
                 title: title.to_string(),
                 body: format!("{}\n\n（{}）", body, desc),
-                source: source.to_string(), read: false, ts: util::now_ms(),
+                source: source.split(':').next().unwrap_or(source).to_string(),
+                read: false, ts: util::now_ms(),
             });
             store.save();
             drop(store);
@@ -343,7 +805,7 @@ impl App {
 
     fn pi_envs(&self, chat_id: &str, background: bool) -> Vec<(String, String)> {
         vec![
-            ("MEOWSE_API".into(), self.api_base.lock().unwrap().clone()),
+            ("MEOWSE_API".into(), self.api_base.lock().unwrap_or_else(|e| e.into_inner()).clone()),
             ("MEOWSE_TOKEN".into(), self.token.clone()),
             ("MEOWSE_CHAT_ID".into(), chat_id.to_string()),
             ("MEOWSE_BACKGROUND".into(), if background { "1".into() } else { "0".into() }),
@@ -352,7 +814,7 @@ impl App {
 
     /// system prompt + MCP / 瀏覽器使用說明
     fn prompt_with_mcp(&self) -> String {
-        let mut prompt = self.store.lock().unwrap().system_prompt();
+        let mut prompt = self.store.lock().unwrap_or_else(|e| e.into_inner()).system_prompt();
         if let Ok((servers, _)) = self.mcp.servers() {
             let enabled: Vec<&str> = servers
                 .iter()
@@ -405,9 +867,9 @@ impl App {
                        options: Option<Vec<&str>>,
                        scope: Option<(&str, &str)>, source: &str) -> String {
         if let Some((scope_key, _label)) = scope {
-            let granted = self.store.lock().unwrap().has_always_allow(scope_key);
+            let granted = self.store.lock().unwrap_or_else(|e| e.into_inner()).has_always_allow(scope_key);
             if granted {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.record_approval(title, message, "allow", "always-allow",
                     scope_key, chat_id);
                 store.save();
@@ -416,7 +878,7 @@ impl App {
         }
         let help_id = util::new_id("help");
         let (tx, rx) = std::sync::mpsc::channel::<String>();
-        self.gated_waiters.lock().unwrap().insert(help_id.clone(), tx);
+        self.gated_waiters.lock().unwrap_or_else(|e| e.into_inner()).insert(help_id.clone(), tx);
         let (method, opts) = match &options {
             Some(o) => ("select", o.iter().map(|x| json!(x)).collect::<Vec<_>>()),
             None => ("confirm", vec![]),
@@ -431,20 +893,63 @@ impl App {
             }).unwrap_or_default(),
             "source": source,
         });
-        self.pending_helps.lock().unwrap().insert(help_id.clone(), help.clone());
+        self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).insert(help_id.clone(), help.clone());
+        self.persist_pending_helps();
         self.sync_desktop_pending();
         self.broadcast(
             if chat_id.is_empty() { "*" } else { chat_id },
             json!({"type":"help","chatId":chat_id,"help":help}),
         );
-        self.broadcast("*", json!({"type":"notify","message": title, "level":"warning"}));
+        self.broadcast("*", json!({"type":"notify","message": title, "level":"warning",
+            "category":"approval","chatId":chat_id}));
         // 核准卡建立 → 原生通知；被抑制/不可用時落 Inbox（不漏掉需要人出手的事）
-        self.desktop_notify(title, message, NotifyKind::Approval, true, "approval");
+        // source 帶 help_id：不同核准卡不互相合併去重
+        self.desktop_notify(title, message, NotifyKind::Approval, true,
+            &format!("approval:{}", help_id));
         self.telegram_send_approval(&help_id, title, message);
-        let answer = rx.recv_timeout(Duration::from_secs(600))
-            .unwrap_or_else(|_| "timeout".into());
-        self.gated_waiters.lock().unwrap().remove(&help_id);
-        self.pending_helps.lock().unwrap().remove(&help_id);
+        // v0.14 核准逾時提醒節奏：等 2 分鐘提醒一次、5 分鐘再提醒，
+        // 10 分鐘逾時自動 deny（提醒走 interrupt 管道，免打擾仍送；
+        // 環境變數可縮短供測試）
+        let remind_ms: u64 = std::env::var("MEOWSE_APPROVAL_REMIND_MS")
+            .ok().and_then(|v| v.parse().ok()).unwrap_or(120_000);
+        let timeout_ms: u64 = std::env::var("MEOWSE_APPROVAL_TIMEOUT_MS")
+            .ok().and_then(|v| v.parse().ok()).unwrap_or(600_000);
+        let started = std::time::Instant::now();
+        let mut reminders = 0u32;
+        let answer = loop {
+            let elapsed = started.elapsed().as_millis() as u64;
+            if elapsed >= timeout_ms {
+                break "timeout".to_string();
+            }
+            let wait = remind_ms.min(timeout_ms - elapsed).max(1);
+            match rx.recv_timeout(Duration::from_millis(wait)) {
+                Ok(a) => break a,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    let elapsed = started.elapsed().as_millis() as u64;
+                    if elapsed >= timeout_ms {
+                        break "timeout".to_string();
+                    }
+                    reminders += 1;
+                    if reminders <= 2 {
+                        let mins = elapsed / 60_000;
+                        self.broadcast("*", json!({"type":"notify",
+                            "message": format!("🙋 核准還在等你（已等約 {} 分鐘）：{}", mins, title),
+                            "level":"warning","category":"approval","chatId":chat_id}));
+                        self.desktop_notify(
+                            &format!("核准還在等你：{}", title),
+                            &format!("已等待約 {} 分鐘，逾時將自動拒絕。{}", mins, message),
+                            NotifyKind::Approval, false,
+                            &format!("approval-remind:{}:{}", help_id, reminders));
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    break "timeout".to_string();
+                }
+            }
+        };
+        self.gated_waiters.lock().unwrap_or_else(|e| e.into_inner()).remove(&help_id);
+        self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).remove(&help_id);
+        self.persist_pending_helps();
         self.sync_desktop_pending();
         // 核准歷史（select 卡記選項文字；confirm 記 allow/deny/timeout）
         {
@@ -454,7 +959,7 @@ impl App {
                 "timeout" => "timeout",
                 other => other,
             };
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.record_approval(title, message, decision, source,
                 scope.map(|(k, _)| k).unwrap_or(""), chat_id);
             store.save();
@@ -462,17 +967,47 @@ impl App {
         if answer == "timeout" { "deny".into() } else { answer }
     }
 
+    /// v0.14 核准提醒節奏（extension 卡）：2 分鐘、5 分鐘各提醒一次，
+    /// 卡片已被回答就停；最多兩次不洗版（env 可縮短供測試）
+    fn spawn_approval_reminders(self: &Arc<Self>, help_id: &str, title: &str,
+                                message: &str, chat_id: &str) {
+        let app = self.clone();
+        let (hid, title, message, chat_id) = (
+            help_id.to_string(), title.to_string(),
+            message.to_string(), chat_id.to_string());
+        std::thread::spawn(move || {
+            let remind_ms: u64 = std::env::var("MEOWSE_APPROVAL_REMIND_MS")
+                .ok().and_then(|v| v.parse().ok()).unwrap_or(120_000);
+            for round in 1..=2u32 {
+                std::thread::sleep(Duration::from_millis(
+                    if round == 1 { remind_ms } else { remind_ms * 3 / 2 }));
+                if !app.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&hid) {
+                    return;
+                }
+                let mins = remind_ms * round as u64 / 60_000;
+                app.broadcast("*", json!({"type":"notify",
+                    "message": format!("🙋 核准還在等你（已等約 {} 分鐘）：{}", mins, title),
+                    "level":"warning","category":"approval","chatId":chat_id}));
+                app.desktop_notify(
+                    &format!("核准還在等你：{}", title),
+                    &format!("已等待約 {} 分鐘。{}", mins, message),
+                    NotifyKind::Approval, false,
+                    &format!("approval-remind:{}:{}", hid, round));
+            }
+        });
+    }
+
     /// 記錄一筆核准歷史（extension_ui_request 等非 ask_help 路徑用）
     fn record_approval(&self, title: &str, command: &str, decision: &str,
                        source: &str, scope: &str, chat_id: &str) {
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         store.record_approval(title, command, decision, source, scope, chat_id);
         store.save();
     }
 
     /// v0.7 Permissions 逐項權限讀取（connectors/websites/spaces/schedules）
     fn permission_of(&self, group: &str, key: &str) -> String {
-        self.store.lock().unwrap().db.permissions[group][key]
+        self.store.lock().unwrap_or_else(|e| e.into_inner()).db.permissions[group][key]
             .as_str().unwrap_or("").to_string()
     }
     /// v0.7 通用權限閘門：deny 擋、ask 跳核准卡（背景直接擋）、allow/未設定放行
@@ -519,13 +1054,13 @@ impl App {
             "autostart": {"enabled": auto_on, "detail": auto_detail},
             "platform": std::env::consts::OS,
             "sessionType": desktop::session_type(),
-            "pendingApprovals": self.pending_helps.lock().unwrap().len(),
+            "pendingApprovals": self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).len(),
             "v12": {
                 "vaultExists": crate::v12::vault_exists(&self.home),
-                "vaultUnlocked": self.vault.lock().unwrap().is_some(),
-                "locked": *self.idle_locked.lock().unwrap(),
-                "telegramRunning": *self.telegram_running.lock().unwrap(),
-                "imageModels": crate::v12::image_capable_models(&self.models.lock().unwrap()),
+                "vaultUnlocked": self.vault.lock().unwrap_or_else(|e| e.into_inner()).is_some(),
+                "locked": *self.idle_locked.lock().unwrap_or_else(|e| e.into_inner()),
+                "telegramRunning": *self.telegram_running.lock().unwrap_or_else(|e| e.into_inner()),
+                "imageModels": crate::v12::image_capable_models(&self.models.lock().unwrap_or_else(|e| e.into_inner())),
             },
         })
     }
@@ -561,14 +1096,14 @@ impl App {
         }
         if let Some(v) = body["proactivePaused"].as_bool() {
             s.proactive_paused = v;
-            if let Some(shared) = self.desktop_shared.lock().unwrap().as_ref() {
+            if let Some(shared) = self.desktop_shared.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                 shared.paused.store(v, std::sync::atomic::Ordering::SeqCst);
                 shared.write_status_file();
             }
         }
         desktop::save_settings(&self.home, &s)?;
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.log_activity("desktop", "更新桌面常駐設定");
             store.save();
         }
@@ -601,7 +1136,7 @@ impl App {
         };
         let chat_id = body["chatId"].as_str().unwrap_or("").to_string();
         if !chat_id.is_empty() {
-            let exists = self.store.lock().unwrap().db.chats.iter().any(|c| c.id == chat_id);
+            let exists = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.chats.iter().any(|c| c.id == chat_id);
             if !exists {
                 return Err(format!("chatId「{}」不存在，語音未存入", chat_id));
             }
@@ -654,7 +1189,7 @@ impl App {
             "transcriptStatus": transcript_status});
         let mut message_id = String::new();
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             if !chat_id.is_empty() {
                 if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
                     message_id = util::new_id("msg");
@@ -690,7 +1225,7 @@ impl App {
                     &settings,
                     &app.home.join(&rel2),
                 );
-                let mut store = app.store.lock().unwrap();
+                let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat2) {
                     if let Some(m) = chat.messages.iter_mut().find(|m| m.id == msg2) {
                         match &result {
@@ -736,7 +1271,7 @@ impl App {
     }
 
     fn browser_permissions_json(&self) -> Value {
-        let cfg = self.store.lock().unwrap().db.config.clone();
+        let cfg = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.clone();
         json!({"visit": cfg.browser_visit, "download": cfg.browser_download,
                "upload": cfg.browser_upload, "credentialFill": cfg.browser_credential_fill})
     }
@@ -746,7 +1281,7 @@ impl App {
         let nested = body.get("browserPermissions").cloned().unwrap_or(json!({}));
         let pick2 = |keys: &[&str]| pick(keys).or_else(||
             keys.iter().find_map(|k| nested.get(*k).and_then(|v| v.as_str())));
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let cfg = &mut store.db.config;
         for (val, slot, name, allowed) in [
             (pick2(&["visit", "browserVisit"]), &mut cfg.browser_visit, "造訪網站", vec!["allow", "ask", "deny"]),
@@ -805,7 +1340,7 @@ impl App {
         if !manual && !download_approved && download_perm != "allow" {
             if background {
                 let removed = remove_downloads(self);
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.db.inbox.insert(0, InboxItem {
                     id: util::new_id("inbox"),
                     title: "背景下載已被移除（Ask 未核准）".into(),
@@ -858,7 +1393,7 @@ impl App {
         if !manual {
             let owner = if chat_id.is_empty() { "background".to_string() } else { chat_id.to_string() };
             let now = util::now_ms();
-            let mut lease = self.browser_lease.lock().unwrap();
+            let mut lease = self.browser_lease.lock().unwrap_or_else(|e| e.into_inner());
             match crate::v12::lease_acquire(&lease, &owner, now, 300_000) {
                 Ok(new_lease) => *lease = Some(new_lease),
                 Err(e) => return Err(BrowserError::denied(e)),
@@ -877,7 +1412,7 @@ impl App {
             None => (String::new(), "allow".to_string()),
         };
         // v0.7 Settings>Browser 四權限真生效（造訪/下載/上傳/填憑證）
-        let bp = self.store.lock().unwrap().db.config.clone();
+        let bp = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.clone();
         let websites_perm = if host.is_empty() { String::new() }
             else { self.permission_of("websites", &host) };
         // 造訪有效權限：任一 deny 硬擋；逐站 allow 覆寫全域 ask；其餘 ask 跳卡
@@ -1043,9 +1578,15 @@ impl App {
                 "允許這次" => {}
                 "永遠允許此網站" => {
                     let _ = self.browser.set_permission(&host, Some("allow"));
-                    let mut store = self.store.lock().unwrap();
-                    store.grant_always_allow(&scope, "browser-visit");
-                    store.save();
+                    {
+                        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                        store.grant_always_allow(&scope, "browser-visit");
+                        store.log_activity("approval",
+                            &format!("建立 Always allow：{}", crate::v09::scope_description(&scope)));
+                        store.save();
+                    }
+                    self.permission_event_notify("建立 Always allow",
+                        &crate::v09::scope_description(&scope));
                 }
                 _ => {
                     return Err(BrowserError::denied(format!(
@@ -1147,7 +1688,7 @@ impl App {
     ) -> Result<Value, McpError> {
         // v0.5 Settings>Permissions 逐 connector deny 實際攔截
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             if store.db.permissions["connectors"][server].as_str() == Some("deny") {
                 return Err(McpError { kind: "denied".into(),
                     message: format!("Connector「{}」在 Permissions 設定為 Deny，已阻擋", server),
@@ -1252,7 +1793,7 @@ impl App {
     /// connector deny/ask + capability 權限
     pub fn mcp_capability_gated(self: &Arc<Self>, server:&str, op:&str, chat_id:&str, background:bool) -> Result<crate::mcp::ServerCfg, McpError> {
         {
-            let store=self.store.lock().unwrap();
+            let store=self.store.lock().unwrap_or_else(|e| e.into_inner());
             if store.db.permissions["connectors"][server].as_str()==Some("deny") {
                 return Err(McpError{kind:"denied".into(),message:format!("Connector「{}」在 Permissions 設定為 Deny，已阻擋",server),hint:"到 Settings > Permissions 調整。".into()});
             }
@@ -1272,7 +1813,7 @@ impl App {
     }
 
     fn ensure_session(self: &Arc<Self>, chat_id: &str) -> Result<Arc<Session>, String> {
-        if let Some(s) = self.sessions.lock().unwrap().get(chat_id) {
+        if let Some(s) = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(chat_id) {
             return Ok(s.clone());
         }
         let app = self.clone();
@@ -1281,7 +1822,7 @@ impl App {
         let session = if self.demo {
             Session::spawn_demo(cb, self.help_waiters.clone())
         } else {
-            let path = self.pi_info.lock().unwrap().path.clone();
+            let path = self.pi_info.lock().unwrap_or_else(|e| e.into_inner()).path.clone();
             let prompt = self.prompt_with_mcp();
             Session::spawn_pi_env(&path, &self.home, &prompt, cb, &self.pi_envs(chat_id, false))?
         };
@@ -1290,23 +1831,23 @@ impl App {
             .lock()
             .unwrap()
             .insert(chat_id.to_string(), session.clone());
-        let sig = self.store.lock().unwrap().memory_signature();
-        self.session_sigs.lock().unwrap().insert(chat_id.to_string(), sig);
+        let sig = self.store.lock().unwrap_or_else(|e| e.into_inner()).memory_signature();
+        self.session_sigs.lock().unwrap_or_else(|e| e.into_inner()).insert(chat_id.to_string(), sig);
         Ok(session)
     }
 
     /// v0.6 session 記憶刷新：記憶檔 mtime 變更且非執行中 → 殺掉舊 session，
     /// 下一則訊息以新 system prompt 重啟（明示通知使用者）。
     fn refresh_session_if_memory_changed(&self, chat_id: &str) -> bool {
-        let running = self.streams.lock().unwrap().get(chat_id).map(|b| b.running).unwrap_or(false);
+        let running = self.streams.lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).map(|b| b.running).unwrap_or(false);
         if running { return false; }
-        let current = self.store.lock().unwrap().memory_signature();
-        let old = self.session_sigs.lock().unwrap().get(chat_id).cloned();
+        let current = self.store.lock().unwrap_or_else(|e| e.into_inner()).memory_signature();
+        let old = self.session_sigs.lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).cloned();
         if let Some(old) = old {
             if old != current {
-                if let Some(sess) = self.sessions.lock().unwrap().remove(chat_id) { sess.kill(); }
-                self.session_sigs.lock().unwrap().remove(chat_id);
-                let mut store = self.store.lock().unwrap();
+                if let Some(sess) = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(chat_id) { sess.kill(); }
+                self.session_sigs.lock().unwrap_or_else(|e| e.into_inner()).remove(chat_id);
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.log_activity("memory", "記憶已更新，session 將於下一則訊息重啟重新注入");
                 store.save();
                 drop(store);
@@ -1321,7 +1862,7 @@ impl App {
     /// v0.7 session 重啟（記憶刷新/程式重啟）上下文重放：最近訊息摘要前置到 prompt，
     /// 使用者訊息本身不改寫；新 session 不再丟失 Pi 上下文。
     fn context_replay_block(&self, chat_id: &str, exclude_last_text: &str) -> String {
-        let store = self.store.lock().unwrap();
+        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let Some(chat) = store.db.chats.iter().find(|c| c.id == chat_id) else {
             return String::new();
         };
@@ -1346,7 +1887,7 @@ impl App {
         let ty = ev.get("type").and_then(|t| t.as_str()).unwrap_or("").to_string();
         match ty.as_str() {
             "agent_start" => {
-                let mut streams = self.streams.lock().unwrap();
+                let mut streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
                 let buf = streams.entry(chat_id.to_string()).or_default();
                 buf.running = true;
                 buf.gen += 1;
@@ -1393,7 +1934,7 @@ impl App {
                 } else {
                     "done"
                 };
-                let mut streams = self.streams.lock().unwrap();
+                let mut streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
                 let buf = streams.entry(chat_id.to_string()).or_default();
                 if ty == "tool_execution_start" {
                     buf.steps.push(Step { name: name.clone(), detail: detail.clone(), status: status.into() });
@@ -1427,21 +1968,21 @@ impl App {
                         .unwrap_or_default();
                     let hid = ev.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
                     let granted = method == "confirm" && !scope.is_empty()
-                        && self.store.lock().unwrap().has_always_allow(&scope);
+                        && self.store.lock().unwrap_or_else(|e| e.into_inner()).has_always_allow(&scope);
                     if granted {
                         self.record_approval(&title, &message, "allow",
                             "always-allow", &scope, chat_id);
                         let resp = json!({"type":"extension_ui_response",
                             "id": hid, "confirmed": true});
-                        if let Some(tx) = self.help_waiters.lock().unwrap().remove(&hid) {
+                        if let Some(tx) = self.help_waiters.lock().unwrap_or_else(|e| e.into_inner()).remove(&hid) {
                             let _ = tx.send(resp);
-                        } else if let Some(sess) = self.sessions.lock().unwrap().get(chat_id) {
+                        } else if let Some(sess) = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(chat_id) {
                             let _ = sess.help_response(resp);
                         }
                         return;
                     }
                     if !hid.is_empty() {
-                        self.pending_helps.lock().unwrap().insert(hid.clone(), json!({
+                        self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).insert(hid.clone(), json!({
                             "id": hid, "chatId": chat_id, "method": method,
                             "title": title, "message": message,
                             "options": ev.get("options").cloned().unwrap_or(json!([])),
@@ -1451,9 +1992,11 @@ impl App {
                                 else { crate::v09::scope_description(&scope) },
                             "source": "pi-extension",
                         }));
+                        self.persist_pending_helps();
                         self.sync_desktop_pending();
                         self.desktop_notify(&title, &message,
-                            NotifyKind::Approval, true, "approval");
+                            NotifyKind::Approval, true, &format!("approval:{}", hid));
+                        self.spawn_approval_reminders(&hid, &title, &message, chat_id);
                     }
                     self.broadcast(
                         chat_id,
@@ -1480,7 +2023,7 @@ impl App {
             "message_end" => {
                 if let Some(msg) = ev.get("message") {
                     if msg.get("role").and_then(|r| r.as_str()) == Some("assistant") {
-                        let mut streams = self.streams.lock().unwrap();
+                        let mut streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
                         let buf = streams.entry(chat_id.to_string()).or_default();
                         if let Some(usage) = msg.get("usage") {
                             buf.usage = Some(usage.clone());
@@ -1537,13 +2080,13 @@ impl App {
             }
             "agent_end" => {
                 // agent_settled 才是真正結束；若舊版 Pi 沒發 settled，延遲後兜底 finalize
-                let gen = self.streams.lock().unwrap().get(chat_id).map(|b| b.gen).unwrap_or(0);
+                let gen = self.streams.lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).map(|b| b.gen).unwrap_or(0);
                 let app = self.clone();
                 let cid = chat_id.to_string();
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_millis(1500));
                     let should = {
-                        let streams = app.streams.lock().unwrap();
+                        let streams = app.streams.lock().unwrap_or_else(|e| e.into_inner());
                         streams
                             .get(&cid)
                             .map(|b| b.running && b.gen == gen && b.queue_pending == 0)
@@ -1556,7 +2099,7 @@ impl App {
             }
             "agent_settled" => self.finalize(chat_id),
             "_session_closed" => {
-                self.sessions.lock().unwrap().remove(chat_id);
+                self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(chat_id);
                 let running = self
                     .streams
                     .lock()
@@ -1578,7 +2121,7 @@ impl App {
 
     fn finalize(&self, chat_id: &str) {
         let buf = {
-            let mut streams = self.streams.lock().unwrap();
+            let mut streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
             match streams.get_mut(chat_id) {
                 Some(b) if b.running => {
                     let taken = StreamBuf {
@@ -1613,7 +2156,7 @@ impl App {
         };
         attach_citations(&mut msg, citations);
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(usage) = &buf.usage {
                 store.add_usage_model(usage, &buf.model);
             }
@@ -1625,6 +2168,7 @@ impl App {
         }
         self.broadcast(chat_id, json!({"type":"done","chatId":chat_id,"message":msg.clone()}));
         self.broadcast(chat_id, json!({"type":"running","chatId":chat_id,"running":false}));
+        self.publish_status();
         self.telegram_reply_if_linked(chat_id, &msg.text);
     }
 
@@ -1675,15 +2219,15 @@ impl App {
                         if delta.get("type").and_then(|t| t.as_str()) == Some("text_delta") {
                             if let Some(t) = delta.get("delta").and_then(|d| d.as_str()) {
                                 let total = {
-                                    let mut c = c2.lock().unwrap();
+                                    let mut c = c2.lock().unwrap_or_else(|e| e.into_inner());
                                     c.text.push_str(t);
                                     c.text.len()
                                 };
                                 if let (Some(sid), Some(app)) = (&progress_sid, progress_app.upgrade()) {
-                                    let mut sent = progress_sent.lock().unwrap();
+                                    let mut sent = progress_sent.lock().unwrap_or_else(|e| e.into_inner());
                                     if total - *sent >= 400 {
                                         *sent = total;
-                                        let tail: String = c2.lock().unwrap().text
+                                        let tail: String = c2.lock().unwrap_or_else(|e| e.into_inner()).text
                                             .chars().rev().take(500).collect::<String>()
                                             .chars().rev().collect();
                                         app.report_subagent_progress(sid, &tail);
@@ -1698,7 +2242,7 @@ impl App {
                         app.report_subagent_progress(sid, &format!("執行工具 {}…",
                             ev.get("toolName").and_then(|t| t.as_str()).unwrap_or("tool")));
                     }
-                    c2.lock().unwrap().steps.push(Step {
+                    c2.lock().unwrap_or_else(|e| e.into_inner()).steps.push(Step {
                         name: ev.get("toolName").and_then(|t| t.as_str()).unwrap_or("tool").into(),
                         detail: ev.get("args").map(|a| a.to_string().chars().take(300).collect()).unwrap_or_default(),
                         status: "running".into(),
@@ -1706,7 +2250,7 @@ impl App {
                 }
                 "tool_execution_end" => {
                     let name = ev.get("toolName").and_then(|t| t.as_str()).unwrap_or("tool");
-                    let mut c = c2.lock().unwrap();
+                    let mut c = c2.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(s) = c.steps.iter_mut().rev().find(|s| s.name == name && s.status == "running") {
                         s.status = if ev.get("isError").and_then(|e| e.as_bool()) == Some(true) {
                             "error".into()
@@ -1718,11 +2262,11 @@ impl App {
                 "extension_ui_request" => {
                     let method = ev.get("method").and_then(|m| m.as_str()).unwrap_or("");
                     if ["select", "confirm", "input", "editor"].contains(&method) {
-                        c2.lock().unwrap().notes.push(format!(
+                        c2.lock().unwrap_or_else(|e| e.into_inner()).notes.push(format!(
                             "背景任務遇到核准/決策（{}），已自動取消以免卡住，請在主對話手動處理。",
                             ev.get("title").and_then(|t| t.as_str()).unwrap_or(method)
                         ));
-                        if let Some(session) = h2.lock().unwrap().as_ref() {
+                        if let Some(session) = h2.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                             let _ = session.help_response(json!({
                                 "type":"extension_ui_response",
                                 "id": ev.get("id").cloned().unwrap_or(json!("")),
@@ -1736,13 +2280,13 @@ impl App {
                         if msg.get("role").and_then(|r| r.as_str()) == Some("assistant") {
                             if let Some(usage) = msg.get("usage") {
                                 // usage 由呼叫端在完成後統一記帳（見下方）
-                                c2.lock().unwrap().notes.push(format!("__usage__{}", usage));
+                                c2.lock().unwrap_or_else(|e| e.into_inner()).notes.push(format!("__usage__{}", usage));
                             }
                         }
                     }
                 }
                 "error" | "extension_error" => {
-                    c2.lock().unwrap().error = ev.get("error")
+                    c2.lock().unwrap_or_else(|e| e.into_inner()).error = ev.get("error")
                         .and_then(|e| e.as_str()).unwrap_or("agent 執行錯誤").to_string();
                 }
                 "agent_settled" | "_session_closed" => {
@@ -1761,7 +2305,7 @@ impl App {
         let session = if self.demo {
             Arc::new(Session::spawn_demo(cb, self.help_waiters.clone()))
         } else {
-            let path = self.pi_info.lock().unwrap().path.clone();
+            let path = self.pi_info.lock().unwrap_or_else(|e| e.into_inner()).path.clone();
             let prompt = self.prompt_with_mcp();
             Arc::new(Session::spawn_pi_env(
                 &path,
@@ -1771,16 +2315,16 @@ impl App {
                 &self.pi_envs(chat_id, background),
             )?)
         };
-        *holder.lock().unwrap() = Some(session.clone());
+        *holder.lock().unwrap_or_else(|e| e.into_inner()) = Some(session.clone());
         if let Some(sid) = subagent_id {
-            self.subagent_sessions.lock().unwrap()
+            self.subagent_sessions.lock().unwrap_or_else(|e| e.into_inner())
                 .insert(sid.to_string(), session.clone());
             // spawn 與 Stop 競態：註冊前已被停止就立刻 kill 自己
-            let stopped = self.store.lock().unwrap().db.subagents.iter()
+            let stopped = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.subagents.iter()
                 .any(|x| x.id == sid && x.status == "stopped");
             if stopped {
                 session.kill();
-                self.subagent_sessions.lock().unwrap().remove(sid);
+                self.subagent_sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(sid);
                 return Err("子代理已被使用者停止".into());
             }
         }
@@ -1788,24 +2332,24 @@ impl App {
         if !provider.is_empty() && !self.demo {
             let _ = session.set_model(&provider, &model_id);
         }
-        let thinking = self.store.lock().unwrap().db.config.thinking.clone();
+        let thinking = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.thinking.clone();
         let _ = session.set_thinking(&thinking);
         if let Err(e) = session.prompt(task, &[], "prompt") {
             if let Some(sid) = subagent_id {
-                self.subagent_sessions.lock().unwrap().remove(sid);
+                self.subagent_sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(sid);
             }
             session.kill();
             return Err(e);
         }
         let result = done_rx.recv_timeout(Duration::from_secs(900));
         if let Some(sid) = subagent_id {
-            self.subagent_sessions.lock().unwrap().remove(sid);
+            self.subagent_sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(sid);
         }
         session.kill();
         if result.is_err() {
             return Err("背景任務逾時（15 分鐘）".into());
         }
-        let c = collect.lock().unwrap();
+        let c = collect.lock().unwrap_or_else(|e| e.into_inner());
         if !c.error.is_empty() {
             return Err(c.error.clone());
         }
@@ -1813,7 +2357,7 @@ impl App {
         for note in &c.notes {
             if let Some(u) = note.strip_prefix("__usage__") {
                 if let Ok(usage) = serde_json::from_str::<Value>(u) {
-                    let mut store = self.store.lock().unwrap();
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     store.add_usage_model(&usage, &model_id);
                     store.save();
                 }
@@ -1832,9 +2376,9 @@ impl App {
     /// 執行中走 follow-up 佇列；閒置直接 prompt 並標 running。
     pub fn wake_chat(self: &Arc<Self>, chat_id: &str, prompt: &str) -> Result<String, String> {
         if chat_id.is_empty() { return Err("wake_chat 需要 chatId".into()); }
-        let exists = self.store.lock().unwrap().db.chats.iter().any(|c| c.id == chat_id);
+        let exists = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.chats.iter().any(|c| c.id == chat_id);
         if !exists { return Err(format!("對話「{}」不存在，無法喚醒", chat_id)); }
-        let running = self.streams.lock().unwrap()
+        let running = self.streams.lock().unwrap_or_else(|e| e.into_inner())
             .get(chat_id).map(|b| b.running).unwrap_or(false);
         let session = self.ensure_session(chat_id)?;
         if running {
@@ -1842,17 +2386,18 @@ impl App {
             return Ok("follow-up".into());
         }
         {
-            let mut streams = self.streams.lock().unwrap();
+            let mut streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
             let buf = streams.entry(chat_id.to_string()).or_default();
             buf.running = true;
             buf.text.clear();
             buf.steps.clear();
         }
         self.broadcast(chat_id, json!({"type":"running","chatId":chat_id,"running":true}));
+        self.publish_status();
         match session.prompt(prompt, &[], "prompt") {
             Ok(()) => Ok("prompt".into()),
             Err(e) => {
-                self.streams.lock().unwrap()
+                self.streams.lock().unwrap_or_else(|e| e.into_inner())
                     .entry(chat_id.to_string()).or_default().running = false;
                 Err(e)
             }
@@ -1869,7 +2414,7 @@ impl App {
                           context: String) -> Result<String, String> {
         let id = util::new_id("sub");
         let chat_context = if chat_id.is_empty() { String::new() } else {
-            let store = self.store.lock().unwrap();
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.db.chats.iter().find(|c| c.id == chat_id).map(|c| {
                 c.messages.iter().rev().take(6).rev()
                     .map(|m| format!("{}: {}", m.role, m.text.chars().take(300).collect::<String>()))
@@ -1879,7 +2424,7 @@ impl App {
         let full_context = [context.trim().to_string(), chat_context]
             .into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n");
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let running = store.db.subagents.iter().filter(|x| x.status == "running").count();
             if running >= 4 {
                 return Err(format!("已有 {} 個子代理執行中（上限 4），等它們完成或先 Stop 再派新的", running));
@@ -1914,7 +2459,7 @@ impl App {
             };
             let mut delivered = false;
             {
-                let mut store = app.store.lock().unwrap();
+                let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
                 // 真 Stop 競態：已停止就不覆寫狀態、不進 Inbox、不誤通知
                 let already_stopped = store.db.subagents.iter()
                     .any(|x| x.id == sid && x.status == "stopped");
@@ -1961,11 +2506,13 @@ impl App {
             }
             if delivered {
                 app.broadcast("*", json!({"type":"inbox"}));
+                app.publish_status();
                 app.broadcast(&chat_id, json!({"type":"subagent","subagent":{"id":sid,"status":status}}));
                 app.broadcast("*", json!({"type":"notify",
                     "message": format!("子代理{}：{}", if status == "done" { "完成" } else { "失敗" },
                         task.chars().take(40).collect::<String>()),
-                    "level": if status == "done" { "info" } else { "error" }}));
+                    "level": if status == "done" { "info" } else { "error" },
+                    "category":"schedule","chatId":chat_id}));
                 if !chat_id.is_empty() {
                     app.broadcast(&chat_id, json!({"type":"reload","chatId":chat_id}));
                     // v0.9 handoff 喚醒主 agent 彙整續作（可跳卡：主 agent
@@ -1976,13 +2523,13 @@ impl App {
                         task, result.chars().take(6000).collect::<String>());
                     match app.wake_chat(&chat_id, &wake_prompt) {
                         Ok(how) => {
-                            let mut store = app.store.lock().unwrap();
+                            let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
                             store.log_activity("subagent",
                                 &format!("子代理 handoff 已喚醒主 agent（{}）", how));
                             store.save();
                         }
                         Err(e) => {
-                            let mut store = app.store.lock().unwrap();
+                            let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
                             store.db.inbox.insert(0, InboxItem {
                                 id: util::new_id("inbox"),
                                 title: "子代理 handoff 喚醒失敗".into(),
@@ -2002,10 +2549,10 @@ impl App {
 
     /// v0.7 子代理真 Stop：kill Pi 子程序 + 標 stopped（完成路徑不覆寫/不誤通知）
     pub fn stop_subagent(&self, sub_id: &str) -> Value {
-        let session = self.subagent_sessions.lock().unwrap().remove(sub_id);
+        let session = self.subagent_sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(sub_id);
         let killed = session.is_some();
         if let Some(sess) = session { sess.kill(); }
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let mut status = "not_found".to_string();
         if let Some(sa) = store.db.subagents.iter_mut().find(|x| x.id == sub_id) {
             if sa.status == "running" {
@@ -2020,6 +2567,7 @@ impl App {
         }
         store.save();
         drop(store);
+        self.publish_status();
         self.broadcast("*", json!({"type":"subagent","subagent":{"id":sub_id,"status":status}}));
         json!({"ok": status != "not_found", "id": sub_id, "status": status,
                "killed": killed,
@@ -2037,7 +2585,7 @@ impl App {
         let mut late_once: Vec<Schedule> = Vec::new();
         let mut missed_periodic = 0usize;
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let config_zone = store.db.config.timezone_name.clone();
             for s in store.db.schedules.iter_mut() {
                 if !s.enabled { continue; }
@@ -2077,7 +2625,9 @@ impl App {
     pub fn scheduler_loop(self: Arc<Self>) {
         loop {
             std::thread::sleep(Duration::from_secs(15));
-            { let _ = self.sessions.lock().unwrap().reap_idle(util::now_ms()); }
+            // v0.14 狀態列定期校準（排程/巡邏/子代理起訖、更新狀態變化）
+            self.publish_status();
+            { let _ = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).reap_idle(util::now_ms()); }
             let now = util::now_ms();
             // v0.7 匣「暫停主動」旗標（desktop.json proactivePaused）：暫停時
             // 不跑安靜回顧，主動類排程在 execute_schedule_opts 被 gate 跳過；
@@ -2086,7 +2636,7 @@ impl App {
             // v0.6 對話安靜後回顧（閒置 >4h、非免打擾、每日上限依 frequency）
             if !proactive_paused {
                 let due = {
-                    let mut store = self.store.lock().unwrap();
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     match store.quiet_review_due(now) {
                         Ok(()) => { store.mark_quiet_review(now); store.save(); true }
                         Err(_) => false,
@@ -2102,7 +2652,7 @@ impl App {
             self.maybe_daily_update_check(now);
             // v0.11 時區 offset 同步（DST 換季後舊路徑的 date_key/免打擾跟上）
             {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let current = crate::v11::offset_at(&store.db.config.timezone_name, now).0;
                 if store.db.config.timezone_offset_minutes != current {
                     store.db.config.timezone_offset_minutes = current;
@@ -2114,9 +2664,9 @@ impl App {
             // v0.8 event hooks：file:/proc:/net: + window:/debounce: 前綴
             // （時間窗外不觸發也不更新基準；去抖動等狀態穩定才觸發）
             {
-                let offset = self.store.lock().unwrap().db.config.timezone_offset_minutes;
+                let offset = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.timezone_offset_minutes;
                 let hooks: Vec<Schedule> = {
-                    let store = self.store.lock().unwrap();
+                    let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     store.db.schedules.iter()
                         .filter(|x| x.enabled && x.kind == "hook").cloned().collect()
                 };
@@ -2134,7 +2684,7 @@ impl App {
                     if state.is_empty() { continue; }
                     if sch.hook_state.is_empty() {
                         // 首次只建基準，不觸發
-                        let mut store = self.store.lock().unwrap();
+                        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(x) = store.db.schedules.iter_mut().find(|x| x.id == sch.id) {
                             x.hook_state = state;
                         }
@@ -2147,18 +2697,18 @@ impl App {
                     }
                     if !hook_should_fire(&parsed.inner, &sch.hook_state, &state) {
                         // 非目標轉換（如 proc 啟動、net 斷線）：更新基準不觸發
-                        let mut store = self.store.lock().unwrap();
+                        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(x) = store.db.schedules.iter_mut().find(|x| x.id == sch.id) {
                             x.hook_state = state;
                         }
                         store.save();
-                        self.hook_pending.lock().unwrap().remove(&sch.id);
+                        self.hook_pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&sch.id);
                         continue;
                     }
                     // 去抖動：狀態需穩定 debounce 秒才觸發；抖動中重置計時
                     let debounce_ms = parsed.debounce_secs as i64 * 1000;
                     let ready = {
-                        let mut pending = self.hook_pending.lock().unwrap();
+                        let mut pending = self.hook_pending.lock().unwrap_or_else(|e| e.into_inner());
                         let entry = pending.entry(sch.id.clone())
                             .or_insert_with(|| (state.clone(), now, 0));
                         if entry.0 != state {
@@ -2169,13 +2719,13 @@ impl App {
                     };
                     if !ready { continue; }
                     {
-                        let mut pending = self.hook_pending.lock().unwrap();
+                        let mut pending = self.hook_pending.lock().unwrap_or_else(|e| e.into_inner());
                         let e = pending.entry(sch.id.clone())
                             .or_insert_with(|| (state.clone(), now, 0));
                         e.0 = state.clone();
                         e.2 = now;
                     }
-                    let mut store = self.store.lock().unwrap();
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(x) = store.db.schedules.iter_mut().find(|x| x.id == sch.id) {
                         x.hook_state = state;
                         x.last_run = Some(now);
@@ -2190,7 +2740,7 @@ impl App {
                 }
             }
             let due: Vec<Schedule> = {
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store
                     .db
                     .schedules
@@ -2202,7 +2752,7 @@ impl App {
             let concurrency_cap = crate::v12::load_v12_settings(&self.home).schedule_concurrency.max(1);
             for sched in due {
                 {
-                    let mut running = self.sched_running.lock().unwrap();
+                    let mut running = self.sched_running.lock().unwrap_or_else(|e| e.into_inner());
                     if running.contains(&sched.id) {
                         continue;
                     }
@@ -2214,7 +2764,7 @@ impl App {
                 }
                 // 先推進 next_run，避免重複觸發
                 {
-                    let mut store = self.store.lock().unwrap();
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     let config_zone = store.db.config.timezone_name.clone();
                     if let Some(s) = store.db.schedules.iter_mut().find(|s| s.id == sched.id) {
                         s.last_run = Some(now);
@@ -2231,7 +2781,7 @@ impl App {
                 let app = self.clone();
                 std::thread::spawn(move || {
                     app.execute_schedule_opts(&sched, false, false);
-                    app.sched_running.lock().unwrap().retain(|x| x != &sched.id);
+                    app.sched_running.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| x != &sched.id);
                 });
             }
         }
@@ -2257,7 +2807,7 @@ impl App {
         // 提醒手動執行，手動點擊即核准）；allow/未設定照常
         match self.permission_of("schedules", &sched.id).as_str() {
             "deny" => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 set_blocked_history(&mut store, &sched.id, "permission-deny",
                     "Permissions 設定為 Deny，未執行（解除：到 Settings > Permissions 改為 Allow/Ask，再按解除）");
                 store.log_activity("schedule", &format!("排程「{}」被 Permissions Deny 阻擋", sched.name));
@@ -2269,7 +2819,7 @@ impl App {
                 return;
             }
             "ask" if !manual => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 set_blocked_history(&mut store, &sched.id, "approval",
                     "Permissions 設定為 Ask，未自動執行（解除：在 Activity 按「解除並立即執行」即核准，或改為 Allow）");
                 store.db.inbox.insert(0, InboxItem { id: util::new_id("inbox"),
@@ -2296,7 +2846,7 @@ impl App {
         if !manual && is_proactive_category(&cat)
             && desktop::load_settings(&self.home).proactive_paused
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             set_blocked_history(&mut store, &sched.id, "condition",
                 "主動功能已暫停（系統匣/桌面設定 proactivePaused），未執行（解除：取消暫停主動後按解除）");
             store.log_activity("schedule",
@@ -2306,7 +2856,7 @@ impl App {
         }
         // gate
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             if let Err(reason) = store.proactive_gate(sched, now, manual) {
                 set_blocked_history(&mut store, &sched.id, "condition",
                     &format!("{}（條件成立或改設定後按解除）", reason));
@@ -2319,7 +2869,7 @@ impl App {
         // 巡邏變化偵測：無變化不跑 agent、不通知，只記 Activity
         let mut patrol_diff: Vec<String> = Vec::new();
         if cat == "patrol" {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let snapshot = store.patrol_snapshot();
             patrol_diff = Store::patrol_diff_summary(&store.db.patrol_snapshot.clone(), &snapshot);
             store.db.patrol_snapshot = snapshot;
@@ -2333,7 +2883,7 @@ impl App {
         }
         // 每日萃取：DEMO/無 Pi 誠實跳過
         if cat == "memory-extract" && self.demo {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             set_blocked_history(&mut store, &sched.id, "condition",
                 "DEMO/無 Pi，記憶萃取無法執行（解除：裝好 Pi 後按解除並立即執行）");
             store.log_activity("memory", "每日記憶萃取跳過（DEMO/無 Pi）");
@@ -2342,7 +2892,7 @@ impl App {
         }
         // 組 prompt（topics/brief/taste 真值注入 + 巡邏 diff + 萃取逐字稿）
         let prompt = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let mut p = store.augment_proactive_prompt(sched, &sched.prompt);
             if cat == "patrol" {
                 p.push_str(&format!("\n\n本次巡邏偵測到的變化：{}。只針對變化提醒，不要泛泛而談。",
@@ -2364,7 +2914,7 @@ impl App {
                 }
                 if transcript.trim().is_empty() {
                     drop(store);
-                    let mut store = self.store.lock().unwrap();
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     set_history(&mut store, &sched.id, json!({"ts":now,"status":"skipped","summary":"今日無對話，無可萃取","attempt":0}));
                     store.log_activity("memory", "每日記憶萃取：今日無對話，跳過");
                     store.save();
@@ -2386,7 +2936,7 @@ impl App {
                 match cat.as_str() {
                     "ideas" => {
                         let cards = parse_idea_lines(text);
-                        let mut store = self.store.lock().unwrap();
+                        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                         let existing: Vec<String> = store.db.ideas.iter()
                             .map(|i| i.title.trim().to_lowercase()).collect();
                         let mut added = 0usize;
@@ -2410,11 +2960,11 @@ impl App {
                     "memory-extract" => {
                         let facts = parse_fact_lines(text);
                         let source = {
-                            let store = self.store.lock().unwrap();
+                            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                             store.db.chats.iter().max_by_key(|c| c.updated_at)
                                 .map(|c| c.id.clone()).unwrap_or_default()
                         };
-                        let (added, skipped) = self.store.lock().unwrap()
+                        let (added, skipped) = self.store.lock().unwrap_or_else(|e| e.into_inner())
                             .append_extracted_facts(&facts, &source);
                         (true, format!("{}{}", sched.name, late_tag),
                          format!("記憶萃取完成：新增 {} 條、去重跳過 {} 條（寫入當日筆記 + MEMORY.md，附來源對話 id 與日期）。", added, skipped))
@@ -2442,7 +2992,7 @@ impl App {
         let summary: String = body.chars().take(160).collect();
         let mut landed_inbox = false;
         let should_notify = {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             set_history(&mut store, &sched.id, json!({"ts":util::now_ms(),
                 "status": if ok_run { "done" } else { "failed" },
                 "summary": summary, "attempt": attempts, "late": late}));
@@ -2490,14 +3040,17 @@ impl App {
         }
         // 誠實通知：成功依免打擾/通知開關；失敗 error 一律跳通知（不只 Inbox 靜默，
         // 免打擾也跳；僅 notifications 總開關關閉時不跳）
-        let notifications_on = self.store.lock().unwrap().db.config.notifications;
+        let notifications_on = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.notifications;
         if ok_run && should_notify {
             self.broadcast("*", json!({"type":"notify",
-                "message": format!("排程「{}」已完成{}", sched.name, late_tag), "level":"info"}));
+                "message": format!("排程「{}」已完成{}", sched.name, late_tag), "level":"info",
+                "category": if cat == "patrol" { "patrol" } else { "schedule" },
+                "chatId": sched.chat_id}));
         } else if !ok_run && notifications_on {
             self.broadcast("*", json!({"type":"notify",
                 "message": format!("排程「{}」執行失敗：{}", sched.name,
-                    body.chars().take(120).collect::<String>()), "level":"error"}));
+                    body.chars().take(120).collect::<String>()), "level":"error",
+                "category":"schedule","chatId":sched.chat_id}));
         }
         // v0.7 原生通知：排程結果（巡邏變化用 Patrol 種類，受主動暫停/免打擾
         // 閘門）；被抑制/不可用且結果未落 Inbox 時補落 Inbox，不漏訊息
@@ -2511,13 +3064,13 @@ impl App {
     /// 對話安靜後回顧：背景整理萃取記憶/待跟進，結果只進 Inbox 不吵人；DEMO 誠實跳過
     pub fn run_quiet_review(self: &Arc<Self>) {
         if self.demo {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.log_activity("proactive", "安靜後回顧跳過（DEMO/無 Pi）");
             store.save();
             return;
         }
         let (prompt, source) = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let topics = store.db.config.proactive_topics.trim().to_string();
             let recent: Vec<String> = store.db.chats.iter()
                 .max_by_key(|c| c.updated_at)
@@ -2535,9 +3088,9 @@ impl App {
             Ok((text, _)) => {
                 let facts: Vec<String> = parse_fact_lines(&text).into_iter()
                     .filter_map(|l| l.strip_prefix("事實：").map(|x| x.to_string())).collect();
-                let (added, skipped) = self.store.lock().unwrap()
+                let (added, skipped) = self.store.lock().unwrap_or_else(|e| e.into_inner())
                     .append_extracted_facts(&facts, &source);
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.db.inbox.insert(0, InboxItem { id: util::new_id("inbox"),
                     title: "安靜後回顧".into(),
                     body: format!("{}\n\n（記憶萃取：新增 {} 條、去重跳過 {} 條）", text, added, skipped),
@@ -2548,7 +3101,7 @@ impl App {
                 self.broadcast("*", json!({"type":"inbox"})); // 只亮徽章，不跳通知
             }
             Err(e) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.db.inbox.insert(0, InboxItem { id: util::new_id("inbox"),
                     title: "安靜後回顧執行失敗".into(),
                     body: format!("執行失敗：{}", e),
@@ -2567,7 +3120,7 @@ impl App {
     }
 
     fn status_json(&self) -> Value {
-        let store = self.store.lock().unwrap();
+        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let today = util::date_key(util::now_ms(), store.db.config.timezone_offset_minutes);
         let day = store
             .db
@@ -2582,22 +3135,24 @@ impl App {
         json!({
             "version": VERSION,
             "demo": self.demo,
-            "pi": self.pi_info.lock().unwrap().to_json(),
-            "models": self.models.lock().unwrap().clone(),
-            "modelsError": self.models_error.lock().unwrap().clone(),
+            "pi": self.pi_info.lock().unwrap_or_else(|e| e.into_inner()).to_json(),
+            "models": self.models.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            "modelsError": self.models_error.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             "routing": self.routing(),
             "onboarded": onboarded,
             "home": self.home.display().to_string(),
             "usage": {"todayTokens": day["tokens"], "todayCost": day["cost"], "costKnown": day["costKnown"]},
             "unreadInbox": unread,
-            "identity": self.store.lock().unwrap().identity_json(),
-            "pendingApprovals": self.pending_helps.lock().unwrap().len(),
+            "identity": self.store.lock().unwrap_or_else(|e| e.into_inner()).identity_json(),
+            "pendingApprovals": self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).len(),
+            // v0.14 服務聚合（supervisor/健康/更新/核准/子代理/排程/headline）
+            "service": self.service_status_json(),
             "v12": {
                 "vaultExists": crate::v12::vault_exists(&self.home),
-                "vaultUnlocked": self.vault.lock().unwrap().is_some(),
-                "locked": *self.idle_locked.lock().unwrap(),
-                "telegramRunning": *self.telegram_running.lock().unwrap(),
-                "imageModels": crate::v12::image_capable_models(&self.models.lock().unwrap()),
+                "vaultUnlocked": self.vault.lock().unwrap_or_else(|e| e.into_inner()).is_some(),
+                "locked": *self.idle_locked.lock().unwrap_or_else(|e| e.into_inner()),
+                "telegramRunning": *self.telegram_running.lock().unwrap_or_else(|e| e.into_inner()),
+                "imageModels": crate::v12::image_capable_models(&self.models.lock().unwrap_or_else(|e| e.into_inner())),
             },
         })
     }
@@ -2612,7 +3167,7 @@ impl App {
         if presented.is_empty() {
             return false;
         }
-        let current = self.token_override.lock().unwrap().clone()
+        let current = self.token_override.lock().unwrap_or_else(|e| e.into_inner()).clone()
             .unwrap_or_else(|| self.token.clone());
         if crate::v11::ct_eq(presented.as_bytes(), current.as_bytes()) {
             return true;
@@ -2631,7 +3186,7 @@ impl App {
     /// 授權失敗限流：同 IP 一分鐘內失敗 20 次後暫時拒絕（防區網暴力猜 token）
     fn auth_rate_limited(&self, peer: &str) -> bool {
         let now = util::now_ms();
-        let mut map = self.auth_failures.lock().unwrap();
+        let mut map = self.auth_failures.lock().unwrap_or_else(|e| e.into_inner());
         let entry = map.entry(peer.to_string()).or_insert((0, now));
         if now - entry.1 > 60_000 {
             *entry = (0, now);
@@ -2641,7 +3196,7 @@ impl App {
 
     fn record_auth_failure(&self, peer: &str) {
         let now = util::now_ms();
-        let mut map = self.auth_failures.lock().unwrap();
+        let mut map = self.auth_failures.lock().unwrap_or_else(|e| e.into_inner());
         let entry = map.entry(peer.to_string()).or_insert((0, now));
         if now - entry.1 > 60_000 {
             *entry = (0, now);
@@ -2651,7 +3206,7 @@ impl App {
 
     /// v0.11 啟動區網 listener（0.0.0.0:lan.port，TLS 預設開、無憑證自動自簽）
     pub fn start_lan_server(self: &Arc<Self>) -> Result<Value, String> {
-        if self.lan_stop.lock().unwrap().is_some() {
+        if self.lan_stop.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
             return Ok(self.lan_status_json());
         }
         let settings = crate::v11::load_v11_settings(&self.home);
@@ -2686,9 +3241,9 @@ impl App {
         std::thread::spawn(move || {
             let _ = crate::http::serve_bind("0.0.0.0", port, handler, stop2, tls);
         });
-        *self.lan_stop.lock().unwrap() = Some(stop);
+        *self.lan_stop.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop);
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.log_activity(
                 "lan",
                 &format!(
@@ -2703,9 +3258,9 @@ impl App {
     }
 
     pub fn stop_lan_server(&self) {
-        if let Some(stop) = self.lan_stop.lock().unwrap().take() {
+        if let Some(stop) = self.lan_stop.lock().unwrap_or_else(|e| e.into_inner()).take() {
             stop.store(true, std::sync::atomic::Ordering::SeqCst);
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.log_activity("lan", "區網存取已關閉");
             store.save();
         }
@@ -2713,7 +3268,7 @@ impl App {
 
     pub fn lan_status_json(&self) -> Value {
         let settings = crate::v11::load_v11_settings(&self.home);
-        let running = self.lan_stop.lock().unwrap().is_some();
+        let running = self.lan_stop.lock().unwrap_or_else(|e| e.into_inner()).is_some();
         let scheme = if settings.lan.use_tls { "https" } else { "http" };
         let mut urls: Vec<String> = crate::v11::lan_ipv4_addresses()
             .iter()
@@ -2739,7 +3294,20 @@ impl App {
 
     pub fn handle(self: &Arc<Self>, req: Request) -> Response {
         if req.path == "/api/health" {
-            return Response::json(200, &json!({"ok":true,"version":VERSION}));
+            // v0.14 健康檢查（免 token，僅存活資訊不含資料）：
+            // supervisor/監控腳本可據此判斷服務是否活著與版本
+            let supervisor = crate::v14::load_supervisor_state(&self.home);
+            return Response::json(200, &json!({
+                "ok": true,
+                "version": VERSION,
+                "startedAt": self.started_at,
+                "uptimeMs": (util::now_ms() - self.started_at).max(0),
+                "supervised": crate::v14::is_supervised(),
+                "supervisorState": supervisor.as_ref().map(|s| s.state.clone())
+                    .unwrap_or_else(|| "unknown".into()),
+                "restartCount": supervisor.as_ref().map(|s| s.restart_count).unwrap_or(0),
+                "pendingApprovals": self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).len(),
+            }));
         }
         // v0.11 PWA 殼公開（無資料；所有 API 仍需 token）：
         // service worker 快取殼、manifest/icon 供加到主畫面。
@@ -2748,7 +3316,7 @@ impl App {
                 return Response::html(include_str!("../assets/index.html"));
             }
             ("GET", "/manifest.webmanifest") => {
-                let name = self.store.lock().unwrap().db.config.assistant_name.clone();
+                let name = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.assistant_name.clone();
                 return Response::Bytes {
                     status: 200,
                     content_type: "application/manifest+json; charset=utf-8".into(),
@@ -2793,19 +3361,19 @@ impl App {
             let settings = crate::v12::load_v12_settings(&self.home);
             let now = util::now_ms();
             if settings.security.idle_lock_minutes > 0 && crate::v12::vault_exists(&self.home) {
-                let idle_ms = now - *self.last_activity_at.lock().unwrap();
+                let idle_ms = now - *self.last_activity_at.lock().unwrap_or_else(|e| e.into_inner());
                 if idle_ms > settings.security.idle_lock_minutes as i64 * 60_000 {
-                    *self.idle_locked.lock().unwrap() = true;
+                    *self.idle_locked.lock().unwrap_or_else(|e| e.into_inner()) = true;
                 }
             }
-            if *self.idle_locked.lock().unwrap()
+            if *self.idle_locked.lock().unwrap_or_else(|e| e.into_inner())
                 && req.path != "/api/v12/security/unlock"
                 && req.path != "/api/v12/security/status"
             {
                 return Response::json(423, &json!({"ok": false, "locked": true,
                     "error": "Meowse 已閒置鎖定，請輸入憑證庫主密碼解鎖"}));
             }
-            *self.last_activity_at.lock().unwrap() = now;
+            *self.last_activity_at.lock().unwrap_or_else(|e| e.into_inner()) = now;
         }
         let seg: Vec<&str> = req.path.trim_matches('/').split('/').filter(|s| !s.is_empty()).collect();
         match (req.method.as_str(), seg.as_slice()) {
@@ -2814,10 +3382,20 @@ impl App {
             ("GET", ["api", "events"]) => {
                 let (tx, rx) = crate::http::sse_channel();
                 let chat = req.query.get("chat").cloned().unwrap_or_else(|| "*".into());
-                self.subs.lock().unwrap().push((chat, tx));
+                // v0.14 連上先推一次目前狀態給這個訂閱者（狀態列不必等變化）
+                let _ = tx.send(json!({"type": "status",
+                    "service": self.service_status_json()}).to_string());
+                self.subs.lock().unwrap_or_else(|e| e.into_inner()).push((chat, tx));
                 Response::Sse(rx)
             }
-            _ => self.handle_api(&req, &seg),
+            _ => {
+                let resp = self.handle_api(&req, &seg);
+                // v0.14 變更類請求後校準狀態列（核准/排程/子代理/更新/權限）
+                if req.method != "GET" {
+                    self.publish_status();
+                }
+                resp
+            }
         }
     }
 
@@ -2830,8 +3408,8 @@ impl App {
         match (m, seg) {
             // ---------- 對話 ----------
             ("GET", ["api", "chats"]) => {
-                let store = self.store.lock().unwrap();
-                let streams = self.streams.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                let streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
                 let mut list: Vec<Value> = store
                     .db
                     .chats
@@ -2841,6 +3419,9 @@ impl App {
                                "updatedAt":c.updated_at,"messageCount":c.messages.len(),
                                "pinned":c.pinned,"isMain":c.is_main,"hasDraft":!c.draft.is_empty(),
                                "preview":c.messages.last().map(|m| m.text.chars().take(60).collect::<String>()).unwrap_or_default(),
+                               "unread": if c.last_read_at > 0 {
+                                   c.messages.iter().filter(|m| m.role != "user" && m.ts > c.last_read_at).count()
+                               } else { 0 },
                                "running": streams.get(&c.id).map(|b| b.running).unwrap_or(false)})
                     })
                     .collect();
@@ -2850,10 +3431,19 @@ impl App {
                                             c["updatedAt"].as_i64().unwrap_or(0));
                     key(b).cmp(&key(a))
                 });
-                ok(json!(list))
+                // v0.16 分頁：?limit=&offset= 回 {items,total}；無參數維持陣列相容
+                if let Some(limit) = req.query.get("limit").and_then(|v| v.parse::<usize>().ok()) {
+                    let offset = req.query.get("offset")
+                        .and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+                    let total = list.len();
+                    let items: Vec<Value> = list.into_iter().skip(offset).take(limit).collect();
+                    ok(json!({"items": items, "total": total, "offset": offset, "limit": limit}))
+                } else {
+                    ok(json!(list))
+                }
             }
             ("POST", ["api", "chats"]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let chat = Chat {
                     id: util::new_id("chat"),
                     title: body["title"].as_str().unwrap_or("新對話").to_string(),
@@ -2865,6 +3455,7 @@ impl App {
                     draft: String::new(),
                     pinned: body["pinned"].as_bool().unwrap_or(false),
                     is_main: store.db.chats.is_empty() || body["isMain"].as_bool().unwrap_or(false),
+                    last_read_at: util::now_ms(),
                 };
                 if chat.is_main {
                     for c in store.db.chats.iter_mut() { c.is_main = false; }
@@ -2874,10 +3465,33 @@ impl App {
                 ok(serde_json::to_value(chat).unwrap())
             }
             ("GET", ["api", "chats", id]) => {
-                let store = self.store.lock().unwrap();
+                // v0.14：開啟對話即標已讀（未讀徽章清零）；只在有未讀時寫入
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(c) = store.db.chats.iter_mut().find(|c| &c.id == id) {
+                    // v0.16 只在真有未讀時寫入（大資料下每次開對話全量 diff 很貴）
+                    let last_ts = c.messages.last().map(|m| m.ts).unwrap_or(0);
+                    if c.last_read_at < last_ts {
+                        c.last_read_at = util::now_ms();
+                        store.save();
+                    }
+                }
                 match store.db.chats.iter().find(|c| &c.id == id) {
                     Some(c) => {
                         let mut v = serde_json::to_value(c).unwrap();
+                        // v0.16 訊息分頁：?msgLimit=60&msgBefore=<index>
+                        // 回最新 msgLimit 則（或 msgBefore 之前），附 total/hasMore
+                        if let Some(limit) = req.query.get("msgLimit")
+                            .and_then(|x| x.parse::<usize>().ok()) {
+                            let total = c.messages.len();
+                            let end = req.query.get("msgBefore")
+                                .and_then(|x| x.parse::<usize>().ok())
+                                .unwrap_or(total).min(total);
+                            let start = end.saturating_sub(limit);
+                            v["messages"] = json!(c.messages[start..end]);
+                            v["msgTotal"] = json!(total);
+                            v["msgStart"] = json!(start);
+                            v["msgHasMore"] = json!(start > 0);
+                        }
                         v["running"] = json!(self
                             .streams
                             .lock()
@@ -2891,7 +3505,7 @@ impl App {
                 }
             }
             ("PATCH", ["api", "chats", id]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(c) = store.db.chats.iter_mut().find(|c| &c.id == id) {
                     if let Some(t) = body["title"].as_str() {
                         c.title = t.to_string();
@@ -2919,25 +3533,25 @@ impl App {
                 }
             }
             ("DELETE", ["api", "chats", id]) => {
-                if let Some(s) = self.sessions.lock().unwrap().remove(*id) {
+                if let Some(s) = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(*id) {
                     s.kill();
                 }
-                self.session_sigs.lock().unwrap().remove(*id);
-                let mut store = self.store.lock().unwrap();
+                self.session_sigs.lock().unwrap_or_else(|e| e.into_inner()).remove(*id);
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.db.chats.retain(|c| &c.id != id);
                 store.save();
                 ok(json!({"ok":true}))
             }
             ("POST", ["api", "chats", id, "messages"]) => self.post_message(id, &body),
             ("POST", ["api", "chats", id, "abort"]) => {
-                if let Some(s) = self.sessions.lock().unwrap().get(*id) {
+                if let Some(s) = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(*id) {
                     let _ = s.abort();
                 }
                 ok(json!({"ok":true}))
             }
             ("POST", ["api", "chats", id, "regenerate"]) => {
                 let last_user = {
-                    let store = self.store.lock().unwrap();
+                    let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     store
                         .db
                         .chats
@@ -2955,7 +3569,7 @@ impl App {
                 }
             }
             ("POST", ["api", "chats", id, "compact"]) => {
-                let session = self.sessions.lock().unwrap().get(*id);
+                let session = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(*id);
                 match session {
                     Some(s) => match s.compact() {
                         Ok(resp) => {
@@ -2967,7 +3581,7 @@ impl App {
                                     .and_then(|c| c.get("percent"))
                                     .and_then(|p| p.as_f64())
                                 {
-                                    let mut store = self.store.lock().unwrap();
+                                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                                     if let Some(c) = store.db.chats.iter_mut().find(|c| &c.id == id) {
                                         c.context_percent = pct;
                                     }
@@ -2986,7 +3600,7 @@ impl App {
                 if text.is_empty() {
                     return err("追蹤內容不可為空");
                 }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let item = Tracking {
                     id: util::new_id("track"),
                     title: text.chars().take(60).collect(),
@@ -3012,7 +3626,8 @@ impl App {
                 } else if let Some(v) = body["value"].as_str() {
                     resp["value"] = json!(v);
                 }
-                let pending_help = self.pending_helps.lock().unwrap().remove(help_id);
+                let pending_help = self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).remove(help_id);
+                self.persist_pending_helps();
                 self.sync_desktop_pending();
                 // v0.9 Always allow：卡上有明確 scope 且使用者勾選時建立授權
                 let scope = pending_help.as_ref()
@@ -3021,13 +3636,17 @@ impl App {
                     && body["confirmed"].as_bool() == Some(true)
                     && !scope.is_empty()
                 {
-                    let mut store = self.store.lock().unwrap();
-                    store.grant_always_allow(&scope, "approval-card");
-                    store.log_activity("approval",
-                        &format!("建立 Always allow：{}", crate::v09::scope_description(&scope)));
-                    store.save();
+                    {
+                        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                        store.grant_always_allow(&scope, "approval-card");
+                        store.log_activity("approval",
+                            &format!("建立 Always allow：{}", crate::v09::scope_description(&scope)));
+                        store.save();
+                    }
+                    self.permission_event_notify("建立 Always allow",
+                        &crate::v09::scope_description(&scope));
                 }
-                let is_gated = self.gated_waiters.lock().unwrap().contains_key(help_id);
+                let is_gated = self.gated_waiters.lock().unwrap_or_else(|e| e.into_inner()).contains_key(help_id);
                 if !is_gated {
                     // Pi extension / DEMO 核准卡：歷史在此記錄（gated 卡由
                     // ask_help_scoped 記錄，避免重複）
@@ -3048,7 +3667,7 @@ impl App {
                     }
                 }
                 // v0.3 MCP 核准 waiter 優先
-                if let Some(tx) = self.gated_waiters.lock().unwrap().remove(help_id) {
+                if let Some(tx) = self.gated_waiters.lock().unwrap_or_else(|e| e.into_inner()).remove(help_id) {
                     let answer = if body["cancelled"].as_bool() == Some(true) {
                         "deny".to_string()
                     } else if let Some(v) = body["value"].as_str() {
@@ -3062,11 +3681,11 @@ impl App {
                     return ok(json!({"ok":true}));
                 }
                 // DEMO waiter 優先
-                if let Some(tx) = self.help_waiters.lock().unwrap().remove(help_id) {
+                if let Some(tx) = self.help_waiters.lock().unwrap_or_else(|e| e.into_inner()).remove(help_id) {
                     let _ = tx.send(resp);
                     return ok(json!({"ok":true}));
                 }
-                if let Some(s) = self.sessions.lock().unwrap().get(chat_id) {
+                if let Some(s) = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(chat_id) {
                     match s.help_response(resp) {
                         Ok(()) => ok(json!({"ok":true})),
                         Err(e) => err(&e),
@@ -3078,18 +3697,18 @@ impl App {
 
             // ---------- v0.2 首頁概覽 / 搜尋 / 身分 / 反應 / 草稿 / Doctor ----------
             ("GET", ["api", "overview"]) => {
-                let pending = self.pending_helps.lock().unwrap().len();
-                ok(self.store.lock().unwrap().overview_json(pending))
+                let pending = self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).len();
+                ok(self.store.lock().unwrap_or_else(|e| e.into_inner()).overview_json(pending))
             }
             ("GET", ["api", "search"]) => {
                 let q = req.query.get("q").cloned().unwrap_or_default();
                 let limit = req.query.get("limit").and_then(|v| v.parse::<usize>().ok())
                     .unwrap_or(30).min(100);
-                ok(json!({"query": q, "results": self.store.lock().unwrap().search_chats(&q, limit)}))
+                ok(json!({"query": q, "indexing": self.search_warming.load(std::sync::atomic::Ordering::SeqCst), "results": self.store.lock().unwrap_or_else(|e| e.into_inner()).search_chats(&q, limit)}))
             }
-            ("GET", ["api", "identity"]) => ok(self.store.lock().unwrap().identity_json()),
+            ("GET", ["api", "identity"]) => ok(self.store.lock().unwrap_or_else(|e| e.into_inner()).identity_json()),
             ("PUT", ["api", "identity"]) | ("POST", ["api", "identity"]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 match store.apply_identity(
                     body["assistantName"].as_str(),
                     body["assistantEmoji"].as_str(),
@@ -3102,7 +3721,7 @@ impl App {
             }
             ("POST", ["api", "chats", id, "messages", msg_id, "reaction"]) => {
                 let emoji = body["emoji"].as_str().unwrap_or("");
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 match store.toggle_reaction(id, msg_id, emoji) {
                     Ok(reactions) => {
                         store.save();
@@ -3112,7 +3731,7 @@ impl App {
                 }
             }
             ("PUT", ["api", "chats", id, "draft"]) | ("POST", ["api", "chats", id, "draft"]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(c) = store.db.chats.iter_mut().find(|c| &c.id == id) {
                     c.draft = body["draft"].as_str().unwrap_or("").chars().take(20_000).collect();
                     store.save();
@@ -3120,7 +3739,7 @@ impl App {
                 } else { err("找不到對話") }
             }
             ("POST", ["api", "inbox", "read-all"]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let unread = store.mark_inbox_read(None);
                 store.save();
                 self.broadcast("*", json!({"type":"inbox"}));
@@ -3129,7 +3748,7 @@ impl App {
             ("GET", ["api", "doctor"]) => {
                 // 先取出 store 資料並釋放鎖，避免 routing() 再次 lock 死結
                 let (identity, unread) = {
-                    let store = self.store.lock().unwrap();
+                    let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     (store.identity_json(),
                      store.db.inbox.iter().filter(|i| !i.read).count())
                 };
@@ -3139,16 +3758,16 @@ impl App {
                     "demo": self.demo,
                     "home": self.home.display().to_string(),
                     "homeExists": self.home.exists(),
-                    "pi": self.pi_info.lock().unwrap().to_json(),
-                    "modelsCount": self.models.lock().unwrap().len(),
-                    "modelsError": self.models_error.lock().unwrap().clone(),
+                    "pi": self.pi_info.lock().unwrap_or_else(|e| e.into_inner()).to_json(),
+                    "modelsCount": self.models.lock().unwrap_or_else(|e| e.into_inner()).len(),
+                    "modelsError": self.models_error.lock().unwrap_or_else(|e| e.into_inner()).clone(),
                     "routing": self.routing(),
                     "identity": identity,
                     "approvalExtensionInstalled": ext.exists(),
                     "approvalExtensionPath": ext.display().to_string(),
                     "unreadInbox": unread,
-                    "pendingApprovals": self.pending_helps.lock().unwrap().len(),
-                    "pendingHelps": self.pending_helps.lock().unwrap().values().cloned().collect::<Vec<_>>(),
+                    "pendingApprovals": self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).len(),
+                    "pendingHelps": self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect::<Vec<_>>(),
                     "mcp": self.mcp.doctor_json(false),
                     "mcpExtensionInstalled": util::user_home()
                         .join(".pi/agent/extensions/meowse-mcp.ts").exists(),
@@ -3162,7 +3781,7 @@ impl App {
             }
             ("POST", ["api", "feed", "generate"]) => {
                 // 背景產生一則 Feed（真跑 agent；DEMO 模式為 echo 並在標題標示）
-                let (brief, taste, topics, taste_raw) = { let store=self.store.lock().unwrap();
+                let (brief, taste, topics, taste_raw) = { let store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                     (store.db.config.feed_prompt.clone(),
                      store.db.taste.iter().take(10).map(|t| format!("{}:{}", t["kind"].as_str().unwrap_or(""), t["title"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("；"),
                      store.db.config.proactive_topics.clone(),
@@ -3185,7 +3804,7 @@ impl App {
                             .iter().filter_map(|c| c["url"].as_str().map(|u| u.to_string())).collect();
                         let validation = crate::v12::validate_feed_citations(&body_text, &citation_urls);
                         let citation_note = validation["note"].as_str().unwrap_or("").to_string();
-                        let mut store = app.store.lock().unwrap();
+                        let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
                         let why = feed_why(&brief, &topics, &taste_raw, "手動 Generate");
                         store.db.feed.insert(0, FeedItem {
                             id: util::new_id("feed"), title, body: body_text,
@@ -3222,10 +3841,10 @@ impl App {
             }
             // ---------- 目標 ----------
             ("GET", ["api", "goals"]) => {
-                ok(serde_json::to_value(&self.store.lock().unwrap().db.goals).unwrap())
+                ok(serde_json::to_value(&self.store.lock().unwrap_or_else(|e| e.into_inner()).db.goals).unwrap())
             }
             ("POST", ["api", "goals"]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let new_id = util::new_id("goal");
                 if let Err(e) = validate_goal_parent(&store.db.goals, &new_id,
                     body["parentId"].as_str().unwrap_or("")) {
@@ -3247,7 +3866,7 @@ impl App {
                 ok(serde_json::to_value(goal).unwrap())
             }
             ("PATCH", ["api", "goals", id]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 if !store.db.goals.iter().any(|g| &g.id == id) {
                     return err("找不到目標");
                 }
@@ -3273,14 +3892,14 @@ impl App {
                 } else { err("找不到目標") }
             }
             ("DELETE", ["api", "goals", id]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.db.goals.retain(|g| &g.id != id && g.parent_id != *id);
                 store.db.schedules.retain(|x| x.goal_id != *id);
                 store.save();
                 ok(json!({"ok":true}))
             }
             ("POST", ["api", "goals", id, "log"]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(g) = store.db.goals.iter_mut().find(|g| &g.id == id) {
                     g.logs.push(json!({"ts":util::now_ms(),"text":body["text"].as_str().unwrap_or("")}));
                     store.save();
@@ -3289,14 +3908,14 @@ impl App {
             }
             // ---------- v0.7 Tracking（期限追蹤，獨立於目標） ----------
             ("GET", ["api", "tracking"]) => {
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let now = util::now_ms();
                 ok(json!(store.db.tracking.iter().map(|t| t.to_json(now)).collect::<Vec<_>>()))
             }
             ("POST", ["api", "tracking"]) => {
                 let title = body["title"].as_str().unwrap_or("").trim().to_string();
                 if title.is_empty() { return err("追蹤標題不可為空"); }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let goal_id = body["goalId"].as_str().unwrap_or("").to_string();
                 if !goal_id.is_empty() && !store.db.goals.iter().any(|g| g.id == goal_id) {
                     return err("goalId 指向的目標不存在");
@@ -3319,7 +3938,7 @@ impl App {
                 ok(item.to_json(util::now_ms()))
             }
             ("PATCH", ["api", "tracking", id]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let offset = store.db.config.timezone_offset_minutes;
                 let due = if body.get("dueAt").is_some() {
                     match parse_due_at(&body["dueAt"], offset) {
@@ -3344,7 +3963,7 @@ impl App {
                 } else { err("找不到追蹤事項") }
             }
             ("POST", ["api", "tracking", id, "complete"]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(t) = store.db.tracking.iter_mut().find(|t| &t.id == id) {
                     t.status = "done".into();
                     t.completed_at = Some(util::now_ms());
@@ -3355,7 +3974,7 @@ impl App {
                 } else { err("找不到追蹤事項") }
             }
             ("DELETE", ["api", "tracking", id]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let before = store.db.tracking.len();
                 store.db.tracking.retain(|t| &t.id != id);
                 store.save();
@@ -3364,14 +3983,14 @@ impl App {
             }
             // ---------- 排程 ----------
             ("GET", ["api", "schedules"]) => {
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 ok(json!(store.db.schedules.iter().map(schedule_value).collect::<Vec<_>>()))
             }
             ("POST", ["api", "schedules", id, "unblock"]) => {
                 // v0.8 解除 blocked：記 unblocked 歷史；runNow=true 立即手動執行
                 let run_now = body["runNow"].as_bool().unwrap_or(false);
                 let sched = {
-                    let mut store = self.store.lock().unwrap();
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     let found = store.db.schedules.iter().find(|x| &x.id == id).cloned();
                     if found.is_some() {
                         set_history(&mut store, id, json!({"ts":util::now_ms(),
@@ -3397,7 +4016,7 @@ impl App {
                 let name = body["name"].as_str().unwrap_or("");
                 match schedule_template(name) {
                     Some((title, prompt, kind, expr, target, mode, cat)) => {
-                        let mut store = self.store.lock().unwrap();
+                        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                         if store.db.schedules.iter().any(|s| s.name == title) {
                             return err("此範本排程已存在");
                         }
@@ -3430,7 +4049,7 @@ impl App {
                     && body["prompt"].as_str().unwrap_or("").trim().is_empty() {
                     return err("排程需要名稱與要做的事（prompt）");
                 }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let tz = body["timezone"].as_str().unwrap_or("").trim().to_string();
                 let zone = if tz.is_empty() {
                     store.db.config.timezone_name.clone()
@@ -3468,7 +4087,7 @@ impl App {
                 ok(serde_json::to_value(sched).unwrap())
             }
             ("PATCH", ["api", "schedules", id]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let config_zone = store.db.config.timezone_name.clone();
                 if let Some(s) = store.db.schedules.iter_mut().find(|s| &s.id == id) {
                     if let Some(v) = body["name"].as_str() { s.name = v.into(); }
@@ -3491,7 +4110,7 @@ impl App {
                 } else { err("找不到排程") }
             }
             ("DELETE", ["api", "schedules", id]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.db.schedules.retain(|s| &s.id != id);
                 store.save();
                 ok(json!({"ok":true}))
@@ -3512,7 +4131,7 @@ impl App {
                             return err("此排程在 Permissions 設定為 Deny，未執行（到 Settings > Permissions 調整）");
                         }
                         {
-                            let mut running = self.sched_running.lock().unwrap();
+                            let mut running = self.sched_running.lock().unwrap_or_else(|e| e.into_inner());
                             if running.contains(&s.id) {
                                 return err("此排程正在執行中，請等它完成");
                             }
@@ -3522,7 +4141,7 @@ impl App {
                         let sid = s.id.clone();
                         std::thread::spawn(move || {
                             app.execute_schedule_opts(&s, false, true);
-                            app.sched_running.lock().unwrap().retain(|x| x != &sid);
+                            app.sched_running.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| x != &sid);
                         });
                         ok(json!({"ok":true,"message":"已在背景執行，完成後進 Feed/Inbox"}))
                     }
@@ -3530,9 +4149,9 @@ impl App {
                 }
             }
             // ---------- Feed / Ideas / Inbox ----------
-            ("GET", ["api", "feed"]) => ok(serde_json::to_value(&self.store.lock().unwrap().db.feed).unwrap()),
+            ("GET", ["api", "feed"]) => ok(serde_json::to_value(&self.store.lock().unwrap_or_else(|e| e.into_inner()).db.feed).unwrap()),
             ("POST", ["api", "feed"]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let item = FeedItem {
                     id: util::new_id("feed"),
                     title: body["title"].as_str().unwrap_or("").into(),
@@ -3552,7 +4171,7 @@ impl App {
             }
             ("DELETE", ["api", "feed", id]) => {
                 // v0.7 刪除記 taste（delete 少寫類似）
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let title = store.db.feed.iter().find(|f| &f.id == id).map(|f| f.title.clone());
                 match title {
                     Some(t) => {
@@ -3566,16 +4185,16 @@ impl App {
             }
             ("POST", ["api", "feed", id, "discuss"]) => {
                 // v0.7 Discuss 記 taste（discuss 多寫類似）；UI 開討論對話前呼叫
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 match store.db.feed.iter().find(|f| &f.id == id).map(|f| f.title.clone()) {
                     Some(t) => { store.record_taste("discuss", &t); store.save();
                         ok(json!({"ok":true,"tasteRecorded":"discuss"})) }
                     None => err("找不到 Feed 帖"),
                 }
             }
-            ("GET", ["api", "ideas"]) => ok(serde_json::to_value(&self.store.lock().unwrap().db.ideas).unwrap()),
+            ("GET", ["api", "ideas"]) => ok(serde_json::to_value(&self.store.lock().unwrap_or_else(|e| e.into_inner()).db.ideas).unwrap()),
             ("POST", ["api", "ideas"]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let item = Idea {
                     id: util::new_id("idea"),
                     title: body["title"].as_str().unwrap_or("").into(),
@@ -3591,7 +4210,7 @@ impl App {
                 ok(serde_json::to_value(item).unwrap())
             }
             ("PATCH", ["api", "ideas", id]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(i) = store.db.ideas.iter_mut().find(|i| &i.id == id) {
                     if let Some(s) = body["status"].as_str() { i.status = s.into();
                         if s=="skipped" { let t=i.title.clone(); store.db.taste.insert(0,json!({"ts":util::now_ms(),"kind":"idea-skip","title":t})); } }
@@ -3600,14 +4219,14 @@ impl App {
                 } else { err("找不到 idea") }
             }
             ("DELETE", ["api", "ideas", id]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.db.ideas.retain(|i| &i.id != id);
                 store.save();
                 ok(json!({"ok":true}))
             }
             ("POST", ["api", "ideas", id, "run"]) => {
                 let idea = {
-                    let mut store = self.store.lock().unwrap();
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     let found = store.db.ideas.iter_mut().find(|i| &i.id == id).map(|i| {
                         i.status = "done".into();
                         (i.title.clone(), i.body.clone())
@@ -3627,9 +4246,9 @@ impl App {
                     None => err("找不到 idea"),
                 }
             }
-            ("GET", ["api", "inbox"]) => ok(serde_json::to_value(&self.store.lock().unwrap().db.inbox).unwrap()),
+            ("GET", ["api", "inbox"]) => ok(serde_json::to_value(&self.store.lock().unwrap_or_else(|e| e.into_inner()).db.inbox).unwrap()),
             ("PATCH", ["api", "inbox", id]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(i) = store.db.inbox.iter_mut().find(|i| &i.id == id) {
                     if let Some(r) = body["read"].as_bool() { i.read = r; }
                     store.save();
@@ -3637,14 +4256,14 @@ impl App {
                 } else { err("找不到 inbox 項目") }
             }
             ("DELETE", ["api", "inbox", id]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.db.inbox.retain(|i| &i.id != id);
                 store.save();
                 ok(json!({"ok":true}))
             }
             // ---------- 子代理 ----------
             ("GET", ["api", "subagents"]) => {
-                ok(serde_json::to_value(&self.store.lock().unwrap().db.subagents).unwrap())
+                ok(serde_json::to_value(&self.store.lock().unwrap_or_else(|e| e.into_inner()).db.subagents).unwrap())
             }
             ("POST", ["api", "subagents"]) => {
                 let task = body["task"].as_str().unwrap_or("").trim().to_string();
@@ -3668,7 +4287,7 @@ impl App {
             ("GET", ["api", "spaces", "file"]) => {
                 let rel = req.query.get("path").cloned().unwrap_or_default();
                 if let Err(e) = self.space_gate(&rel, false) { return err(&e); }
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 match store.safe_path(&rel) {
                     Some(p) if p.is_file() => {
                         let data = fs::read(&p).unwrap_or_default();
@@ -3707,11 +4326,11 @@ impl App {
             }
             // ---------- 記憶 ----------
             ("GET", ["api", "memory", "files"]) => {
-                ok(json!(self.store.lock().unwrap().memory_files()))
+                ok(json!(self.store.lock().unwrap_or_else(|e| e.into_inner()).memory_files()))
             }
             ("GET", ["api", "memory", "file"]) => {
                 let rel = req.query.get("path").cloned().unwrap_or_default();
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 match store.safe_path(&rel) {
                     Some(p) => match fs::read_to_string(&p) {
                         Ok(c) => ok(json!({"path":rel,"content":c})),
@@ -3722,7 +4341,7 @@ impl App {
             }
             ("PUT", ["api", "memory", "file"]) => {
                 let rel = body["path"].as_str().unwrap_or("").to_string();
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 match store.safe_path(&rel) {
                     Some(p) => {
                         match util::atomic_write(&p, body["content"].as_str().unwrap_or("").as_bytes()) {
@@ -3738,7 +4357,7 @@ impl App {
                 if q.trim().is_empty() {
                     return ok(json!([]));
                 }
-                ok(json!(self.store.lock().unwrap().memory_search(&q)))
+                ok(json!(self.store.lock().unwrap_or_else(|e| e.into_inner()).memory_search(&q)))
             }
 
             // ---------- v0.3 公司內 MCP ----------
@@ -3964,8 +4583,17 @@ impl App {
                     let a = a.trim().trim_end_matches('/');
                     if !a.is_empty() { settings.api_base = a.into(); }
                 }
+                if let Some(m) = body["mode"].as_str() {
+                    if !crate::v10::valid_update_mode(m) {
+                        return err("更新模式只能是 notify（只通知）/ download（自動下載）/ auto（自動套用重啟）");
+                    }
+                    settings.mode = m.into();
+                }
                 match crate::v10::save_update_settings(&self.home, &settings) {
-                    Ok(()) => ok(self.update_status_json()),
+                    Ok(()) => {
+                        self.publish_status();
+                        ok(self.update_status_json())
+                    }
                     Err(e) => err(&e),
                 }
             }
@@ -3977,18 +4605,53 @@ impl App {
                     Err(e) => err(&e),
                 }
             }
-            ("POST", ["api", "update", "apply"]) => {
-                match self.run_update_apply() {
+            ("POST", ["api", "update", "download"]) => {
+                match self.run_update_download() {
                     Ok(v) => ok(v),
                     Err(e) => err(&e),
                 }
             }
+            ("POST", ["api", "update", "apply"]) => {
+                let restart = body["restart"].as_bool().unwrap_or(true);
+                match self.run_update_apply_opts(restart) {
+                    Ok(v) => ok(v),
+                    Err(e) => err(&e),
+                }
+            }
+            // ---------- v0.14 服務控制 ----------
+            ("POST", ["api", "service", "restart"]) => {
+                if crate::v14::is_supervised() {
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                    store.log_activity("service", "使用者從 UI 請求重啟服務（supervisor 帶起）");
+                    store.save();
+                    drop(store);
+                    std::thread::spawn(|| {
+                        std::thread::sleep(Duration::from_millis(400));
+                        std::process::exit(crate::v14::RESTART_EXIT_CODE);
+                    });
+                    ok(json!({"ok": true, "restartScheduled": true,
+                        "message": "服務重啟中，稍後重新整理頁面"}))
+                } else {
+                    err("目前以 --no-supervisor 執行，無法自動重啟；請手動關閉後重新啟動 Meowse")
+                }
+            }
+            ("POST", ["api", "service", "stop"]) => {
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                store.log_activity("service", "使用者從 UI 停止服務（supervisor 不重啟）");
+                store.save();
+                drop(store);
+                std::thread::spawn(|| {
+                    std::thread::sleep(Duration::from_millis(400));
+                    std::process::exit(0);
+                });
+                ok(json!({"ok": true, "message": "服務停止中（正常退出，supervisor 不會重啟）"}))
+            }
             ("GET", ["api", "connectors"]) => {
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 ok(json!(store.db.connectors.iter().map(mask_value).collect::<Vec<_>>()))
             }
             ("PUT", ["api", "connectors"]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(list) = body["connectors"].as_array() {
                     store.db.connectors = list.clone();
                     store.save();
@@ -3998,7 +4661,7 @@ impl App {
                 }
             }
             ("GET", ["api", "config"]) => {
-                let cfg = self.store.lock().unwrap().db.config.clone();
+                let cfg = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.clone();
                 ok(json!({
                     "deepPattern": cfg.deep_pattern, "fastPattern": cfg.fast_pattern,
                     "thinking": cfg.thinking, "timezoneOffsetMinutes": cfg.timezone_offset_minutes,
@@ -4012,6 +4675,8 @@ impl App {
                     "proactiveEnabled": cfg.proactive_enabled, "proactiveFrequency": cfg.proactive_frequency,
                     "proactiveTopics": cfg.proactive_topics, "quietHours": cfg.quiet_hours,
                     "notifications": cfg.notifications, "tabOrder": cfg.tab_order,
+                    "permissionNotifications": cfg.permission_notifications,
+                    "notifyCategories": cfg.notify_categories,
                     "browserPermissions": {"visit": cfg.browser_visit,
                         "download": cfg.browser_download, "upload": cfg.browser_upload,
                         "credentialFill": cfg.browser_credential_fill},
@@ -4022,7 +4687,7 @@ impl App {
                     return err(&e);
                 }
                 {
-                    let mut store = self.store.lock().unwrap();
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     {
                         let cfg = &mut store.db.config;
                         if let Some(v) = body["deepPattern"].as_str() { cfg.deep_pattern = v.into(); }
@@ -4047,6 +4712,17 @@ impl App {
                         if let Some(v) = body["proactiveTopics"].as_str() { cfg.proactive_topics = v.into(); }
                         if let Some(v) = body["quietHours"].as_str() { cfg.quiet_hours = v.into(); }
                         if let Some(v) = body["notifications"].as_bool() { cfg.notifications = v; }
+                        if let Some(v) = body["permissionNotifications"].as_bool() { cfg.permission_notifications = v; }
+                        if let Some(obj) = body["notifyCategories"].as_object() {
+                            for (k, v) in obj {
+                                if ["approval","schedule","patrol","feed","ideas","update","system"]
+                                    .contains(&k.as_str()) {
+                                    if let Some(b) = v.as_bool() {
+                                        cfg.notify_categories.insert(k.clone(), b);
+                                    }
+                                }
+                            }
+                        }
                         if let Some(v) = body["tabOrder"].as_array() { cfg.tab_order = v.iter().filter_map(|x|x.as_str().map(|t|t.to_string())).collect(); }
                         if seg == ["api", "onboarding"] {
                             cfg.onboarded = true;
@@ -4060,12 +4736,12 @@ impl App {
                     store.save();
                 }
                 // piPath 可能變了，重新偵測
-                let pi_path = self.store.lock().unwrap().db.config.pi_path.clone();
-                *self.pi_info.lock().unwrap() = pi::find_pi(&pi_path);
+                let pi_path = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.pi_path.clone();
+                *self.pi_info.lock().unwrap_or_else(|e| e.into_inner()) = pi::find_pi(&pi_path);
                 ok(self.status_json())
             }
             ("GET", ["api", "usage"]) => {
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let total_tokens: i64 = store.db.usage_days.iter().map(|d| d["tokens"].as_i64().unwrap_or(0)).sum();
                 let total_cost: f64 = store.db.usage_days.iter().map(|d| d["cost"].as_f64().unwrap_or(0.0)).sum();
                 let cost_known = store.db.usage_days.iter().any(|d| d["costKnown"].as_bool() == Some(true));
@@ -4078,7 +4754,7 @@ impl App {
             ("POST", ["api", "export"]) => {
                 // v0.11：body.passphrase 非空 = 加密匯出（密碼不落盤/不入日誌）
                 let pass = body["passphrase"].as_str().unwrap_or("");
-                let offset = self.store.lock().unwrap().db.config.timezone_offset_minutes;
+                let offset = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.timezone_offset_minutes;
                 if pass.is_empty() {
                     match self.export_json() {
                         Ok(content) => ok(json!({
@@ -4111,14 +4787,14 @@ impl App {
             }
             // ---------- v0.5 Muse 1:1 補齊 ----------
             ("DELETE", ["api", "chats", id, "messages", msg_id]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 match store.delete_own_message(id, msg_id) {
                     Ok(()) => { store.save(); ok(json!({"ok":true})) }
                     Err(e) => err(&e),
                 }
             }
             ("PATCH", ["api", "feed", id]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let title = store.db.feed.iter().find(|f| &f.id == id).map(|f| f.title.clone());
                 match title {
                     Some(t) => {
@@ -4140,7 +4816,7 @@ impl App {
                 let app = self.clone();
                 std::thread::spawn(move || {
                     let prompt = {
-                        let store = app.store.lock().unwrap();
+                        let store = app.store.lock().unwrap_or_else(|e| e.into_inner());
                         let fake = Schedule { category: "ideas".into(), ..Default::default() };
                         store.augment_proactive_prompt(&fake,
                             "[MEOWSE_IDEAS] 依 MEMORY.md、目標與近期對話，提出 3 個值得做的想法，每行一個，格式：標題｜一句說明。不要重複已略過主題，沒有依據就誠實說沒有。")
@@ -4150,7 +4826,7 @@ impl App {
                     let mut fail_msg = String::new();
                     match result {
                         Ok((text, _)) => {
-                            let mut store = app.store.lock().unwrap();
+                            let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
                             let existing: Vec<String> = store.db.ideas.iter()
                                 .map(|i| i.title.trim().to_lowercase()).collect();
                             for (title, body_text) in parse_idea_lines(&text) {
@@ -4177,7 +4853,7 @@ impl App {
                 ok(json!({"ok":true,"message":"已在背景產生 Ideas"}))
             }
             ("POST", ["api", "goals", id, "briefing"]) => {
-                let goal = { let store=self.store.lock().unwrap();
+                let goal = { let store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                     store.db.goals.iter().find(|g|&g.id==id).map(|g|(g.title.clone(),g.detail.clone(),
                         g.logs.iter().map(|l|l["text"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>().join("；"))) };
                 match goal { Some((title,detail,logs)) => {
@@ -4185,7 +4861,7 @@ impl App {
                     std::thread::spawn(move || {
                         let prompt=format!("為目標「{}」寫一份簡報（letter 形式）：目前進度、風險、下一步。詳情：{}。日誌：{}。沒有資料就誠實說。",title,detail,logs);
                         let text=match app.run_oneshot(&prompt,"fast"){Ok((t,_))=>t,Err(e)=>format!("簡報產生失敗：{}",e)};
-                        let mut store=app.store.lock().unwrap();
+                        let mut store=app.store.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(g)=store.db.goals.iter_mut().find(|g|g.id==gid){
                             g.logs.push(json!({"ts":util::now_ms(),"text":format!("簡報：{}",text)}));
                         }
@@ -4223,9 +4899,9 @@ impl App {
                 Err(e) => err(&e),
             },
             ("GET", ["api", "approvals"]) => {
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 ok(json!({
-                    "pending": self.pending_helps.lock().unwrap().values().cloned().collect::<Vec<_>>(),
+                    "pending": self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect::<Vec<_>>(),
                     "history": store.db.approval_history.iter().take(100).cloned().collect::<Vec<_>>(),
                     "historyCount": store.db.approval_history.len(),
                     "alwaysAllow": store.db.always_allow,
@@ -4236,7 +4912,7 @@ impl App {
                 if body["confirm"].as_str() != Some("CLEAR") {
                     return err("清除核准歷史需要輸入 CLEAR 確認（清除後會留一筆清除紀錄）");
                 }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let n = store.clear_approval_history("settings");
                 store.log_activity("approval", &format!("清除核准歷史 {} 筆（留清除紀錄）", n));
                 store.save();
@@ -4247,26 +4923,32 @@ impl App {
                 let key = body["id"].as_str().or_else(|| body["scope"].as_str())
                     .unwrap_or("").to_string();
                 if key.is_empty() { return err("需要 id 或 scope"); }
-                let mut store = self.store.lock().unwrap();
-                let revoked = store.revoke_always_allow(&key);
+                let (revoked, always_allow) = {
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                    let revoked = store.revoke_always_allow(&key);
+                    if revoked {
+                        store.record_approval("撤銷 Always allow", &key,
+                            "revoked", "settings", &key, "");
+                        store.log_activity("approval", &format!("撤銷 Always allow：{}", key));
+                    }
+                    store.save();
+                    (revoked, store.db.always_allow.clone())
+                };
                 if revoked {
-                    store.record_approval("撤銷 Always allow", &key,
-                        "revoked", "settings", &key, "");
-                    store.log_activity("approval", &format!("撤銷 Always allow：{}", key));
+                    self.permission_event_notify("撤銷 Always allow", &key);
                 }
-                store.save();
                 ok(json!({"ok":true,"revoked":revoked,
-                          "alwaysAllow":store.db.always_allow}))
+                          "alwaysAllow":always_allow}))
             }
             ("GET", ["api", "memory", "claims"]) => {
                 let q = req.query.get("q").cloned().unwrap_or_default();
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 ok(json!({"ok":true,"claims":store.claim_explain(&q)}))
             }
             ("POST", ["api", "memory", "claims", "correct"]) => {
                 let claim_id = body["claimId"].as_str().unwrap_or("").to_string();
                 let text = body["text"].as_str().unwrap_or("").to_string();
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 match store.claim_correct(&claim_id, &text, "使用者糾正", "") {
                     Ok(v) => { store.save(); ok(v) }
                     Err(e) => err(&e),
@@ -4283,7 +4965,7 @@ impl App {
                 let mut found = false;
                 let mut already = false;
                 {
-                    let mut store = self.store.lock().unwrap();
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
                         for m in chat.messages.iter_mut() {
                             if let Some(card) = m.card.as_mut() {
@@ -4318,19 +5000,19 @@ impl App {
                 }
             }
             ("GET", ["api", "activity"]) => {
-                let store=self.store.lock().unwrap();
+                let store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                 ok(json!({"activity":store.db.activity,"subagents":store.db.subagents,
                           "approvalHistory":store.db.approval_history.iter().take(50).cloned().collect::<Vec<_>>(),
                           "alwaysAllow":store.db.always_allow,
                           "schedules":store.db.schedules.iter().map(schedule_value).collect::<Vec<_>>(),"inbox":store.db.inbox.iter().take(20).cloned().collect::<Vec<_>>(),
-                          "notifications": self.recent_notifications.lock().unwrap().clone(),
+                          "notifications": self.recent_notifications.lock().unwrap_or_else(|e| e.into_inner()).clone(),
                           "tracking": store.db.tracking.iter().map(|t| t.to_json(util::now_ms())).collect::<Vec<_>>()}))
             }
             ("POST", ["api", "activity", "stop"]) => {
                 let chat_id=body["chatId"].as_str().unwrap_or("");
                 let sub_id=body["subagentId"].as_str().unwrap_or("");
                 if !chat_id.is_empty() {
-                    if let Some(s)=self.sessions.lock().unwrap().get(chat_id){ let _=s.abort(); }
+                    if let Some(s)=self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(chat_id){ let _=s.abort(); }
                 }
                 if !sub_id.is_empty() {
                     return ok(self.stop_subagent(sub_id));
@@ -4341,7 +5023,7 @@ impl App {
                 // 先算需 store 鎖的 browser 權限，避免持鎖重入死結
                 let browser_permissions = self.browser_permissions_json();
                 let browser_sites = self.browser.status_json()["sites"].clone();
-                let store=self.store.lock().unwrap();
+                let store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                 ok(json!({"permissions":store.db.permissions,
                           "browserSites": browser_sites,
                           "browserPermissions": browser_permissions,
@@ -4349,28 +5031,36 @@ impl App {
                           "approvalHistoryCount": store.db.approval_history.len()}))
             }
             ("PUT", ["api", "permissions"]) | ("POST", ["api", "permissions"]) => {
-                let mut store=self.store.lock().unwrap();
-                if body["reset"].as_bool()==Some(true){
-                    store.db.permissions=json!({"connectors":{},"websites":{},"spaces":{},"schedules":{}});
-                    let n = store.db.always_allow.len();
-                    store.db.always_allow.clear();
-                    store.record_approval("Reset approvals to defaults",
-                        &format!("逐項權限回預設並撤銷 {} 筆 Always allow", n),
-                        "reset", "settings", "", "");
-                } else if let Some(p)=body.get("permissions") {
-                    for group in ["connectors","websites","spaces","schedules"] {
-                        if let Some(obj) = p[group].as_object() {
-                            for (k, v) in obj {
-                                if !["allow","ask","deny"].contains(&v.as_str().unwrap_or("")) {
-                                    return err(&format!("權限 {}/{} 只能是 allow/ask/deny", group, k));
+                let (permissions, note) = {
+                    let mut store=self.store.lock().unwrap_or_else(|e| e.into_inner());
+                    let note = if body["reset"].as_bool()==Some(true){
+                        store.db.permissions=json!({"connectors":{},"websites":{},"spaces":{},"schedules":{}});
+                        let n = store.db.always_allow.len();
+                        store.db.always_allow.clear();
+                        store.record_approval("Reset approvals to defaults",
+                            &format!("逐項權限回預設並撤銷 {} 筆 Always allow", n),
+                            "reset", "settings", "", "");
+                        format!("權限已重設為預設並撤銷 {} 筆 Always allow", n)
+                    } else if let Some(p)=body.get("permissions") {
+                        for group in ["connectors","websites","spaces","schedules"] {
+                            if let Some(obj) = p[group].as_object() {
+                                for (k, v) in obj {
+                                    if !["allow","ask","deny"].contains(&v.as_str().unwrap_or("")) {
+                                        return err(&format!("權限 {}/{} 只能是 allow/ask/deny", group, k));
+                                    }
                                 }
                             }
                         }
-                    }
-                    store.db.permissions=p.clone();
-                }
-                store.log_activity("permissions","更新權限設定"); store.save();
-                ok(json!({"ok":true,"permissions":store.db.permissions}))
+                        store.db.permissions=p.clone();
+                        "逐項權限設定已更新".to_string()
+                    } else {
+                        "權限設定已更新".to_string()
+                    };
+                    store.log_activity("permissions",&note); store.save();
+                    (store.db.permissions.clone(), note)
+                };
+                self.permission_event_notify("權限變更", &note);
+                ok(json!({"ok":true,"permissions":permissions}))
             }
             ("POST", ["api", "memory", "import"]) => {
                 // v0.8 匯入萃取：原文封存 + 真萃取進 MEMORY.md/people/PROFILE/Goals，
@@ -4408,7 +5098,7 @@ impl App {
                 }
             }
             ("GET", ["api", "chats", id, "citations"]) => {
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 match store.db.chats.iter().find(|c| &c.id == id) {
                     Some(chat) => {
                         let mut out: Vec<Value> = Vec::new();
@@ -4431,7 +5121,7 @@ impl App {
                 let q=body["query"].as_str().unwrap_or("").trim().to_string();
                 if q.is_empty(){ return err("忘記關鍵字不可為空"); }
                 if body["confirm"].as_bool()==Some(true){
-                    let mut store=self.store.lock().unwrap();
+                    let mut store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                     let report=store.forget_delete_report(&q);
                     store.log_activity("memory","執行 forget"); store.save();
                     let mut v=json!({"ok":true});
@@ -4441,13 +5131,13 @@ impl App {
                     v["note"]=report["note"].clone();
                     ok(v)
                 } else {
-                    let store=self.store.lock().unwrap();
+                    let store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                     ok(json!({"ok":true,"matches":store.forget_scan(&q)}))
                 }
             }
             ("POST", ["api", "proactive", "disable-all"]) => {
                 // 一鍵全關：主動開關關閉 + 主動類排程全部停用
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.db.config.proactive_enabled = false;
                 let mut n = 0usize;
                 for s in store.db.schedules.iter_mut() {
@@ -4468,14 +5158,14 @@ impl App {
             }
             ("POST", ["api", "reset"]) => {
                 if body["confirm"].as_str()!=Some("RESET"){ return err("需要輸入 RESET 確認"); }
-                let mut store=self.store.lock().unwrap();
+                let mut store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.reset_data(); store.seed_intro(); store.save();
                 ok(json!({"ok":true}))
             }
             ("POST", ["api", "spaces", "pin"]) => {
                 let path=body["path"].as_str().unwrap_or("").to_string();
                 let pinned=body["pinned"].as_bool().unwrap_or(true);
-                let mut store=self.store.lock().unwrap();
+                let mut store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.db.pinned_files.retain(|x|x!=&path);
                 if pinned{ store.db.pinned_files.push(path); }
                 store.save(); ok(json!({"ok":true}))
@@ -4487,14 +5177,14 @@ impl App {
                 if !(rel.starts_with("workspace/spaces/")||rel.starts_with("workspace/library/")||rel.starts_with("workspace/uploads/")){
                     return err("只能刪除 Library 內的檔案");
                 }
-                let store=self.store.lock().unwrap();
+                let store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                 match store.safe_path(&rel){ Some(p) if p.is_file()=>{
                     let trash_rel=format!("workspace/.trash/{}-{}",util::now_ms(),p.file_name().unwrap_or_default().to_string_lossy());
                     let dest=self.home.join(&trash_rel);
                     if let Some(parent)=dest.parent(){ let _=fs::create_dir_all(parent); }
                     match fs::rename(&p,&dest){ Ok(())=>{
                         drop(store);
-                        let mut store=self.store.lock().unwrap();
+                        let mut store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                         store.db.trash.insert(0,json!({"path":rel,"trashPath":trash_rel,"deletedAt":util::now_ms(),
                             "name":p.file_name().unwrap_or_default().to_string_lossy()}));
                         store.db.pinned_files.retain(|x|x!=&rel);
@@ -4502,10 +5192,10 @@ impl App {
                     } Err(e)=>err(&e.to_string()) }
                 } _=>err("檔案不存在或路徑不合法") }
             }
-            ("GET", ["api", "trash"]) => ok(json!(self.store.lock().unwrap().db.trash)),
+            ("GET", ["api", "trash"]) => ok(json!(self.store.lock().unwrap_or_else(|e| e.into_inner()).db.trash)),
             ("POST", ["api", "trash", "restore"]) => {
                 let trash_path=body["trashPath"].as_str().unwrap_or("").to_string();
-                let mut store=self.store.lock().unwrap();
+                let mut store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let item=store.db.trash.iter().find(|t|t["trashPath"].as_str()==Some(&trash_path)).cloned();
                 match item{ Some(it)=>{
                     let dest=self.home.join(it["path"].as_str().unwrap_or(""));
@@ -4520,7 +5210,7 @@ impl App {
                 let trash_path=body["trashPath"].as_str().unwrap_or("").to_string();
                 if !trash_path.starts_with("workspace/.trash/"){ return err("路徑不合法"); }
                 let _=fs::remove_file(self.home.join(&trash_path));
-                let mut store=self.store.lock().unwrap();
+                let mut store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.db.trash.retain(|t|t["trashPath"].as_str()!=Some(&trash_path));
                 store.save(); ok(json!({"ok":true}))
             }
@@ -4551,7 +5241,7 @@ impl App {
                     return err("只能寫入 spaces/library");
                 }
                 if let Err(e) = self.space_gate(&rel, true) { return err(&e); }
-                let store=self.store.lock().unwrap();
+                let store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                 match store.safe_path(&rel){ Some(p)=>{
                     if p.is_file(){
                         // v0.13 版本快照含 space 資料層（manifest + data.db checkpoint 後複製）
@@ -4562,7 +5252,7 @@ impl App {
                             let _=fs::create_dir_all(&vdir);
                             let _=fs::copy(&p,vdir.join(format!("{}",util::now_ms())));
                         }
-                        let store=self.store.lock().unwrap();
+                        let store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                         let p=match store.safe_path(&rel){ Some(p)=>p, None=>return err("路徑不合法") };
                         match util::atomic_write(&p,body["content"].as_str().unwrap_or("").as_bytes()){
                             Ok(())=>ok(json!({"ok":true})), Err(e)=>err(&e.to_string()) }
@@ -4591,7 +5281,7 @@ impl App {
                 let version=body["version"].as_str().unwrap_or("").to_string();
                 if version.contains(['/', '\\'])||version.contains(".."){ return err("版本不合法"); }
                 let vdir=self.home.join("workspace/.versions").join(rel.replace(['/', '\\'],"_"));
-                let store=self.store.lock().unwrap();
+                let store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                 match store.safe_path(&rel){ Some(p)=>{
                     drop(store);
                     match self.restore_space_version(&rel,&vdir,&version,&p){
@@ -4606,7 +5296,7 @@ impl App {
                     "settings": serde_json::to_value(&settings).unwrap_or(json!({})),
                     "lan": self.lan_status_json(),
                     "voice": crate::v11::voice_status_json(&self.home, &settings.voice),
-                    "backupPassphraseSet": self.backup_passphrase.lock().unwrap().is_some(),
+                    "backupPassphraseSet": self.backup_passphrase.lock().unwrap_or_else(|e| e.into_inner()).is_some(),
                 }))
             }
             ("PUT", ["api", "v11", "settings"]) | ("POST", ["api", "v11", "settings"]) => {
@@ -4716,7 +5406,7 @@ impl App {
                 let name = body["name"].as_str().unwrap_or("");
                 match crate::v11::create_lan_token(&self.home, name) {
                     Ok((id, plain)) => {
-                        let mut store = self.store.lock().unwrap();
+                        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                         store.log_activity("lan", &format!("建立區網裝置 token「{}」", name));
                         store.save();
                         ok(json!({"ok": true, "id": id, "token": plain,
@@ -4748,7 +5438,7 @@ impl App {
                 match crate::v11::generate_and_store_cert(&self.home, cn, &sans, days) {
                     Ok(info) => {
                         // 區網運行中需重啟才換新憑證
-                        let was_running = self.lan_stop.lock().unwrap().is_some();
+                        let was_running = self.lan_stop.lock().unwrap_or_else(|e| e.into_inner()).is_some();
                         if was_running {
                             self.stop_lan_server();
                             let _ = self.start_lan_server();
@@ -4767,7 +5457,7 @@ impl App {
                 }
                 match crate::v11::import_cert(&self.home, cert_pem, key_pem) {
                     Ok(info) => {
-                        let was_running = self.lan_stop.lock().unwrap().is_some();
+                        let was_running = self.lan_stop.lock().unwrap_or_else(|e| e.into_inner()).is_some();
                         if was_running {
                             self.stop_lan_server();
                             let _ = self.start_lan_server();
@@ -4781,13 +5471,13 @@ impl App {
             ("POST", ["api", "v11", "backup", "passphrase"]) => {
                 let pass = body["passphrase"].as_str().unwrap_or("");
                 if pass.is_empty() {
-                    *self.backup_passphrase.lock().unwrap() = None;
+                    *self.backup_passphrase.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     ok(json!({"ok": true, "passphraseSet": false,
                         "message": "自動備份密碼已清除（記憶體）"}))
                 } else if pass.chars().count() < 8 {
                     err("備份密碼至少 8 個字元")
                 } else {
-                    *self.backup_passphrase.lock().unwrap() = Some(pass.to_string());
+                    *self.backup_passphrase.lock().unwrap_or_else(|e| e.into_inner()) = Some(pass.to_string());
                     ok(json!({"ok": true, "passphraseSet": true,
                         "message": "自動備份密碼已設定（只存記憶體，重啟後需重新輸入）"}))
                 }
@@ -4832,7 +5522,7 @@ impl App {
                 }
                 let mut found = false;
                 {
-                    let mut store = self.store.lock().unwrap();
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
                         for m in chat.messages.iter_mut() {
                             if let Some(card) = m.card.as_mut() {
@@ -4856,7 +5546,7 @@ impl App {
                 }
             }
             ("POST", ["api", "memory", "claims", "backfill"]) => {
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let n = store.backfill_claims();
                 let total = store.db.claims.len();
                 store.save();
@@ -4865,7 +5555,7 @@ impl App {
             }
             ("GET", ["api", "timezone"]) => {
                 let zone = req.query.get("zone").cloned()
-                    .unwrap_or_else(|| self.store.lock().unwrap().db.config.timezone_name.clone());
+                    .unwrap_or_else(|| self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.timezone_name.clone());
                 if !crate::v11::valid_zone(&zone) {
                     return err(&format!("時區「{}」不支援。支援：{}", zone,
                         crate::v11::known_zones().join("、")));
@@ -4895,7 +5585,7 @@ impl App {
         let chat_id = body["chatId"].as_str().unwrap_or("").to_string();
         let background = body["background"].as_bool().unwrap_or(false);
         if !chat_id.is_empty() {
-            let exists = self.store.lock().unwrap().db.chats.iter().any(|c| c.id == chat_id);
+            let exists = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.chats.iter().any(|c| c.id == chat_id);
             if !exists {
                 return Err(format!("chatId「{}」不存在，拒絕執行工具（歸屬驗證失敗）", chat_id));
             }
@@ -4934,7 +5624,7 @@ impl App {
                 if !["chat", "inbox", "feed", "ideas"].contains(&target.as_str()) {
                     return Err("target 只能是 chat / inbox / feed / ideas".into());
                 }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let tz = args["timezone"].as_str().unwrap_or("").trim().to_string();
                 let zone = if tz.is_empty() {
                     store.db.config.timezone_name.clone()
@@ -4984,13 +5674,13 @@ impl App {
                               sched.next_run.map(|t| crate::v11::fmt_in_zone(&zone, t)).unwrap_or_else(|| "（hook 觸發）".into()))}))
             }
             "schedule_list" => {
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 Ok(json!({"ok":true,"schedules":store.db.schedules.iter().map(sched_json).collect::<Vec<_>>()}))
             }
             "schedule_update" => {
                 let id = args["id"].as_str().unwrap_or("");
                 if id.is_empty() { return Err("schedule_update 需要 id（先用 schedule_list 查）".into()); }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let config_zone = store.db.config.timezone_name.clone();
                 let Some(s) = store.db.schedules.iter_mut().find(|x| x.id == id) else {
                     return Err(format!("找不到排程 id「{}」，先用 schedule_list 確認", id));
@@ -5021,7 +5711,7 @@ impl App {
                 let id = args["id"].as_str().unwrap_or("");
                 if id.is_empty() { return Err("schedule_delete 需要 id（先用 schedule_list 查）".into()); }
                 let name = {
-                    let store = self.store.lock().unwrap();
+                    let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     store.db.schedules.iter().find(|x| x.id == id).map(|x| x.name.clone())
                         .ok_or_else(|| format!("找不到排程 id「{}」", id))?
                 };
@@ -5033,7 +5723,7 @@ impl App {
                 if answer != "allow" {
                     return Err("使用者未確認刪除排程，未執行。不要重試，先向使用者說明。".into());
                 }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.db.schedules.retain(|x| x.id != id);
                 store.log_activity("schedule", &format!("agent 刪除排程「{}」（使用者已確認）", name));
                 store.save();
@@ -5045,12 +5735,12 @@ impl App {
                 self.gate_permission("schedules", id, &chat_id, background,
                     &format!("立即執行排程 {}", id))?;
                 let sched = {
-                    let store = self.store.lock().unwrap();
+                    let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     store.db.schedules.iter().find(|x| x.id == id).cloned()
                         .ok_or_else(|| format!("找不到排程 id「{}」，先用 schedule_list 確認", id))?
                 };
                 {
-                    let mut running = self.sched_running.lock().unwrap();
+                    let mut running = self.sched_running.lock().unwrap_or_else(|e| e.into_inner());
                     if running.contains(&sched.id) {
                         return Err("此排程正在執行中，請等它完成".into());
                     }
@@ -5061,7 +5751,7 @@ impl App {
                 let name = sched.name.clone();
                 std::thread::spawn(move || {
                     app.execute_schedule_opts(&sched, false, true);
-                    app.sched_running.lock().unwrap().retain(|x| x != &sid);
+                    app.sched_running.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| x != &sid);
                 });
                 Ok(json!({"ok":true,"message":format!("排程「{}」已在背景執行，結果進 Feed/Inbox/原對話", name)}))
             }
@@ -5069,7 +5759,7 @@ impl App {
             "goal_create" => {
                 let title = args["title"].as_str().unwrap_or("").trim().to_string();
                 if title.is_empty() { return Err("goal_create 需要 title".into()); }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let new_id = util::new_id("goal");
                 validate_goal_parent(&store.db.goals, &new_id,
                     args["parentId"].as_str().unwrap_or(""))?;
@@ -5093,7 +5783,7 @@ impl App {
                           "message":format!("目標「{}」已建立（id {}）", title, goal.id)}))
             }
             "goal_list" => {
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let filter = args["status"].as_str().unwrap_or("");
                 let goals: Vec<Value> = store.db.goals.iter()
                     .filter(|g| filter.is_empty() || g.status == filter)
@@ -5108,7 +5798,7 @@ impl App {
             "goal_update" => {
                 let id = args["id"].as_str().unwrap_or("");
                 if id.is_empty() { return Err("goal_update 需要 id（先 goal_list）".into()); }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 if !store.db.goals.iter().any(|g| g.id == id) {
                     return Err(format!("找不到目標 id「{}」，先用 goal_list 確認", id));
                 }
@@ -5137,7 +5827,7 @@ impl App {
                 if id.is_empty() || text.is_empty() {
                     return Err("goal_log 需要 id 與 text（先 goal_list）".into());
                 }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let Some(g) = store.db.goals.iter_mut().find(|g| g.id == id) else {
                     return Err(format!("找不到目標 id「{}」，先用 goal_list 確認", id));
                 };
@@ -5150,7 +5840,7 @@ impl App {
             "goal_complete" => {
                 let id = args["id"].as_str().unwrap_or("");
                 if id.is_empty() { return Err("goal_complete 需要 id（先 goal_list）".into()); }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let Some(g) = store.db.goals.iter_mut().find(|g| g.id == id) else {
                     return Err(format!("找不到目標 id「{}」，先用 goal_list 確認", id));
                 };
@@ -5168,7 +5858,7 @@ impl App {
             "tracking_create" => {
                 let title = args["title"].as_str().unwrap_or("").trim().to_string();
                 if title.is_empty() { return Err("tracking_create 需要 title".into()); }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let goal_id = args["goalId"].as_str().unwrap_or("").to_string();
                 if !goal_id.is_empty() && !store.db.goals.iter().any(|g| g.id == goal_id) {
                     return Err("goalId 指向的目標不存在（先 goal_list）".into());
@@ -5197,7 +5887,7 @@ impl App {
                                  .unwrap_or_default())}))
             }
             "tracking_list" => {
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let now = util::now_ms();
                 let filter = args["status"].as_str().unwrap_or("");
                 let items: Vec<Value> = store.db.tracking.iter()
@@ -5212,7 +5902,7 @@ impl App {
             "tracking_update" => {
                 let id = args["id"].as_str().unwrap_or("");
                 if id.is_empty() { return Err("tracking_update 需要 id（先 tracking_list）".into()); }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let offset = store.db.config.timezone_offset_minutes;
                 let due = if args.get("dueAt").is_some() {
                     Some(parse_due_at(&args["dueAt"], offset)?)
@@ -5237,7 +5927,7 @@ impl App {
             "tracking_complete" => {
                 let id = args["id"].as_str().unwrap_or("");
                 if id.is_empty() { return Err("tracking_complete 需要 id（先 tracking_list）".into()); }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let Some(t) = store.db.tracking.iter_mut().find(|t| t.id == id) else {
                     return Err(format!("找不到追蹤 id「{}」，先用 tracking_list 確認", id));
                 };
@@ -5262,7 +5952,7 @@ impl App {
                 let sid = self.spawn_subagent_ctx(task.clone(), chat_id.clone(), context)?;
                 let card = json!({"type":"subagent","id":sid,"task":task,"status":"running"});
                 if !chat_id.is_empty() {
-                    let mut store = self.store.lock().unwrap();
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     push_card(&mut store, &chat_id,
                         &format!("已派子代理：{}", task.chars().take(60).collect::<String>()),
                         card.clone());
@@ -5274,7 +5964,7 @@ impl App {
                           "message":"子代理已在背景執行，結果會 handoff 回主對話/Inbox；不要假裝已完成，使用者可在 Activity 真 Stop"}))
             }
             "feed_prompt_get" => {
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 Ok(json!({"ok":true,"feedPrompt":store.db.config.feed_prompt,
                           "proactiveTopics":store.db.config.proactive_topics,
                           "taste":store.db.taste.iter().take(10).cloned().collect::<Vec<_>>(),
@@ -5288,7 +5978,7 @@ impl App {
                     .or_else(|| args["brief"].as_str())
                     .unwrap_or("").trim().to_string();
                 if prompt.is_empty() { return Err("feed_prompt_set 需要 prompt（新 brief 全文）".into()); }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let old = store.db.config.feed_prompt.clone();
                 store.db.config.feed_prompt = prompt.clone();
                 store.log_activity("feed", "agent 更新 Feed brief");
@@ -5302,7 +5992,7 @@ impl App {
                 if title.is_empty() || body_text.is_empty() {
                     return Err("feed_unit_create 需要 title 與 body".into());
                 }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let why = args["why"].as_str().map(|x| x.to_string()).unwrap_or_else(||
                     feed_why(&store.db.config.feed_prompt.clone(),
                         &store.db.config.proactive_topics.clone(),
@@ -5323,7 +6013,7 @@ impl App {
                           "message":format!("Feed 帖「{}」已發布", title)}))
             }
             "ideas_list" => {
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let filter = args["status"].as_str().unwrap_or("");
                 let ideas: Vec<Value> = store.db.ideas.iter()
                     .filter(|i| filter.is_empty() || i.status == filter)
@@ -5341,7 +6031,7 @@ impl App {
                     return Err("背景任務不能執行 idea 派子代理，請在主對話處理".into());
                 }
                 let (title, body_text) = {
-                    let mut store = self.store.lock().unwrap();
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     let Some(i) = store.db.ideas.iter_mut().find(|i| i.id == id) else {
                         return Err(format!("找不到 idea id「{}」，先用 ideas_list 確認", id));
                     };
@@ -5361,7 +6051,7 @@ impl App {
                         chat_id.clone(), String::new())?;
                     // v0.12 idea 執行進度連結（Activity 可看子代理即時進度）
                     {
-                        let mut store = self.store.lock().unwrap();
+                        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(i) = store.db.ideas.iter_mut().find(|i| i.id == id) {
                             i.run_subagent_id = sid.clone();
                         }
@@ -5379,7 +6069,7 @@ impl App {
                 let q = args["query"].as_str().unwrap_or("").trim();
                 if q.is_empty() { return Err("memory_search 需要 query".into()); }
                 let limit = args["limit"].as_u64().unwrap_or(20).min(100) as usize;
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let (hits, truncated, total) = store.memory_search_limit(q, limit);
                 drop(store);
                 // v0.12 語意重排（本地 hashing embedding + TF-IDF 混合，誠實標示）
@@ -5406,7 +6096,7 @@ impl App {
                 if !["memory", "daily"].contains(&target) {
                     return Err("target 只能是 memory（長期）或 daily（當日筆記）".into());
                 }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let source = if chat_id.is_empty() { "對話".to_string() } else { format!("對話 {}", chat_id) };
                 let r = store.memory_save_claim(text, target, &source, &chat_id);
                 store.log_activity("memory", "agent 存入記憶（memory_save）");
@@ -5419,7 +6109,7 @@ impl App {
                 if background {
                     return Err("背景任務不能執行 forget（需要使用者確認），已拒絕".into());
                 }
-                let matches = self.store.lock().unwrap().forget_scan(&q);
+                let matches = self.store.lock().unwrap_or_else(|e| e.into_inner()).forget_scan(&q);
                 if matches.is_empty() {
                     return Ok(json!({"ok":true,"removed":0,"remaining":0,
                                      "message":format!("掃描範圍內找不到「{}」的副本", q)}));
@@ -5434,7 +6124,7 @@ impl App {
                 if answer != "allow" {
                     return Err("使用者未確認 forget，未刪除。不要重試，先向使用者說明。".into());
                 }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let report = store.forget_delete_report(&q);
                 store.log_activity("memory", "agent 執行 forget（使用者已確認）");
                 store.save();
@@ -5458,7 +6148,7 @@ impl App {
                     "letter" => format!("✉️ {}", title),
                     _ => format!("🗺 {}", title),
                 };
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 push_card(&mut store, &chat_id, &text, card.clone());
                 store.log_activity("card", &format!("agent 出{}卡「{}」", kind, title));
                 store.save();
@@ -5486,7 +6176,7 @@ impl App {
                     "agenda" => format!("🗓 {}", title),
                     _ => format!("❓ {}", title),
                 };
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 push_card(&mut store, &chat_id, &text, card.clone());
                 store.log_activity("card", &format!("agent 出{}卡「{}」", kind, title));
                 store.save();
@@ -5500,7 +6190,7 @@ impl App {
             "document_create" => self.document_create_tool(&args, &chat_id),
             "memory_explain" => {
                 let q = args["query"].as_str().unwrap_or("").trim();
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let claims = store.claim_explain(q);
                 Ok(json!({"ok":true,"claims":claims,
                           "message": if claims.is_empty() {
@@ -5513,7 +6203,7 @@ impl App {
                 if claim_id.is_empty() || text.is_empty() {
                     return Err("memory_correct 需要 claimId 與 text（先 memory_explain 查 id）".into());
                 }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let source = if chat_id.is_empty() { "對話".to_string() }
                     else { format!("對話 {}", chat_id) };
                 let r = store.claim_correct(&claim_id, &text, &source, &chat_id)?;
@@ -5624,7 +6314,7 @@ impl App {
 
         // 記錄使用者訊息（regenerate 不重複記）
         if body["regenerate"].as_bool() != Some(true) {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             // v0.12 品味從討論學習：少寫/多寫訊號進 taste
             for (kind, topic) in crate::v12::taste_signals_from_text(&text) {
                 store.db.taste.insert(0, json!({
@@ -5664,7 +6354,7 @@ impl App {
             store.save();
         }
 
-        let had_session = self.sessions.lock().unwrap().contains(chat_id);
+        let had_session = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).contains(chat_id);
         let refreshed = self.refresh_session_if_memory_changed(chat_id);
         if refreshed || !had_session {
             let replay = self.context_replay_block(chat_id, &text);
@@ -5708,10 +6398,10 @@ impl App {
         let thinking = body["thinking"].as_str()
             .filter(|t| ["off","minimal","low","medium","high","xhigh","max"].contains(t))
             .map(|t| t.to_string())
-            .unwrap_or_else(|| self.store.lock().unwrap().db.config.thinking.clone());
+            .unwrap_or_else(|| self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.thinking.clone());
         let _ = session.set_thinking(&thinking);
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.db.routes.insert(
                 0,
                 json!({"ts":util::now_ms(),"chatId":chat_id,"mode":mode,
@@ -5721,7 +6411,7 @@ impl App {
             store.save();
         }
         {
-            let mut streams = self.streams.lock().unwrap();
+            let mut streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
             let buf = streams.entry(chat_id.to_string()).or_default();
             buf.model = if self.demo {
                 format!("{}（DEMO）", model_name)
@@ -5787,7 +6477,7 @@ impl App {
                 out.push(json!({"name":name,"path":name,"size":m.len(),"mtime":0,"kind":"md","system":true}));
             }
         }
-        let pinned = self.store.lock().unwrap().db.pinned_files.clone();
+        let pinned = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.pinned_files.clone();
         for f in out.iter_mut() {
             let path = f["path"].as_str().unwrap_or("").to_string();
             f["pinned"] = json!(pinned.contains(&path));
@@ -5853,7 +6543,7 @@ impl App {
         }
         crate::v10::save_disabled_skills(&self.home, &disabled)?;
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.log_activity("skills", &format!(
                 "skill「{}」{}（下一則訊息起 system prompt {}注入）",
                 name,
@@ -5914,7 +6604,7 @@ impl App {
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         util::atomic_write(&dest, content.as_bytes()).map_err(|e| e.to_string())?;
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.log_activity("skills", &format!("匯入 skill「{}」", name));
             store.save();
         }
@@ -5948,7 +6638,7 @@ impl App {
             "title": doc.title, "format": doc.format, "path": rel,
             "size": bytes.len(), "mimeType": mime, "sha256": digest, "check": check});
         if !chat_id.is_empty() {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
                 chat.messages.push(Msg {
                     id: util::new_id("msg"), role: "system".into(),
@@ -5970,17 +6660,80 @@ impl App {
                 doc.title, rel, bytes.len())}))
     }
 
-    // ---------- v0.10 更新機制（app 層） ----------
+    // ---------- v0.10 更新機制（app 層）＋ v0.14 三檔模式/重啟接線 ----------
     fn update_status_json(&self) -> Value {
         let s = crate::v10::load_update_settings(&self.home);
+        let update_available = !s.last_latest.is_empty()
+            && crate::v10::compare_versions(VERSION, &s.last_latest) < 0;
+        let downloaded = update_available
+            && s.downloaded_version == s.last_latest
+            && crate::v10::load_staged_update(&self.home, &s.downloaded_version).is_some();
+        let pending = crate::v14::load_pending_update(&self.home);
         json!({"ok": true, "current": VERSION, "enabled": s.enabled,
             "repo": s.repo, "apiBase": s.api_base,
             "lastCheckMs": s.last_check_ms, "lastLatest": s.last_latest,
             "lastError": s.last_error,
-            "updateAvailable": !s.last_latest.is_empty()
-                && crate::v10::compare_versions(VERSION, &s.last_latest) < 0,
+            "offline": !s.last_error.is_empty(),
+            "updateAvailable": update_available,
             "assetName": crate::v10::platform_asset_name(),
-            "note": "查 GitHub 最新 release；公司離線/防火牆擋外網時誠實報錯，請手動 sync 新版 binary。自我更新會備份舊版並校驗 SHA256SUMS，替換後需重啟生效。"})
+            "mode": s.mode,
+            "downloaded": downloaded,
+            "downloadedVersion": s.downloaded_version,
+            "downloadedAt": s.downloaded_at,
+            "lastAppliedVersion": s.last_applied_version,
+            "pendingRestart": pending.is_some(),
+            "pendingVersion": pending.as_ref().map(|p| p.to_version.clone()).unwrap_or_default(),
+            "supervised": crate::v14::is_supervised(),
+            "note": "查 GitHub 最新 release；公司離線/防火牆擋外網時誠實報錯（lastError），請手動 sync 新版 binary。更新模式：只通知（預設）/自動下載暫存/自動套用並由 supervisor 重啟（新版啟動失敗自動回退舊版）。自我更新會備份舊版並校驗 SHA256SUMS。"})
+    }
+
+    /// v0.14 下載新版並暫存（download/auto 模式與手動「下載」共用）：
+    /// checksum 校驗後存 home/updates/，狀態進 Activity/Inbox/狀態列。
+    fn run_update_download(self: &Arc<Self>) -> Result<Value, String> {
+        let s = crate::v10::load_update_settings(&self.home);
+        let info = crate::v10::check_update(&s, VERSION)?;
+        if info["updateAvailable"].as_bool() != Some(true) {
+            return Err(format!("目前已是最新版（{}），不需下載", VERSION));
+        }
+        let latest = info["latest"].as_str().unwrap_or("").to_string();
+        let (bytes, verified, digest) = crate::v10::download_update(
+            info["assetUrl"].as_str().unwrap_or(""),
+            info["checksumsUrl"].as_str().unwrap_or(""),
+            info["assetName"].as_str().unwrap_or(""),
+        )?;
+        let path = crate::v10::stage_update_bytes(&self.home, &latest, &bytes)?;
+        let mut s2 = crate::v10::load_update_settings(&self.home);
+        s2.downloaded_version = latest.clone();
+        s2.downloaded_at = util::now_ms();
+        s2.last_latest = latest.clone();
+        s2.last_error = String::new();
+        let _ = crate::v10::save_update_settings(&self.home, &s2);
+        {
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            store.log_activity("update", &format!(
+                "新版 v{} 已下載暫存（{} bytes，checksum {}），尚未套用",
+                latest, bytes.len(),
+                if verified { "已校驗" } else { "release 無 SHA256SUMS 未校驗" }));
+            store.save();
+        }
+        self.publish_status();
+        Ok(json!({"ok": true, "to": latest, "size": bytes.len(),
+            "sha256": digest, "checksumVerified": verified,
+            "stagedPath": path.display().to_string(), "downloaded": true,
+            "message": format!("新版 v{} 已下載並校驗暫存，到 Settings 按「套用更新」生效", latest)}))
+    }
+
+    /// v0.14 套用後重啟：supervisor 模式以退出碼 75 請求帶新 binary 重啟
+    /// （延遲讓 HTTP 回應先送出）；無 supervisor 誠實回報需手動重啟。
+    fn schedule_restart_after_update(&self) -> bool {
+        if !crate::v14::is_supervised() {
+            return false;
+        }
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(500));
+            std::process::exit(crate::v14::RESTART_EXIT_CODE);
+        });
+        true
     }
 
     fn run_update_check(&self) -> Result<Value, String> {
@@ -6000,46 +6753,102 @@ impl App {
         result
     }
 
-    fn run_update_apply(self: &Arc<Self>) -> Result<Value, String> {
+    /// 套用更新：優先用已下載暫存包，否則即時下載；替換前寫
+    /// update-pending.json 供 supervisor 回退/新版確認；supervisor 模式
+    /// 自動重啟帶新 binary（restart=false 可只套用不重啟）。
+    fn run_update_apply_opts(self: &Arc<Self>, restart: bool) -> Result<Value, String> {
         let s = crate::v10::load_update_settings(&self.home);
         let info = crate::v10::check_update(&s, VERSION)?;
         if info["updateAvailable"].as_bool() != Some(true) {
             return Err(format!("目前已是最新版（{}），不需更新", VERSION));
         }
         let latest = info["latest"].as_str().unwrap_or("").to_string();
-        let (bytes, verified, digest) = crate::v10::download_update(
-            info["assetUrl"].as_str().unwrap_or(""),
-            info["checksumsUrl"].as_str().unwrap_or(""),
-            info["assetName"].as_str().unwrap_or(""),
-        )?;
-        let exe = std::env::current_exe()
-            .map_err(|e| format!("找不到目前執行檔路徑：{}", e))?;
+        let (bytes, verified, digest) =
+            if s.downloaded_version == latest {
+                match crate::v10::load_staged_update(&self.home, &latest) {
+                    Some(staged) => {
+                        let digest = crate::v09::sha256_hex(&staged);
+                        (staged, true, digest)
+                    }
+                    None => crate::v10::download_update(
+                        info["assetUrl"].as_str().unwrap_or(""),
+                        info["checksumsUrl"].as_str().unwrap_or(""),
+                        info["assetName"].as_str().unwrap_or(""),
+                    )?,
+                }
+            } else {
+                crate::v10::download_update(
+                    info["assetUrl"].as_str().unwrap_or(""),
+                    info["checksumsUrl"].as_str().unwrap_or(""),
+                    info["assetName"].as_str().unwrap_or(""),
+                )?
+            };
+        // MEOWSE_UPDATE_EXE：測試/特殊部署覆寫替換目標（預設目前執行檔）
+        let exe = match std::env::var("MEOWSE_UPDATE_EXE") {
+            Ok(p) if !p.trim().is_empty() => std::path::PathBuf::from(p),
+            _ => std::env::current_exe()
+                .map_err(|e| format!("找不到目前執行檔路徑：{}", e))?,
+        };
         let backup = crate::v10::apply_update(&exe, &bytes, &latest)?;
+        // pending 記錄：supervisor 帶新版重啟後，新版確認版本或崩潰回退
+        let pending = crate::v14::PendingUpdate {
+            from_version: VERSION.to_string(),
+            to_version: latest.clone(),
+            backup_path: backup.display().to_string(),
+            exe_path: exe.display().to_string(),
+            applied_at: util::now_ms(),
+            attempted_at: 0,
+        };
+        if let Err(e) = crate::v14::save_pending_update(&self.home, &pending) {
+            eprintln!("[update] 寫 update-pending.json 失敗：{}（回退需手動以備份還原）", e);
+        }
+        let restart_scheduled = restart && self.schedule_restart_after_update();
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.log_activity("update", &format!(
-                "自我更新 {} -> {}（checksum {}，舊版備份 {}），重啟後生效",
+                "自我更新 {} -> {}（checksum {}，舊版備份 {}），{}",
                 VERSION, latest,
                 if verified { "已校驗" } else { "release 無 SHA256SUMS 未校驗" },
-                backup.display()));
+                backup.display(),
+                if restart_scheduled { "supervisor 自動重啟中" } else { "重啟後生效" }));
             store.db.inbox.insert(0, InboxItem {
                 id: util::new_id("inbox"),
-                title: format!("Meowse 已更新到 v{}，請重啟", latest),
+                title: if restart_scheduled {
+                    format!("Meowse 已更新到 v{}，自動重啟中", latest)
+                } else {
+                    format!("Meowse 已更新到 v{}，請重啟", latest)
+                },
                 body: format!(
-                    "新版 binary 已替換（{} bytes，sha256 {}…，checksum {}）。舊版備份：{}。關閉並重新啟動 Meowse 後生效；若新版異常，把備份改回原檔名即可回退。",
+                    "新版 binary 已替換（{} bytes，sha256 {}…，checksum {}）。舊版備份：{}。{}若新版啟動失敗，supervisor 會自動回退舊版並通知。",
                     bytes.len(), &digest[..12.min(digest.len())],
                     if verified { "已校驗通過" } else { "release 無 SHA256SUMS，未校驗（誠實標示）" },
-                    backup.display()),
+                    backup.display(),
+                    if restart_scheduled {
+                        "supervisor 正在帶新版重啟，稍後重新整理頁面。"
+                    } else if crate::v14::is_supervised() {
+                        "關閉並重新啟動 Meowse 後生效。"
+                    } else {
+                        "目前以 --no-supervisor 執行，關閉並重新啟動 Meowse 後生效。"
+                    }),
                 source: "update".into(), read: false, ts: util::now_ms(),
             });
             store.save();
         }
         self.broadcast("*", json!({"type": "inbox"}));
+        self.publish_status();
         Ok(json!({"ok": true, "from": VERSION, "to": latest,
             "size": bytes.len(), "sha256": digest, "checksumVerified": verified,
             "backup": backup.display().to_string(), "restartRequired": true,
-            "message": format!("已更新到 v{}（舊版備份 {}），請重啟 Meowse 生效",
-                latest, backup.display())}))
+            "restartScheduled": restart_scheduled,
+            "message": if restart_scheduled {
+                format!("已更新到 v{}（舊版備份 {}），supervisor 自動重啟中", latest, backup.display())
+            } else {
+                format!("已更新到 v{}（舊版備份 {}），請重啟 Meowse 生效", latest, backup.display())
+            }}))
+    }
+
+    fn run_update_apply(self: &Arc<Self>) -> Result<Value, String> {
+        self.run_update_apply_opts(true)
     }
 
     /// 每日版本檢查（scheduler tick 呼叫）：啟用且距上次 >24h 才查；
@@ -6066,7 +6875,7 @@ impl App {
                     let mut s3 = crate::v11::load_v11_settings(&app.home);
                     s3.backup.last_status = msg.clone();
                     let _ = crate::v11::save_v11_settings(&app.home, &s3);
-                    let mut store = app.store.lock().unwrap();
+                    let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
                     store.log_activity("backup", &msg);
                     store.save();
                 }
@@ -6074,7 +6883,7 @@ impl App {
                     let mut s3 = crate::v11::load_v11_settings(&app.home);
                     s3.backup.last_status = format!("自動備份失敗：{}", e);
                     let _ = crate::v11::save_v11_settings(&app.home, &s3);
-                    let mut store = app.store.lock().unwrap();
+                    let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
                     store.db.inbox.insert(0, InboxItem {
                         id: util::new_id("inbox"),
                         title: "自動加密備份失敗".into(),
@@ -6104,7 +6913,7 @@ impl App {
         let encrypted = crate::v11::encrypt_backup(&plain, &passphrase)?;
         let dir = self.home.join("backups");
         std::fs::create_dir_all(&dir).map_err(|e| format!("建立 backups 目錄失敗：{}", e))?;
-        let offset = self.store.lock().unwrap().db.config.timezone_offset_minutes;
+        let offset = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.timezone_offset_minutes;
         let name = format!(
             "meowse-auto-backup-{}-{}.json",
             util::date_key(util::now_ms(), offset),
@@ -6133,25 +6942,68 @@ impl App {
         let _ = crate::v10::save_update_settings(&self.home, &s2);
         let app = self.clone();
         std::thread::spawn(move || {
-            if let Ok(info) = app.run_update_check() {
-                if info["updateAvailable"].as_bool() == Some(true) {
-                    let latest = info["latest"].as_str().unwrap_or("").to_string();
-                    let title = format!("Meowse 有新版 v{}", latest);
-                    let mut store = app.store.lock().unwrap();
-                    if !store.db.inbox.iter().any(|i| i.title == title) {
-                        store.db.inbox.insert(0, InboxItem {
-                            id: util::new_id("inbox"), title,
-                            body: format!(
-                                "目前 v{}，最新 v{}。到 Settings > General 按「下載並更新」（會備份舊版+校驗 checksum，重啟生效），或手動 sync 新版。",
-                                VERSION, latest),
-                            source: "update".into(), read: false, ts: util::now_ms(),
-                        });
-                        store.save();
-                        drop(store);
-                        app.broadcast("*", json!({"type": "inbox"}));
-                    }
-                }
+            // 離線/檢查失敗：run_update_check 已記 lastError 誠實顯示，不吵
+            let Ok(info) = app.run_update_check() else { return };
+            if info["updateAvailable"].as_bool() != Some(true) {
+                return;
             }
+            let latest = info["latest"].as_str().unwrap_or("").to_string();
+            let settings = crate::v10::load_update_settings(&app.home);
+            // v0.14 三檔模式：download 自動下載暫存、auto 自動套用+重啟
+            // （失敗回退由 supervisor pending 機制處理）；notify 只通知
+            let action_result = match settings.mode.as_str() {
+                "download" if settings.downloaded_version != latest => {
+                    Some(app.run_update_download().map(|_| ()))
+                }
+                "auto" => Some(app.run_update_apply().map(|_| ())),
+                _ => None,
+            };
+            if let Some(Err(e)) = &action_result {
+                let mut s3 = crate::v10::load_update_settings(&app.home);
+                s3.last_error = e.clone();
+                let _ = crate::v10::save_update_settings(&app.home, &s3);
+                let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
+                store.log_activity("update", &format!(
+                    "自動更新（模式 {}）失敗：{}", settings.mode, e));
+                store.db.inbox.insert(0, InboxItem {
+                    id: util::new_id("inbox"),
+                    title: format!("Meowse 自動更新到 v{} 失敗", latest),
+                    body: format!("{}。目前仍是 v{}，未替換或已回退。到 Settings > General 檢查更新狀態（離線時請手動 sync）。", e, VERSION),
+                    source: "update".into(), read: false, ts: util::now_ms(),
+                });
+                store.save();
+                drop(store);
+                app.broadcast("*", json!({"type": "inbox"}));
+                app.desktop_notify("Meowse 自動更新失敗", e,
+                    NotifyKind::Info, false, "update");
+                app.publish_status();
+                return;
+            }
+            let title = format!("Meowse 有新版 v{}", latest);
+            let body = match settings.mode.as_str() {
+                "download" => format!(
+                    "目前 v{}，新版 v{} 已自動下載並校驗暫存。到 Settings > General 按「套用更新」生效（supervisor 會自動重啟，失敗回退）。",
+                    VERSION, latest),
+                "auto" => format!(
+                    "新版 v{} 已自動套用，supervisor 重啟後生效；啟動失敗會自動回退 v{}。",
+                    latest, VERSION),
+                _ => format!(
+                    "目前 v{}，最新 v{}。到 Settings > General 按「下載並更新」（會備份舊版+校驗 checksum，supervisor 自動重啟），或手動 sync 新版。",
+                    VERSION, latest),
+            };
+            let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
+            if !store.db.inbox.iter().any(|i| i.title == title) {
+                store.db.inbox.insert(0, InboxItem {
+                    id: util::new_id("inbox"), title: title.clone(), body: body.clone(),
+                    source: "update".into(), read: false, ts: util::now_ms(),
+                });
+                store.log_activity("update", &title);
+                store.save();
+                drop(store);
+                app.broadcast("*", json!({"type": "inbox"}));
+                app.desktop_notify(&title, &body, NotifyKind::Info, false, "update");
+            }
+            app.publish_status();
         });
     }
 
@@ -6169,7 +7021,7 @@ impl App {
         let memory_md = fs::read_to_string(self.home.join("MEMORY.md")).unwrap_or_default();
         let profile_md = fs::read_to_string(self.home.join("memory/PROFILE.md")).unwrap_or_default();
         let people_index = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.people_groups_index("people")
         };
         let user_msgs: Vec<String> = recent_msgs.iter()
@@ -6336,7 +7188,7 @@ impl App {
     /// 匯入完整性驗證。密鑰遮罩維持：connectors/MCP 只出遮罩版，$VAR 引用
     /// 原樣保留（不還原明文，匯入也不寫 mcp.json）。
     pub fn export_json(&self) -> Result<String, String> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let mut memory = serde_json::Map::new();
         for f in store.memory_files() {
             let rel = f["path"].as_str().unwrap_or("").to_string();
@@ -6455,7 +7307,7 @@ impl App {
         let backup_name = format!("backup-before-import-{}.json", util::now_ms());
         let _ = util::atomic_write(&self.home.join(&backup_name), backup.as_bytes());
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.db = db;
             store.save();
         }
@@ -6478,7 +7330,7 @@ impl App {
             let _ = browser::save_config(&self.home, &cfg);
         }
         if let Some(memory) = v["memory"].as_object() {
-            let store = self.store.lock().unwrap();
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             for (rel, c) in memory {
                 if let (Some(p), Some(text)) = (store.safe_path(rel), c.as_str()) {
                     let _ = util::atomic_write(&p, text.as_bytes());
@@ -6503,14 +7355,14 @@ impl App {
                 Value::Object(d.clone()))
             {
                 let _ = desktop::save_settings(&self.home, &s);
-                if let Some(shared) = self.desktop_shared.lock().unwrap().as_ref() {
+                if let Some(shared) = self.desktop_shared.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                     shared.paused.store(s.proactive_paused,
                         std::sync::atomic::Ordering::SeqCst);
                 }
             }
         }
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.log_activity("backup", &format!(
                 "匯入還原完成：workspace 檔案 {} 個（現況已備份 {}）", restored, backup_name));
             store.save();
@@ -6847,7 +7699,7 @@ impl App {
     }
     fn register_citations(&self, chat_id: &str, sources: Vec<Value>) -> Vec<Value> {
         let key = Self::citation_key(chat_id);
-        let mut pending = self.pending_citations.lock().unwrap();
+        let mut pending = self.pending_citations.lock().unwrap_or_else(|e| e.into_inner());
         let list = pending.entry(key).or_default();
         for src in sources {
             let url = src["url"].as_str().unwrap_or("").to_string();
@@ -6866,7 +7718,7 @@ impl App {
     }
     fn take_citations(&self, chat_id: &str) -> Vec<Value> {
         let key = Self::citation_key(chat_id);
-        self.pending_citations.lock().unwrap().remove(&key).unwrap_or_default()
+        self.pending_citations.lock().unwrap_or_else(|e| e.into_inner()).remove(&key).unwrap_or_default()
     }
     fn attach_citations_api(&self, body: &Value) -> Result<Value, String> {
         let chat_id = body["chatId"].as_str().unwrap_or("");
@@ -6883,7 +7735,7 @@ impl App {
         })).filter(|s| !s["url"].as_str().unwrap_or("").is_empty()).collect();
         if clean.is_empty() { return Err("sources 需含有效 url".into()); }
         let msg_id = body["messageId"].as_str().unwrap_or("").to_string();
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let chat = store.db.chats.iter_mut().find(|c| c.id == chat_id)
             .ok_or_else(|| format!("找不到對話 {}", chat_id))?;
         let pos = if !msg_id.is_empty() {
@@ -6911,7 +7763,7 @@ impl App {
         let (host, site_perm) = browser::permission_for_url(&cfg, url);
         let websites_perm = if host.is_empty() { String::new() }
             else { self.permission_of("websites", &host) };
-        let bp_visit = self.store.lock().unwrap().db.config.browser_visit.clone();
+        let bp_visit = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.browser_visit.clone();
         if site_perm == "deny" || websites_perm == "deny" || bp_visit == "deny" {
             return Err(format!("網站 {} 造訪權限為 deny，已阻擋抓頁/搜尋", host));
         }
@@ -6938,7 +7790,7 @@ impl App {
             "允許這次" => Ok(()),
             "永遠允許此網站" => {
                 let _ = self.browser.set_permission(&host, Some("allow"));
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(obj) = store.db.permissions["websites"].as_object_mut() {
                     obj.insert(host.clone(), json!("allow"));
                 }
@@ -7120,7 +7972,7 @@ impl App {
 
     // ---------- 排程強化：running / interrupted ----------
     fn mark_schedule_running(&self, sched: &Schedule) {
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(s) = store.db.schedules.iter_mut().find(|x| x.id == sched.id) {
             // 已有 running（重入）不重複標
             if s.run_history.first().map(|h| h["status"].as_str()) != Some(Some("running")) {
@@ -7138,7 +7990,7 @@ impl App {
         let mut rerun: Vec<Schedule> = Vec::new();
         let mut interrupted_names: Vec<String> = Vec::new();
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let ids: Vec<String> = store.db.schedules.iter()
                 .filter(|s| s.run_history.first()
                     .map(|h| h["status"].as_str()) == Some(Some("running")))
@@ -7187,7 +8039,7 @@ impl App {
         if settings["selfImproveSeeded"].as_bool() == Some(true) { return; }
         settings["selfImproveSeeded"] = json!(true);
         let _ = save_v08_settings_file(&self.home, &settings);
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         if store.db.schedules.iter().any(|s| schedule_category(s) == "self-improve") {
             return;
         }
@@ -7213,14 +8065,14 @@ impl App {
         let now = util::now_ms();
         let settings = load_v08_settings(&self.home);
         let (proactive_on, freq_off) = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             (store.db.config.proactive_enabled,
              store.db.config.proactive_frequency == "off")
         };
         if !manual && (settings["selfImproveEnabled"].as_bool() != Some(true)
             || !proactive_on || freq_off)
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             set_blocked_history(&mut store, &sched.id, "condition",
                 "自我改進已關閉或主動訊息關閉，未執行（解除：在 Activity 開啟自我改進後按解除）");
             store.save();
@@ -7230,7 +8082,7 @@ impl App {
         let report = self.run_self_improve(manual);
         let changes = report["changes"].as_array().map(|a| a.len()).unwrap_or(0);
         let reminders = report["reminders"].as_array().cloned().unwrap_or_default();
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         set_history(&mut store, &sched.id, json!({"ts": util::now_ms(),
             "status": "done",
             "summary": format!("自我改進完成：{} 項變更、{} 個提醒（明細 memory/NOTES.md）{}",
@@ -7256,7 +8108,7 @@ impl App {
     }
     fn self_improve_json(&self) -> Value {
         let settings = load_v08_settings(&self.home);
-        let store = self.store.lock().unwrap();
+        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let sched = store.db.schedules.iter()
             .find(|s| schedule_category(s) == "self-improve")
             .map(schedule_value);
@@ -7280,7 +8132,7 @@ impl App {
         save_v08_settings_file(&self.home, &settings)?;
         // 同步自我改進排程啟用狀態
         let enabled = settings["selfImproveEnabled"].as_bool().unwrap_or(true);
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         for s in store.db.schedules.iter_mut() {
             if schedule_category(s) == "self-improve" { s.enabled = enabled; }
         }
@@ -7295,7 +8147,7 @@ impl App {
 
     /// v0.11 語意品味摘要：fast 模型歸納主題，證據標題逐字驗證才寫入 TASTE.md
     fn semantic_taste(self: &Arc<Self>, changes: &mut Vec<String>, skipped: &mut Vec<String>) {
-        let taste = self.store.lock().unwrap().db.taste.clone();
+        let taste = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.taste.clone();
         if taste.len() < 3 {
             return;
         }
@@ -7314,7 +8166,7 @@ impl App {
                     ));
                     return;
                 }
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.write_taste_profile_semantic(Some(&accepted.join("\n")));
                 changes.push(format!(
                     "語意品味摘要：TASTE.md 更新 {} 條主題（證據逐字驗證，丟棄 {} 行不合格）",
@@ -7331,7 +8183,7 @@ impl App {
     /// 自我改進主體（規則式）：回 report {changes, reminders, skipped, notesPath}
     pub fn run_self_improve(self: &Arc<Self>, manual: bool) -> Value {
         let now = util::now_ms();
-        let offset = self.store.lock().unwrap().db.config.timezone_offset_minutes;
+        let offset = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.timezone_offset_minutes;
         let date = util::date_key(now, offset);
         let mut changes: Vec<String> = Vec::new();
         let mut reminders: Vec<String> = Vec::new();
@@ -7341,7 +8193,7 @@ impl App {
         let semantic_mode = if self.demo { "rules-only" } else { "semantic+rules" };
         // 快照：近期對話、目標、設定
         let (recent_msgs, goals, cfg_personality, cfg_topics, cfg_feed) = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let mut msgs: Vec<(String, String, String, i64)> = Vec::new(); // chatId, role, text, ts
             for c in &store.db.chats {
                 for m in &c.messages {
@@ -7371,7 +8223,7 @@ impl App {
         self.semantic_tidy(&recent_msgs, &date, &mut changes, &mut reminders, &mut skipped);
         // 7) v0.11 claim 出處全覆蓋：舊記憶條列回填 claim（出處未知誠實標記）
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let n = store.backfill_claims();
             if n > 0 {
                 changes.push(format!(
@@ -7401,7 +8253,7 @@ impl App {
         let _ = util::atomic_write(&self.home.join(notes_rel),
             format!("{}{}{}", header, prev, section).as_bytes());
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             // 停滯提醒進 Inbox（7 天內同標題去重）
             for r in &reminders {
                 let title = format!("目標停滯提醒：{}", r);
@@ -7575,7 +8427,7 @@ impl App {
             }
         }
         // INDEX 重生（注入用）
-        let store = self.store.lock().unwrap();
+        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let _ = store.people_groups_index("people");
         let _ = store.people_groups_index("groups");
     }
@@ -7744,7 +8596,7 @@ impl App {
         }
         facts.truncate(50);
         let (added_facts, skipped_facts) = {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let r = store.append_extracted_facts(&facts, &format!("匯入自 {}", source));
             store.save();
             r
@@ -7785,7 +8637,7 @@ impl App {
         // 目標 -> Goals（同名不重複）
         let mut added_goals = 0usize;
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             for title in &goal_titles {
                 if store.db.goals.iter().any(|g| &g.title == title) { continue; }
                 store.db.goals.insert(0, Goal {
@@ -8423,10 +9275,10 @@ impl App {
             })),
         });
         // OS keychain 自動解鎖（選配；失敗安靜跳過，手動解鎖仍可）
-        if crate::v12::vault_exists(&self.home) && self.vault.lock().unwrap().is_none() {
+        if crate::v12::vault_exists(&self.home) && self.vault.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
             if let Some(pass) = crate::v12::keychain_load_passphrase(&self.home) {
                 if let Ok(data) = crate::v12::vault_unlock(&self.home, &pass) {
-                    *self.vault.lock().unwrap() = Some((pass, data));
+                    *self.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some((pass, data));
                 }
             }
         }
@@ -8437,19 +9289,21 @@ impl App {
     fn ask_help_input(&self, chat_id: &str, title: &str, message: &str) -> Option<String> {
         let help_id = util::new_id("help");
         let (tx, rx) = std::sync::mpsc::channel::<String>();
-        self.gated_waiters.lock().unwrap().insert(help_id.clone(), tx);
+        self.gated_waiters.lock().unwrap_or_else(|e| e.into_inner()).insert(help_id.clone(), tx);
         let help = json!({
             "id": help_id, "chatId": chat_id, "method": "input",
             "title": title, "message": message, "options": [],
             "ts": util::now_ms(), "scope": "", "source": "mcp-elicitation",
         });
-        self.pending_helps.lock().unwrap().insert(help_id.clone(), help.clone());
+        self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).insert(help_id.clone(), help.clone());
+        self.persist_pending_helps();
         self.sync_desktop_pending();
         self.broadcast("*", json!({"type":"help","chatId":chat_id,"help":help}));
         self.desktop_notify(title, message, NotifyKind::Approval, true, "mcp-elicitation");
         let answer = rx.recv_timeout(Duration::from_secs(600)).ok();
-        self.gated_waiters.lock().unwrap().remove(&help_id);
-        self.pending_helps.lock().unwrap().remove(&help_id);
+        self.gated_waiters.lock().unwrap_or_else(|e| e.into_inner()).remove(&help_id);
+        self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).remove(&help_id);
+        self.persist_pending_helps();
         self.sync_desktop_pending();
         match answer.as_deref() {
             Some("deny") | Some("timeout") | None => None,
@@ -8477,7 +9331,7 @@ impl App {
         };
         for name in &names {
             let permission = {
-                let vault = self.vault.lock().unwrap();
+                let vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
                 match vault.as_ref() {
                     Some((_, data)) => data.get(name).map(|e| e.permission.clone()),
                     None => None,
@@ -8508,7 +9362,7 @@ impl App {
                 }
             }
         }
-        let vault = self.vault.lock().unwrap();
+        let vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
         let data = vault.as_ref().map(|(_, d)| d);
         let (expanded, _used) = crate::v12::expand_vault_refs(s, data)?;
         Ok(expanded)
@@ -8518,14 +9372,14 @@ impl App {
         if reference.trim().starts_with("vault:") || !reference.trim().starts_with('$') {
             return self.expand_vault_refs_gated(&format!("vault:{}", reference.trim().trim_start_matches("vault:")));
         }
-        let vault = self.vault.lock().unwrap();
+        let vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
         let data = vault.as_ref().map(|(_, d)| d);
         crate::v12::resolve_credential_ref(reference, data).map(|(v, _)| v)
     }
 
     fn report_subagent_progress(&self, sid: &str, progress: &str) {
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(sa) = store.db.subagents.iter_mut().find(|x| x.id == sid) {
                 if sa.status == "running" {
                     sa.progress = progress.to_string();
@@ -8552,13 +9406,13 @@ impl App {
         Some((settings, credential))
     }
     fn telegram_ensure_thread(self: &Arc<Self>) {
-        if *self.telegram_running.lock().unwrap() {
+        if *self.telegram_running.lock().unwrap_or_else(|e| e.into_inner()) {
             return;
         }
         if self.telegram_ready().is_none() {
             return;
         }
-        *self.telegram_running.lock().unwrap() = true;
+        *self.telegram_running.lock().unwrap_or_else(|e| e.into_inner()) = true;
         let app = self.clone();
         std::thread::spawn(move || {
             loop {
@@ -8585,7 +9439,7 @@ impl App {
                     }
                 }
             }
-            *app.telegram_running.lock().unwrap() = false;
+            *app.telegram_running.lock().unwrap_or_else(|e| e.into_inner()) = false;
         });
     }
     fn telegram_handle_message(
@@ -8596,7 +9450,7 @@ impl App {
     ) {
         if !settings.telegram.allowed_chat_ids.contains(&msg.chat_id) {
             // 非白名單：完全不回應（不洩漏 bot 用途），只記 activity
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.log_activity("telegram", &format!("忽略非白名單 chat {} 的訊息", msg.chat_id));
             store.save();
             return;
@@ -8613,8 +9467,8 @@ impl App {
                 send("Meowse 通道：直接傳訊息會進主對話；/status 看狀態；核准卡會以按鈕送出，也可用 /allow <id>、/deny <id>。");
             }
             crate::v12::TelegramCommand::Status => {
-                let pending = self.pending_helps.lock().unwrap().len();
-                let running = self.store.lock().unwrap().db.subagents.iter()
+                let pending = self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).len();
+                let running = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.subagents.iter()
                     .filter(|x| x.status == "running").count();
                 send(&format!("Meowse 運行中。待核准 {}、子代理執行中 {}。", pending, running));
             }
@@ -8635,9 +9489,9 @@ impl App {
                 send("⛔ 已拒絕");
             }
             crate::v12::TelegramCommand::Chat(text) => {
-                *self.telegram_last_inbound.lock().unwrap() = util::now_ms();
+                *self.telegram_last_inbound.lock().unwrap_or_else(|e| e.into_inner()) = util::now_ms();
                 let main_id = {
-                    let store = self.store.lock().unwrap();
+                    let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     store.db.chats.iter().find(|c| c.is_main).map(|c| c.id.clone())
                         .or_else(|| store.db.chats.first().map(|c| c.id.clone()))
                 };
@@ -8647,7 +9501,7 @@ impl App {
                 };
                 // 記住回覆目的地（chat_id -> telegram chat）
                 {
-                    let mut store = self.store.lock().unwrap();
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     store.log_activity("telegram", &format!("收到通道訊息（{} 字）", text.chars().count()));
                     store.save();
                 }
@@ -8660,19 +9514,20 @@ impl App {
     fn telegram_answer_help(&self, help_id: &str, allow: bool) {
         let target = if help_id.is_empty() {
             // 無 id：回答最早一張待核准卡
-            self.pending_helps.lock().unwrap().keys().next().cloned().unwrap_or_default()
+            self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).keys().next().cloned().unwrap_or_default()
         } else {
             help_id.to_string()
         };
         if target.is_empty() {
             return;
         }
-        self.pending_helps.lock().unwrap().remove(&target);
+        self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).remove(&target);
+        self.persist_pending_helps();
         self.sync_desktop_pending();
-        if let Some(tx) = self.gated_waiters.lock().unwrap().remove(&target) {
+        if let Some(tx) = self.gated_waiters.lock().unwrap_or_else(|e| e.into_inner()).remove(&target) {
             let _ = tx.send(if allow { "allow".into() } else { "deny".into() });
         }
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         store.record_approval("Telegram 通道核准", &target,
             if allow { "allow" } else { "deny" }, "telegram", "", "");
         store.save();
@@ -8688,13 +9543,13 @@ impl App {
     }
     fn telegram_reply_if_linked(&self, chat_id: &str, text: &str) {
         // 主對話的回覆同步送回 Telegram（通道訊息進主對話的設計）
-        let is_main = self.store.lock().unwrap().db.chats.iter()
+        let is_main = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.chats.iter()
             .any(|c| c.id == chat_id && c.is_main);
         if !is_main {
             return;
         }
         // 只在通道訊息進來後 30 分鐘內同步回覆，避免桌面對話洗版 Telegram
-        if util::now_ms() - *self.telegram_last_inbound.lock().unwrap() > 30 * 60_000 {
+        if util::now_ms() - *self.telegram_last_inbound.lock().unwrap_or_else(|e| e.into_inner()) > 30 * 60_000 {
             return;
         }
         let Some((settings, credential)) = self.telegram_ready() else { return };
@@ -8712,7 +9567,7 @@ impl App {
         // 回收桶自動清理（預設 30 天）
         if settings.trash_retention_days > 0 {
             let cutoff = now - settings.trash_retention_days as i64 * 86_400_000;
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let expired: Vec<Value> = store.db.trash.iter()
                 .filter(|t| t["deletedAt"].as_i64().unwrap_or(now) < cutoff)
                 .cloned().collect();
@@ -8734,7 +9589,7 @@ impl App {
         // tracking 自動完成偵測（auto_check hook expr）
         {
             let candidates: Vec<Tracking> = {
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.db.tracking.iter()
                     .filter(|t| t.status == "active" && !t.auto_check.trim().is_empty())
                     .cloned().collect()
@@ -8748,7 +9603,7 @@ impl App {
                 let done = matches!(state.as_str(), "running" | "reachable" | "exists")
                     || state.starts_with("contains:") || state.starts_with("mtime:");
                 if done && !state.is_empty() {
-                    let mut store = self.store.lock().unwrap();
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(t) = store.db.tracking.iter_mut().find(|x| x.id == item.id) {
                         t.status = "done".into();
                         t.completed_at = Some(now);
@@ -8770,7 +9625,7 @@ impl App {
         // 預算警戒（每日/每月各提醒一次）
         {
             let (usage_days, offset) = {
-                let store = self.store.lock().unwrap();
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 (store.db.usage_days.clone(), store.db.config.timezone_offset_minutes)
             };
             let today = util::date_key(now, offset);
@@ -8791,7 +9646,7 @@ impl App {
                 if fire {
                     let _ = crate::v12::save_v12_settings(&self.home, &s2);
                     let body = alerts.iter().filter_map(|a| a.as_str()).collect::<Vec<_>>().join("\n");
-                    let mut store = self.store.lock().unwrap();
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     store.db.inbox.insert(0, InboxItem {
                         id: util::new_id("inbox"), title: "用量預算警戒".into(),
                         body: body.clone(), source: "budget".into(), read: false, ts: now,
@@ -8806,22 +9661,22 @@ impl App {
         }
         // token 自動輪替
         if settings.security.token_rotate_hours > 0 {
-            let created = *self.token_created_at.lock().unwrap();
+            let created = *self.token_created_at.lock().unwrap_or_else(|e| e.into_inner());
             if now - created > settings.security.token_rotate_hours as i64 * 3_600_000 {
                 let new_token = util::random_token();
-                *self.token_override.lock().unwrap() = Some(new_token.clone());
-                *self.token_created_at.lock().unwrap() = now;
+                *self.token_override.lock().unwrap_or_else(|e| e.into_inner()) = Some(new_token.clone());
+                *self.token_created_at.lock().unwrap_or_else(|e| e.into_inner()) = now;
                 // 新 token 只經本機 UI 事件送給已登入頁面，不寫日誌
                 self.broadcast("*", json!({"type":"token-rotated","token":new_token}));
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.log_activity("security", "本機 API token 已自動輪替（舊 token 失效）");
                 store.save();
             }
         }
         // blocked 排程自動解除（429/暫時性：冷卻 30 分鐘後清 blocked 讓它再跑）
         {
-            let config_zone = self.store.lock().unwrap().db.config.timezone_name.clone();
-            let mut store = self.store.lock().unwrap();
+            let config_zone = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.timezone_name.clone();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let mut changed = false;
             for sched in store.db.schedules.iter_mut() {
                 if let Some((kind, _reason)) = schedule_blocked(sched) {
@@ -8915,7 +9770,7 @@ impl App {
     }
     fn workflow_execute(self: &Arc<Self>, run_id: &str) {
         {
-            let mut running = self.workflow_running.lock().unwrap();
+            let mut running = self.workflow_running.lock().unwrap_or_else(|e| e.into_inner());
             if running.contains(&run_id.to_string()) {
                 return;
             }
@@ -8966,15 +9821,12 @@ impl App {
                 let _ = h.join();
             }
         }
-        self.workflow_running.lock().unwrap().retain(|x| x != run_id);
+        self.workflow_running.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| x != run_id);
     }
     fn workflow_step_execute(self: &Arc<Self>, run_id: &str, step: &crate::v12::WorkflowStep, run: &crate::v12::WorkflowRun) {
         let set_state = |app: &App, value: Value| {
-            let mut store = crate::v12::load_workflows(&app.home);
-            if let Some(r) = store.runs.iter_mut().find(|r| r.id == run_id) {
-                r.step_states.insert(step.id.clone(), value);
-            }
-            let _ = crate::v12::save_workflows(&app.home, &store);
+            // v0.15 S-8 原子 read-modify-write，平行步驟不互覆
+            let _ = crate::v12::workflow_set_step_state(&app.home, run_id, &step.id, value);
             app.broadcast("*", json!({"type":"workflow","runId":run_id,"stepId":step.id}));
         };
         let attempts_so_far = run.step_states.get(&step.id)
@@ -9052,7 +9904,7 @@ impl App {
             let _ = crate::v12::save_workflows(&self.home, &store);
             info
         };
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         store.db.inbox.insert(0, InboxItem {
             id: util::new_id("inbox"),
             title: format!("Workflow「{}」{}", name, if status == "done" { "完成" } else { "失敗" }),
@@ -9084,7 +9936,7 @@ impl App {
                     "vault": self.vault_status_json(),
                     "ttsEngines": crate::v12::detect_tts_engines().iter().map(|e| json!({
                         "name": e.name, "available": e.available, "detail": e.detail})).collect::<Vec<_>>(),
-                    "imageModels": crate::v12::image_capable_models(&self.models.lock().unwrap()),
+                    "imageModels": crate::v12::image_capable_models(&self.models.lock().unwrap_or_else(|e| e.into_inner())),
                     "keychainBackend": crate::v12::keychain_backend(),
                     "ffmpeg": crate::v12::ffmpeg_path("").map(|p| p.display().to_string()),
                     "contrastAudit": crate::v12::theme_contrast_audit(),
@@ -9128,7 +9980,7 @@ impl App {
                 let pass = body["passphrase"].as_str().unwrap_or("");
                 match crate::v12::vault_create(&self.home, pass) {
                     Ok(data) => {
-                        *self.vault.lock().unwrap() = Some((pass.to_string(), data));
+                        *self.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some((pass.to_string(), data));
                         ok(json!({"ok": true, "message": "憑證庫已建立並解鎖。主密碼遺失無法還原，請妥善保管。"}))
                     }
                     Err(e) => err(&e),
@@ -9138,15 +9990,15 @@ impl App {
                 let pass = body["passphrase"].as_str().unwrap_or("");
                 match crate::v12::vault_unlock(&self.home, pass) {
                     Ok(data) => {
-                        *self.vault.lock().unwrap() = Some((pass.to_string(), data));
-                        *self.idle_locked.lock().unwrap() = false;
+                        *self.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some((pass.to_string(), data));
+                        *self.idle_locked.lock().unwrap_or_else(|e| e.into_inner()) = false;
                         ok(json!({"ok": true, "message": "憑證庫已解鎖"}))
                     }
                     Err(e) => err(&e),
                 }
             }
             ("POST", ["api", "v12", "vault", "lock"]) => {
-                *self.vault.lock().unwrap() = None;
+                *self.vault.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 ok(json!({"ok": true, "message": "憑證庫已鎖定（記憶體明文已清除）"}))
             }
             ("POST", ["api", "v12", "vault", "entries"]) => {
@@ -9154,7 +10006,7 @@ impl App {
                 let kind = body["kind"].as_str().unwrap_or("generic");
                 let value = body["value"].as_str().unwrap_or("");
                 let permission = body["permission"].as_str().unwrap_or("ask");
-                let mut vault = self.vault.lock().unwrap();
+                let mut vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
                 match vault.as_mut() {
                     Some((pass, data)) => match data.upsert(name, kind, value, permission) {
                         Ok(entry) => {
@@ -9177,7 +10029,7 @@ impl App {
                 }
             }
             ("DELETE", ["api", "v12", "vault", "entries", name]) => {
-                let mut vault = self.vault.lock().unwrap();
+                let mut vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
                 match vault.as_mut() {
                     Some((pass, data)) => {
                         if data.remove(name) {
@@ -9198,7 +10050,7 @@ impl App {
             ("POST", ["api", "v12", "vault", "keychain"]) => {
                 let enable = body["enable"].as_bool().unwrap_or(false);
                 if enable {
-                    let pass = self.vault.lock().unwrap().as_ref().map(|(p, _)| p.clone());
+                    let pass = self.vault.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(p, _)| p.clone());
                     match pass {
                         Some(pass) => match crate::v12::keychain_store_passphrase(&self.home, &pass) {
                             Ok(msg) => ok(json!({"ok": true, "message": msg})),
@@ -9218,7 +10070,7 @@ impl App {
                 if new_pass.chars().count() < 8 {
                     return Some(err("新主密碼至少 8 個字元"));
                 }
-                let mut vault = self.vault.lock().unwrap();
+                let mut vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
                 match vault.as_mut() {
                     Some((pass, data)) => {
                         let data_clone = data.clone();
@@ -9235,16 +10087,16 @@ impl App {
             }
             // ---- 安全：閒置鎖定解鎖 / token 輪替 ----
             ("GET", ["api", "v12", "security", "status"]) => ok(json!({
-                "ok": true, "locked": *self.idle_locked.lock().unwrap(),
+                "ok": true, "locked": *self.idle_locked.lock().unwrap_or_else(|e| e.into_inner()),
                 "vaultExists": crate::v12::vault_exists(&self.home),
             })),
             ("POST", ["api", "v12", "security", "unlock"]) => {
                 let pass = body["passphrase"].as_str().unwrap_or("");
                 match crate::v12::vault_unlock(&self.home, pass) {
                     Ok(data) => {
-                        *self.vault.lock().unwrap() = Some((pass.to_string(), data));
-                        *self.idle_locked.lock().unwrap() = false;
-                        *self.last_activity_at.lock().unwrap() = util::now_ms();
+                        *self.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some((pass.to_string(), data));
+                        *self.idle_locked.lock().unwrap_or_else(|e| e.into_inner()) = false;
+                        *self.last_activity_at.lock().unwrap_or_else(|e| e.into_inner()) = util::now_ms();
                         ok(json!({"ok": true, "message": "已解鎖"}))
                     }
                     Err(e) => err(&e),
@@ -9252,8 +10104,8 @@ impl App {
             }
             ("POST", ["api", "v12", "security", "rotate-token"]) => {
                 let new_token = util::random_token();
-                *self.token_override.lock().unwrap() = Some(new_token.clone());
-                *self.token_created_at.lock().unwrap() = util::now_ms();
+                *self.token_override.lock().unwrap_or_else(|e| e.into_inner()) = Some(new_token.clone());
+                *self.token_created_at.lock().unwrap_or_else(|e| e.into_inner()) = util::now_ms();
                 ok(json!({"ok": true, "token": new_token,
                     "message": "token 已輪替，舊 token 立即失效；此頁面已更新，Pi extension 下次啟動 session 時取得新 token"}))
             }
@@ -9266,7 +10118,7 @@ impl App {
                 }
             }
             ("GET", ["api", "v12", "mcp", "oauth", "status"]) => {
-                let pending = self.oauth_pending.lock().unwrap().clone();
+                let pending = self.oauth_pending.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 ok(json!({"ok": true, "pending": pending}))
             }
             // ---- Telegram ----
@@ -9364,7 +10216,7 @@ impl App {
             // ---- 目標日誌單筆編輯/刪除 ----
             ("PATCH", ["api", "goals", id, "log", index]) => {
                 let idx: usize = index.parse().unwrap_or(usize::MAX);
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 match store.db.goals.iter_mut().find(|g| &g.id == id) {
                     Some(g) if idx < g.logs.len() => {
                         if let Some(text) = body["text"].as_str() {
@@ -9380,7 +10232,7 @@ impl App {
             }
             ("DELETE", ["api", "goals", id, "log", index]) => {
                 let idx: usize = index.parse().unwrap_or(usize::MAX);
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 match store.db.goals.iter_mut().find(|g| &g.id == id) {
                     Some(g) if idx < g.logs.len() => {
                         g.logs.remove(idx);
@@ -9423,7 +10275,7 @@ impl App {
             ("GET", ["api", "v12", "budget"]) => {
                 let settings = crate::v12::load_v12_settings(&self.home);
                 let (usage_days, offset) = {
-                    let store = self.store.lock().unwrap();
+                    let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     (store.db.usage_days.clone(), store.db.config.timezone_offset_minutes)
                 };
                 let today = util::date_key(util::now_ms(), offset);
@@ -9452,7 +10304,7 @@ impl App {
         Some(resp)
     }
     fn vault_status_json(&self) -> Value {
-        let vault = self.vault.lock().unwrap();
+        let vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
         json!({
             "ok": true,
             "exists": crate::v12::vault_exists(&self.home),
@@ -9488,7 +10340,7 @@ impl App {
         if cfg.url.trim().is_empty() {
             return Err("OAuth 只適用 HTTP MCP server（stdio 不需要）".into());
         }
-        if self.vault.lock().unwrap().is_none() {
+        if self.vault.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
             return Err("先建立並解鎖憑證庫（OAuth token 存加密庫）".into());
         }
         let meta = crate::v12::discover_oauth(&cfg.url, 15)?;
@@ -9507,7 +10359,7 @@ impl App {
         };
         let auth_url = crate::v12::authorization_url(
             &meta, &client_id, &redirect_uri, &state, &challenge, &scope, &cfg.url);
-        self.oauth_pending.lock().unwrap()
+        self.oauth_pending.lock().unwrap_or_else(|e| e.into_inner())
             .insert(server.to_string(), "等待瀏覽器登入回呼".into());
         let app = self.clone();
         let server_name = server.to_string();
@@ -9528,8 +10380,8 @@ impl App {
                 Ok(m) => m.clone(),
                 Err(e) => format!("OAuth 失敗：{}", e),
             };
-            app.oauth_pending.lock().unwrap().insert(server_name.clone(), message.clone());
-            let mut store = app.store.lock().unwrap();
+            app.oauth_pending.lock().unwrap_or_else(|e| e.into_inner()).insert(server_name.clone(), message.clone());
+            let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
             store.db.inbox.insert(0, InboxItem {
                 id: util::new_id("inbox"), title: "MCP OAuth".into(),
                 body: message.clone(), source: "mcp-oauth".into(),
@@ -9545,7 +10397,7 @@ impl App {
             "message": "請在瀏覽器開啟授權連結完成登入；完成後 token 自動存入加密庫（5 分鐘內）"}))
     }
     fn vault_store_oauth(&self, server: &str, tokens: &crate::v12::OAuthTokens) -> Result<(), String> {
-        let mut vault = self.vault.lock().unwrap();
+        let mut vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
         let (pass, data) = vault.as_mut().ok_or("憑證庫未解鎖")?;
         data.upsert(&format!("oauth-{}", server), "oauth", &tokens.to_vault_value(), "allow")?;
         let pass = pass.clone();
@@ -9557,7 +10409,7 @@ impl App {
     pub fn mcp_oauth_refresh_if_needed(&self, server: &str) -> Result<(), String> {
         let name = format!("oauth-{}", server);
         let raw = {
-            let vault = self.vault.lock().unwrap();
+            let vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
             vault.as_ref().and_then(|(_, d)| d.get(&name)).map(|e| e.value.clone())
         };
         let Some(raw) = raw else { return Ok(()) };
@@ -9579,7 +10431,7 @@ impl App {
             return Err("image_generate 需要 prompt".into());
         }
         let settings = crate::v12::load_v12_settings(&self.home);
-        let image_models = crate::v12::image_capable_models(&self.models.lock().unwrap());
+        let image_models = crate::v12::image_capable_models(&self.models.lock().unwrap_or_else(|e| e.into_inner()));
         if settings.media.image_endpoint.trim().is_empty() {
             return Err(format!(
                 "圖片生成不可用：Pi provider 無標準圖片生成 API{}。請在 Settings > General > 媒體生成設定 OpenAI 相容 endpoint + 模型 + 憑證引用後再試，不假裝已生成。",
@@ -9599,7 +10451,7 @@ impl App {
         let rel = format!("workspace/library/media/image-{}.png", util::now_ms());
         util::atomic_write(&self.home.join(&rel), &bytes).map_err(|e| e.to_string())?;
         if !chat_id.is_empty() {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
                 chat.messages.push(Msg {
                     id: util::new_id("msg"), role: "system".into(),
@@ -9641,7 +10493,7 @@ impl App {
             util::now_ms(), slugify(title));
         let _ = util::atomic_write(&self.home.join(&script_rel),
             format!("# {}\n\n{}", title, script).as_bytes());
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         store.db.feed.insert(0, FeedItem {
             id: util::new_id("feed"), title: format!("🎙 {}", title),
             body: format!("Podcast 音檔已產生：{}\n腳本：{}\n（本地發布進 Library/Feed；公開 podcast feed 需雲端託管，Meowse 不假裝已上架）", rel, script_rel),
@@ -9720,7 +10572,7 @@ impl App {
         fs::rename(&src, &dest).map_err(|e| e.to_string())?;
         let new_rel = dest.strip_prefix(&self.home).unwrap_or(&dest).display().to_string();
         // 釘選清單同步
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         for pinned in store.db.pinned_files.iter_mut() {
             if pinned == rel {
                 *pinned = new_rel.clone();
@@ -9823,7 +10675,7 @@ impl App {
         let mut total_msgs = 0usize;
         let mut memory_text = String::new();
         {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             for chat in &chats {
                 let messages: Vec<Msg> = chat.messages.iter().map(|(role, text, ts)| Msg {
                     id: util::new_id("msg"), role: role.clone(), text: text.clone(),
@@ -9870,7 +10722,7 @@ impl App {
         if chat_id.is_empty() {
             return;
         }
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
             chat.messages.push(Msg {
                 id: util::new_id("msg"),
@@ -10148,7 +11000,7 @@ impl App {
                     &format!("🗄 已建立資料庫「{}」（{} 張表）", name, tables),
                     json!({"type": "database", "name": name,
                            "path": v["path"], "tables": tables}));
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.log_activity("database", &format!("agent 建立資料庫 {}", name));
                 store.save();
                 Ok(json!({"ok": true, "database": v,
@@ -10246,7 +11098,7 @@ impl App {
                     &format!("🌐 已建立 Space「{}」", name),
                     json!({"type": "space", "name": name, "path": rel,
                            "hasData": !data_info.is_null()}));
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.log_activity("space", &format!("agent 建立 space {}", rel));
                 store.save();
                 Ok(json!({"ok": true, "path": rel, "data": data_info,
@@ -10482,7 +11334,7 @@ impl App {
                 if title.is_empty() {
                     return Err("booking_track 需要 title（訂單名稱）".into());
                 }
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let item = Tracking {
                     id: util::new_id("track"),
                     title: title.clone(),
@@ -10509,7 +11361,7 @@ impl App {
             "goal_log_edit" => {
                 let goal_id = args["goalId"].as_str().unwrap_or("");
                 let index = args["index"].as_u64().ok_or("goal_log_edit 需要 index")? as usize;
-                let mut store = self.store.lock().unwrap();
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let goal = store.db.goals.iter_mut().find(|g| g.id == goal_id)
                     .ok_or("找不到目標（先 goal_list 查）")?;
                 if index >= goal.logs.len() {

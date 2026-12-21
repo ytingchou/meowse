@@ -84,7 +84,8 @@ pub fn v12_settings_path(home: &Path) -> PathBuf {
     home.join("v12.json")
 }
 pub fn load_v12_settings(home: &Path) -> V12Settings {
-    let mut s: V12Settings = fs_read_json(&v12_settings_path(home)).unwrap_or_default();
+    // v0.15 (S-10)：損壞先備份壞檔再用預設值，不靜默重置
+    let mut s: V12Settings = util::load_json_sidecar_or_default(&v12_settings_path(home));
     if s.telegram.api_base.trim().is_empty() {
         s.telegram.api_base = "https://api.telegram.org".into();
     }
@@ -98,11 +99,7 @@ pub fn load_v12_settings(home: &Path) -> V12Settings {
 }
 pub fn save_v12_settings(home: &Path, s: &V12Settings) -> Result<(), String> {
     let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
-    std::fs::write(v12_settings_path(home), text).map_err(|e| e.to_string())
-}
-fn fs_read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
-    let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
+    util::atomic_write(&v12_settings_path(home), text.as_bytes()).map_err(|e| e.to_string())
 }
 
 // ============================ 加密憑證庫 Vault ============================
@@ -868,9 +865,25 @@ pub fn start_oauth_callback(
             match listener.accept() {
                 Ok((mut stream, _)) => {
                     stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
-                    let mut buf = [0u8; 8192];
-                    let n = stream.read(&mut buf).unwrap_or(0);
-                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    // 讀到 header 結束為止（單次 read 可能只拿到部分
+                    // request，state 被截斷會誤判 CSRF）
+                    let mut raw = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    loop {
+                        match stream.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                raw.extend_from_slice(&buf[..n]);
+                                if raw.windows(4).any(|w| w == b"\r\n\r\n")
+                                    || raw.len() > 16384
+                                {
+                                    break;
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    let req = String::from_utf8_lossy(&raw).to_string();
                     let first = req.lines().next().unwrap_or("");
                     let path = first.split_whitespace().nth(1).unwrap_or("");
                     let qs = path.split_once('?').map(|(_, q)| q).unwrap_or("");
@@ -1099,12 +1112,68 @@ pub struct WorkflowStore {
 pub fn workflows_path(home: &Path) -> PathBuf {
     home.join("workflows.json")
 }
-pub fn load_workflows(home: &Path) -> WorkflowStore {
-    fs_read_json(&workflows_path(home)).unwrap_or_default()
+
+/// v0.15 (S-8)：workflows.json 全域鎖。workflow 平行步驟（上限 4）
+/// 各自 load-modify-write，舊版無鎖＋plain fs::write 會互覆/寫一半
+/// 整檔損壞。load/save 各自持鎖＋atomic_write；但 load→改→save
+/// 跨呼叫仍有競態，呼叫端應改用 update_workflows /
+/// workflow_set_step_state（鎖涵蓋整個 read-modify-write）。
+static WORKFLOWS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn workflows_guard() -> std::sync::MutexGuard<'static, ()> {
+    WORKFLOWS_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
-pub fn save_workflows(home: &Path, store: &WorkflowStore) -> Result<(), String> {
+
+fn load_workflows_locked(home: &Path) -> WorkflowStore {
+    // S-10：損壞先備份壞檔（.bak-<時間>）再回預設，不靜默重置
+    util::load_json_sidecar_or_default(&workflows_path(home))
+}
+
+fn save_workflows_locked(home: &Path, store: &WorkflowStore) -> Result<(), String> {
     let text = serde_json::to_string_pretty(store).map_err(|e| e.to_string())?;
-    std::fs::write(workflows_path(home), text).map_err(|e| e.to_string())
+    util::atomic_write(&workflows_path(home), text.as_bytes()).map_err(|e| e.to_string())
+}
+
+pub fn load_workflows(home: &Path) -> WorkflowStore {
+    let _g = workflows_guard();
+    load_workflows_locked(home)
+}
+
+pub fn save_workflows(home: &Path, store: &WorkflowStore) -> Result<(), String> {
+    let _g = workflows_guard();
+    save_workflows_locked(home, store)
+}
+
+/// 原子 read-modify-write：全程持鎖，平行步驟互不覆寫。
+/// closure 回 Err 時不寫檔。回傳 closure 的值。
+pub fn update_workflows<T>(
+    home: &Path,
+    f: impl FnOnce(&mut WorkflowStore) -> Result<T, String>,
+) -> Result<T, String> {
+    let _g = workflows_guard();
+    let mut store = load_workflows_locked(home);
+    let out = f(&mut store)?;
+    save_workflows_locked(home, &store)?;
+    Ok(out)
+}
+
+/// 原子更新單一步驟狀態（app 平行步驟 set_state 的專用入口）：
+/// 找到 run 才寫入並回 Ok(true)，run 不存在回 Ok(false) 不寫檔。
+pub fn workflow_set_step_state(
+    home: &Path,
+    run_id: &str,
+    step_id: &str,
+    value: Value,
+) -> Result<bool, String> {
+    update_workflows(home, |store| {
+        match store.runs.iter_mut().find(|r| r.id == run_id) {
+            Some(run) => {
+                run.step_states.insert(step_id.to_string(), value);
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    })
 }
 pub fn validate_workflow(def: &WorkflowDef) -> Result<(), String> {
     if def.name.trim().is_empty() {

@@ -1,10 +1,45 @@
-# Meowse（喵斯）v0.13.0
+# Meowse（喵斯）v0.16.0
 
 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本地個人助理：單一執行檔、Linux + Windows、免安裝、local-first、資料只存本機。名字 = Muse + meow。
 
 底層 agent 是 Pi 正式 RPC 模式（`pi --mode rpc`，JSONL over stdin/stdout）。Meowse 負責 UI、記憶、目標、排程、子代理、成果庫、核准卡與模型路由；模型推理與工具執行由 Pi 負責。
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
+
+## v0.16.0 規模牆＋對話精修（語音除外）
+
+- **規模牆（500 對話/20.8MB 實測）**：對話列表分頁 API（?limit/offset，UI 載入更多）、訊息分頁（?msgLimit/msgBefore，往上捲載入更早）、搜尋索引啟動背景預熱＋indexing 進度提示、開對話只在真有未讀時寫入。量測：列表 171KB/11.9ms→34KB/2.4ms、開對話 68ms→0.7ms、搜尋首次 1.6s→預熱後 8.8ms、soak 2400 請求 0 錯誤 3.3s、冷啟動 935ms。
+- **訊息多泡泡分段**：assistant 回覆依段落拆多泡泡（code fence 不拆、串流中同步分段、反應/引用/操作在最後泡泡、歷史相容）。
+- **對話內搜尋多筆跳轉**：Cmd+Shift+K 搜尋列、命中數、上一筆/下一筆（Enter/Shift+Enter）、高亮跳轉、未渲染區自動展開。
+- **滑動回覆視覺回饋**：右滑位移＋↩ 圖示淡入＋震動回饋，放開回彈。
+- 誠實未驗證：Windows 實機手勢、真 Pi 長回覆分段節奏、長週期 soak。
+
+## v0.15.0 品質版：防殭屍＋修延遲地板
+
+依 docs/gap-audit-fine.zh-TW.md 第十章九項全修：
+
+- **accept 延遲地板消除**：blocking accept＋喚醒連線取代 100ms 輪詢；新連線 p50 100.2ms→個位數 ms（tests/v15.rs 實測）；header 行長上限、SSE ping 25s→5s 斷線即回收。
+- **防殭屍**：handler catch_unwind 隔離（500 不拖死服務）、連線計數 RAII 回收、毒鎖 into_inner 復原、supervisor heartbeat（2s 心跳、15s 停滯判定殭屍整樹重啟＋Activity/通知）。
+- **程序樹管理**：Linux process group / Windows Job Object（FFI），Pi/MCP/Chrome/supervisor 子程序整樹回收不變孤兒；啟動清理殘留孤兒（pid+啟動時間驗證，pid 重用不誤殺）。
+- **寫入誠實化**：journal/檔案寫入失敗記錄 last_save_error、try_save 回 Result、狀態列紅字警示；workflow 並行寫加鎖＋atomic、壞檔備份不靜默重置；last_read_at 指紋漏欄位修復＋欄位覆蓋自動檢查。
+- **真單例鎖**：檔案鎖仲裁（flock/LockFileEx），第二實例提示既有 pid/埠；supervised 撞鎖以退出碼 76 告知 supervisor 停下，不靜默無 watchdog。
+- **中斷回復**：workflow/子代理 running→interrupted、未決核准卡過期進歷史＋Inbox 通知，不卡 running 不消失。
+- **更新確認延後到健康**：存活滿 60s 健康期才清除 pending，健康期內崩潰仍可回退；降版不回退資料明說。
+- **設定去假＋分層**：頻率下拉對齊 high/medium/low、General 拆常用/進階、降級狀態（DEMO/vault/備份/MCP）進狀態列。
+- 誠實未驗證：Windows Job Object/LockFileEx 實機（僅交叉編譯）、真 Pi、長週期 soak。
+
+## v0.14.0 Supervisor watchdog＋自動更新重啟＋即時狀態列＋對話精修
+
+缺口補齊：主程序崩潰無 watchdog、更新後不自動重啟、頭像名字下無即時狀態列。本版：
+
+- **Supervisor watchdog**：預設啟動即 spawn 子程序跑服務本體（環境變數標記防遞迴，token 跨重啟不變、URL 不變）；崩潰退避重啟（1s/2s/5s/15s/60s）、連續崩潰熔斷（5 次/10 分鐘停止並記錄＋桌面通知）；正常退出（匣退出/CLI stop/退出碼 0）不重啟，退出碼 75 為請求重啟；`--no-supervisor` 可關。狀態持久化 `supervisor.json`，`meowse doctor` 顯示狀態/重啟次數/上次崩潰原因；重啟事件經 `service-events.jsonl` 進 Activity/Inbox＋桌面/ntfy（免打擾/總開關生效），狀態回復沿用排程 missed/中斷 run/草稿機制。`/api/health` 健康檢查（免 token）。
+- **自動更新＋更新後自動重啟**：設定三檔（只通知預設/自動下載/自動套用重啟，Settings > General 可選）；下載先暫存 `updates/`（checksum＋魔術字校驗），套用備份舊版後由 supervisor 帶新 binary 重啟、版本確認進 Inbox，**新版啟動快速崩潰自動回退舊版並通知**（`update-pending.json`）；更新狀態進狀態列與 Activity；離線誠實顯示 lastError，不假裝檢查過。CLI `meowse update` 套用後若服務執行中自動請求重啟。
+- **頭像下即時狀態列**：名字下方即時顯示最重要狀態，優先序 等待核准(N)＞服務重啟中/已停止＞更新待重啟/已下載/有新版本＞子代理執行中(N)＞對話處理中(N)＞排程執行中＞背景巡邏中＞閒置（有測試）；點擊開狀態面板對應分頁；SSE 即時推送、匣 tooltip 同步；重要變化桌面+ntfy（免打擾/總開關生效，核准不重複通知）。`/api/status` 聚合（服務/版本/核准/子代理/對話/排程/更新/健康/supervisor）＋CLI `meowse status [--json]` / `stop` / `restart`；Activity 面板頂部「服務狀態」卡（含重啟服務鈕）。
+- **權限事件整合**：核准等待進狀態列計數；Always allow 建立/撤銷、逐項權限變更與 reset 進 Activity＋通知（Settings > Permissions「權限變更通知」可關，Activity 照記）。
+- **精巧通知設計**（盤整表見 gap-audit-fine 通知專章）：三級路由——即時打斷（核准/崩潰重啟/安全，免打擾仍送）、一般（排程/子代理/更新）、安靜累積（巡邏無變化不通知、Feed/Ideas 只進 Inbox 徽章）；同事件合併去重（一般 60s/失敗 5 分鐘防洗版，歷史計數 ×N）；正在看該對話不跳 toast（已讀即消）；核准 2 分/5 分提醒節奏（最多兩次）；toast 可點直達對話/Approvals/分頁；未讀計數 rail/匣/狀態列/Inbox 同源同步；Settings 逐類開關（核准/排程/巡邏/Feed/Ideas/更新/系統，關閉只停打擾照累積）＋Activity 通知歷史。桌面/ntfy 無 Allow/Deny 按鈕誠實降級（Telegram 有核准按鈕），滑掉不等於拒絕。
+- **處理中仍可對話**：串流/工具/子代理/排程背景處理期間 UI 不阻塞——可切換 side chats 平行送訊息、同對話 Enter 插話（steer）/Alt+Enter 排隊（follow-up）、composer 永遠可輸入（有輸入時送出鈕是插話、沒輸入才是停止）、狀態列顯示處理中但不擋操作。實測（fake-pi）：長任務中切換對話 11–18ms、其他對話送訊息約 183ms 且約 200ms 完成（長任務仍在跑）、steer/followUp POST 約 100ms、背景排程中前景 POST 84ms、核准等待中其他對話 POST 101ms（tests/v14.rs 附數字）。
+- **對話體驗精修**（盤整表見 [docs/gap-audit-fine.zh-TW.md](docs/gap-audit-fine.zh-TW.md) 對話專章）：串流不搶捲動（「回到最新」pill）、長訊息摺疊、日期分隔、markdown 補 blockquote/hr/有序與巢狀清單/表格表頭橫捲/程式碼語言標籤＋複製鈕、反應樂觀即時更新＋雙擊 ❤️、圖片 lightbox、選項 chips 點過停用、對話列表未讀徽章＋處理中標示、inline 錯誤卡＋重試上一則、長輸入展開、IME 229 guard、長按選單 View sources。待補明列 v0.15：多泡泡分段、對話內搜尋多筆跳轉、滑動回覆視覺回饋。
+- 截圖：`docs/screenshots/v0.14-status.png`（頭像狀態列＋Activity 服務狀態卡）。誠實未驗證：Windows supervisor/更新回退/匣 tooltip 實機、真 Pi steer 即時性、真桌面通知與 ntfy 手機端、真手機手勢。
 
 ## v0.13.0 Spaces 資料層＋本地資料庫
 
@@ -203,12 +238,14 @@ meowse-windows-x86_64.exe doctor
 
 | 指令 | 說明 |
 |---|---|
-| `meowse [--port N] [--no-open] [--demo]` | 啟動 server + 開瀏覽器 |
-| `meowse doctor` | 檢查 Pi 路徑/版本/可用模型/路由結果/資料目錄/埠/extension |
+| `meowse [--port N] [--no-open] [--demo] [--no-supervisor]` | 啟動 server + 開瀏覽器（預設 supervisor watchdog 崩潰自動重啟，`--no-supervisor` 關閉） |
+| `meowse status [--json]` | 服務狀態聚合（狀態列 headline/核准/子代理/對話/排程/更新/supervisor；連不上誠實顯示離線） |
+| `meowse stop` / `meowse restart` | 請求服務停止（不重啟）/重啟（supervisor 帶起，更新後自動回退保護） |
+| `meowse doctor` | 檢查 Pi 路徑/版本/可用模型/路由結果/資料目錄/埠/extension/supervisor/更新狀態 |
 | `meowse ask "問題" [--deep\|--fast]` | 一次性 prompt，輸出到終端 |
 | `meowse export [路徑]` / `meowse import <路徑>` | 備份匯出/還原（含記憶、目標、排程、對話） |
 | `meowse install-extension` | 安裝核准閘門（bash/PowerShell/cmd）＋MCP＋瀏覽器＋排程/記憶/目標/追蹤/子代理/Feed/Ideas＋結構化卡片（`card_list`/`card_agenda`/`card_options`）＋文件產出（`document_create`）extension 到 `~/.pi/agent/extensions/` |
-| `meowse update [--check]` | 檢查 GitHub 最新版；無 `--check` 時下載+校驗 checksum+備份替換（重啟生效） |
+| `meowse update [--check]` | 檢查 GitHub 最新版；無 `--check` 時下載+校驗 checksum+備份替換，服務執行中自動請求重啟（新版崩潰自動回退） |
 | `meowse browser status` / `open <url> [--headless]` / `extract` / `screenshot` / `close` | 本機瀏覽器自動化（CDP 直連 Chrome/Edge，獨立 profile） |
 | `meowse mcp list` / `test <name>` / `tools <name>` / `call <name> <tool> '<json>'` | 公司內 MCP 管理與呼叫（遵守 allow/ask/deny 權限） |
 | `meowse --version` | 版本 |
@@ -234,7 +271,8 @@ Meowse 不發明 provider model ID。啟動時用 Pi RPC `get_available_models` 
 - `workspace/spaces/`、`workspace/library/`：agent 交付物（HTML/Markdown/檔案），UI 內預覽/下載；space 資料層在 `workspace/spaces/<stem>.space/`（space.json manifest＋data.db）
 - `workspace/databases/`：使用者本地 SQLite 資料庫（*.db，Library > Databases 管理，含在備份內）
 - `skills/`：內建 5 個 skill 範本（晨報、週報、檔案整理、網頁研究、記憶整理），可自行修改/新增；`skills-state.json` 存啟停狀態（停用不注入 system prompt）
-- `update.json`：更新設定（啟用/repo/apiBase/上次檢查）；`workspace/library/documents/`：document_create 產出文件
+- `update.json`：更新設定（啟用/模式三檔/repo/apiBase/上次檢查/已下載/上次套用）；`updates/`：已下載暫存更新包；`update-pending.json`：已套用待版本確認（崩潰回退依據）；`workspace/library/documents/`：document_create 產出文件
+- `supervisor.json`：supervisor 狀態（重啟/崩潰次數、上次崩潰原因）；`service-events.jsonl`：supervisor→服務事件佇列（消費後進 Activity/Inbox）；`stop-request.json`/`restart-request.json`：CLI stop/restart 請求檔
 - `mcp.json`：公司內 MCP server 設定（密鑰以 `$VAR` 引用，不進匯出備份；見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)）
 - `browser.json`：per-site 權限/evaluate/headless/attach 設定；`browser-profile/`：瀏覽器獨立 profile（登入狀態只存這裡，不進匯出備份）；`browser-activity.jsonl`：瀏覽器動作紀錄
 - `pi-sessions/`：Pi session 檔

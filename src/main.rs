@@ -12,8 +12,12 @@ use meowse::util;
 fn print_help() {
     println!(
         "Meowse（喵斯）v{} — Rust + Pi Coding Agent 本地個人助理\n\n\
-         用法：\n  meowse [--port N] [--no-open] [--demo]   啟動 server 並開瀏覽器（預設）\n  \
-         meowse doctor                            檢查 Pi / 模型 / 資料目錄 / 埠\n  \
+         用法：\n  meowse [--port N] [--no-open] [--demo]   啟動 server 並開瀏覽器（預設 supervisor 監控，崩潰自動重啟）\n  \
+         meowse --no-supervisor                   不用 supervisor 直接啟動（崩潰不自動重啟）\n  \
+         meowse status [--json]                   服務狀態（supervisor/版本/核准/子代理/排程/更新聚合）\n  \
+         meowse stop                              停止服務（supervisor 不重啟）\n  \
+         meowse restart                           重啟服務（supervisor 帶起新程序）\n  \
+         meowse doctor                            檢查 Pi / 模型 / 資料目錄 / 埠 / supervisor\n  \
          meowse ask \"問題\" [--deep|--fast]        一次性 prompt，串流輸出到終端\n  \
          meowse export [路徑] [--encrypt]         匯出備份（--encrypt 用環境變數 MEOWSE_BACKUP_PASSPHRASE 加密）\n  \
          meowse import <路徑>                     從備份還原（加密備份同上環境變數給密碼）\n  \
@@ -30,7 +34,7 @@ fn print_help() {
          meowse autostart on|off|status           開機自動啟動（Windows HKCU Run / Linux XDG autostart）\n  \
          meowse quick-chat [--start]              開啟/聚焦 Quick chat（Wayland 自訂快捷鍵綁此指令）\n  \
          meowse notify <標題> <內容> [--approval] 送原生通知（受免打擾設定管制）\n  \
-         meowse update [--check]                  檢查 GitHub 最新版；無 --check 時下載+校驗 checksum+備份替換（重啟生效）\n  \
+         meowse update [--check]                  檢查 GitHub 最新版；無 --check 時下載+校驗 checksum+備份替換並請求服務重啟（失敗自動回退）\n  \
          meowse --version                         版本\n\n\
          環境變數：MEOWSE_HOME（資料目錄）、MEOWSE_PI（pi 路徑）、MEOWSE_PORT、MEOWSE_TOKEN、MEOWSE_DEMO=1、MEOWSE_BROWSER（Chrome/Edge 路徑）",
         VERSION
@@ -48,6 +52,19 @@ fn main() {
         Some("--version") | Some("-V") | Some("version") => println!("meowse {}", VERSION),
         Some("--help") | Some("-h") | Some("help") => print_help(),
         Some("doctor") => doctor(&home),
+        Some("status") => status_cli(&home, args.iter().any(|a| a == "--json")),
+        Some("stop") => {
+            match meowse::v14::write_request(&meowse::v14::stop_request_path(&home), "cli-stop") {
+                Ok(()) => println!("已送出停止請求：服務將正常退出，supervisor 不會重啟（若服務未執行，下次啟動會忽略此陳舊請求）。"),
+                Err(e) => { eprintln!("送出停止請求失敗：{}", e); std::process::exit(1); }
+            }
+        }
+        Some("restart") => {
+            match meowse::v14::write_request(&meowse::v14::restart_request_path(&home), "cli-restart") {
+                Ok(()) => println!("已送出重啟請求：supervisor 將重新啟動服務（若以 --no-supervisor 執行則不會自動重啟）。"),
+                Err(e) => { eprintln!("送出重啟請求失敗：{}", e); std::process::exit(1); }
+            }
+        }
         Some("ask") => {
             let mode = if args.iter().any(|a| a == "--deep") {
                 "deep"
@@ -222,11 +239,36 @@ fn main() {
                                     std::process::exit(1);
                                 });
                                 match meowse::v10::apply_update(&exe, &bytes, latest) {
-                                    Ok(backup) => println!(
-                                        "已更新 v{} -> v{}（{} bytes，sha256 {}…，checksum {}）。舊版備份：{}。請重啟 Meowse 生效。",
-                                        VERSION, latest, bytes.len(), &digest[..12],
-                                        if verified { "已校驗" } else { "release 無 SHA256SUMS，未校驗" },
-                                        backup.display()),
+                                    Ok(backup) => {
+                                        // v0.14 pending 記錄（新版確認/失敗回退）
+                                        let pending = meowse::v14::PendingUpdate {
+                                            from_version: VERSION.to_string(),
+                                            to_version: latest.to_string(),
+                                            backup_path: backup.display().to_string(),
+                                            exe_path: exe.display().to_string(),
+                                            applied_at: util::now_ms(),
+                                            attempted_at: 0,
+                                        };
+                                        let _ = meowse::v14::save_pending_update(&home, &pending);
+                                        // 服務執行中就請求 supervisor 帶新版重啟
+                                        let running = matches!(
+                                            meowse::v12::check_instance(&home),
+                                            meowse::v12::InstanceState::Running { .. });
+                                        let restart_note = if running
+                                            && meowse::v14::write_request(
+                                                &meowse::v14::restart_request_path(&home),
+                                                "cli-update").is_ok()
+                                        {
+                                            "已請求執行中服務重啟帶新版（啟動失敗 supervisor 自動回退舊版）。"
+                                        } else {
+                                            "請啟動 Meowse 生效（新版啟動失敗時 supervisor 會自動回退舊版）。"
+                                        };
+                                        println!(
+                                            "已更新 v{} -> v{}（{} bytes，sha256 {}…，checksum {}）。舊版備份：{}。{}",
+                                            VERSION, latest, bytes.len(), &digest[..12],
+                                            if verified { "已校驗" } else { "release 無 SHA256SUMS，未校驗" },
+                                            backup.display(), restart_note)
+                                    }
                                     Err(e) => { eprintln!("更新失敗：{}", e); std::process::exit(1); }
                                 }
                             }
@@ -242,21 +284,124 @@ fn main() {
         }
         Some("mcp") => mcp_cli(&home, &args[1..]),
         Some("browser") => browser_cli(&home, &args[1..]),
-        _ => serve(home, token, force_demo, &args),
+        _ => {
+            // v0.14 supervisor 模式（預設）：父程序監控子程序，崩潰退避
+            // 重啟、連續崩潰熔斷、更新後帶新 binary 重啟/失敗回退。
+            // 子程序以 MEOWSE_SUPERVISED=1 標記避免遞迴；--no-supervisor 關閉。
+            if meowse::v14::is_supervised() || args.iter().any(|a| a == "--no-supervisor") {
+                serve(home, token, force_demo, &args);
+            } else {
+                let exe = std::env::current_exe().unwrap_or_else(|e| {
+                    eprintln!("找不到目前執行檔路徑，無法啟動 supervisor：{}", e);
+                    std::process::exit(1);
+                });
+                // token 由 supervisor 產生並傳給子程序，重啟前後 URL 不變
+                let extra_env = vec![
+                    ("MEOWSE_TOKEN".to_string(), token),
+                    ("MEOWSE_HOME".to_string(), home.display().to_string()),
+                ];
+                let code = meowse::v14::run_supervisor(&home, &exe, &args, &extra_env);
+                std::process::exit(code);
+            }
+        }
+    }
+}
+
+/// v0.14 `meowse status`：優先打執行中服務的 /api/status 聚合；
+/// 連不上時誠實顯示離線 + supervisor 狀態檔 + 更新設定。
+fn status_cli(home: &std::path::Path, json_out: bool) {
+    let runtime = desktop::read_runtime(home);
+    let mut live: Option<serde_json::Value> = None;
+    let mut live_error = String::new();
+    if let Some(rt) = &runtime {
+        if let Some(url) = rt["url"].as_str() {
+            // runtime url 形如 http://127.0.0.1:7788/?token=...（不印出 token）
+            if let Some((base, query)) = url.split_once("/?") {
+                let status_url = format!("{}/api/status?{}", base, query);
+                match meowse::v10::http_get_bytes(&status_url) {
+                    Ok((_code, body)) => {
+                        live = serde_json::from_slice(&body).ok();
+                        if live.is_none() {
+                            live_error = "服務回應不是 JSON".into();
+                        }
+                    }
+                    Err(e) => live_error = e,
+                }
+            }
+        }
+    }
+    if json_out {
+        let doc = serde_json::json!({
+            "live": live,
+            "liveError": live_error,
+            "supervisor": meowse::v14::supervisor_json(home),
+            "version": VERSION,
+        });
+        println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_default());
+        return;
+    }
+    println!("🐱 Meowse status（本機 binary v{}）", VERSION);
+    match &live {
+        Some(v) => {
+            let svc = &v["service"];
+            println!("服務：執行中 v{}（{}）", v["version"].as_str().unwrap_or("?"),
+                if v["demo"].as_bool().unwrap_or(false) { "DEMO 模式" } else { "Pi 模式" });
+            println!("狀態列：{}", svc["headline"]["label"].as_str().unwrap_or("閒置"));
+            println!("等待核准：{}；子代理執行中：{}；排程執行中：{}；巡邏：{}；未讀 Inbox：{}",
+                svc["pendingApprovals"], svc["subagentsRunning"],
+                svc["schedulesRunning"],
+                if svc["patrolRunning"].as_bool().unwrap_or(false) { "執行中" } else { "無" },
+                svc["unreadInbox"]);
+            let upd = &svc["update"];
+            println!("更新：模式 {}；最新已知 {}；{}；{}",
+                upd["mode"].as_str().unwrap_or("notify"),
+                if upd["lastLatest"].as_str().unwrap_or("").is_empty() { "未知".into() }
+                    else { format!("v{}", upd["lastLatest"].as_str().unwrap_or("")) },
+                if upd["updateAvailable"].as_bool().unwrap_or(false) { "有新版" } else { "無新版" },
+                if upd["pendingRestart"].as_bool().unwrap_or(false) { "已套用待重啟" }
+                    else if upd["downloaded"].as_bool().unwrap_or(false) { "已下載待套用" }
+                    else { "無待套用更新" });
+            if !upd["lastError"].as_str().unwrap_or("").is_empty() {
+                println!("更新檢查錯誤（離線誠實顯示）：{}", upd["lastError"].as_str().unwrap_or(""));
+            }
+        }
+        None => {
+            println!("服務：離線（連不上執行中服務{}）",
+                if live_error.is_empty() { String::new() } else { format!("：{}", live_error) });
+        }
+    }
+    for line in meowse::v14::doctor_lines(home) {
+        println!("{}", line);
     }
 }
 
 fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[String]) {
-    // v0.12 單例鎖：已有 Meowse 在跑就提示既有埠，不雙開搶 profile/資料
+    // v0.15 真單例鎖：檔案鎖仲裁（非 check-then-write 競態），
+    // 第二實例誠實提示既有 pid/埠；supervised 時以專屬退出碼告知
+    // supervisor 停下（不以 0 裝正常造成靜默無 watchdog）。
+    let mut _singleton_guard: Option<meowse::v15::SingletonGuard> = None;
     if !args.iter().any(|a| a == "--allow-multiple") {
-        if let meowse::v12::InstanceState::Running { pid, port } =
-            meowse::v12::check_instance(&home)
-        {
-            println!("🐱 Meowse 已在執行（pid {}，http://127.0.0.1:{}/）。", pid, port);
-            println!("   不重複啟動以免雙開搶資料/profile；要強制第二個實例加 --allow-multiple。");
-            return;
+        match meowse::v15::acquire_singleton(&home.join("instance.lock"), 0) {
+            Ok(g) => _singleton_guard = Some(g),
+            Err(meowse::v15::AcquireError::AlreadyRunning { info }) => {
+                println!("🐱 Meowse 已在執行（pid {}，http://127.0.0.1:{}/）。", info.pid, info.port);
+                println!("   不重複啟動以免雙開搶資料/profile；要強制第二個實例加 --allow-multiple。");
+                if meowse::v14::is_supervised() {
+                    std::process::exit(meowse::v14::ALREADY_RUNNING_EXIT_CODE);
+                }
+                return;
+            }
+            Err(e) => {
+                eprintln!("單例鎖取得失敗（{}），為避免雙開寫壞資料，停止啟動。", e);
+                std::process::exit(1);
+            }
         }
     }
+    // v0.15 heartbeat：supervisor 靠它偵測殭屍（活著但無回應）
+    let _heartbeat = meowse::v15::spawn_heartbeat(
+        meowse::v14::heartbeat_path(&home),
+        std::time::Duration::from_secs(2),
+    );
     let app = App::new(home.clone(), token.clone(), force_demo);
     let mut port: u16 = std::env::var("MEOWSE_PORT")
         .ok()
@@ -282,6 +427,9 @@ fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[Stri
             std::process::exit(1);
         }
     };
+    if let Some(g) = _singleton_guard.as_mut() {
+        let _ = g.update_port(port);
+    }
     app.set_api_base(format!("http://127.0.0.1:{}", port));
     let _ = meowse::v12::write_instance_lock(&home, port);
     let url = format!("http://127.0.0.1:{}/?token={}", port, token);
@@ -291,7 +439,7 @@ fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[Stri
         println!("   ⚠️ DEMO 模式：找不到 Pi（或指定 --demo），目前是 echo agent，不是真 agent。");
         println!("      跑 `meowse doctor` 看原因與修法。");
     } else {
-        let info = app.pi_info.lock().unwrap().clone();
+        let info = app.pi_info.lock().unwrap_or_else(|e| e.into_inner()).clone();
         println!("   Pi：{}（{}）", info.path, info.version);
     }
     println!("   開啟：{}", url);
@@ -300,6 +448,30 @@ fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[Stri
 
     let sched_app = app.clone();
     std::thread::spawn(move || sched_app.scheduler_loop());
+
+    // v0.14 stop/restart 請求檔監看（CLI stop/restart）：stop 正常退出
+    // （supervisor 不重啟）；restart 在 supervisor 模式以退出碼 75 請求
+    // 重啟，無 supervisor 時誠實忽略（supervisor 本身也會監看並處理）。
+    {
+        let poll_home = home.clone();
+        let started = util::now_ms();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if meowse::v14::request_pending(&meowse::v14::stop_request_path(&poll_home), started) {
+                println!("[meowse] 收到停止請求，正常退出");
+                std::process::exit(0);
+            }
+            if meowse::v14::request_pending(&meowse::v14::restart_request_path(&poll_home), started) {
+                if meowse::v14::is_supervised() {
+                    println!("[meowse] 收到重啟請求，交 supervisor 重新啟動");
+                    std::process::exit(meowse::v14::RESTART_EXIT_CODE);
+                } else {
+                    let _ = std::fs::remove_file(meowse::v14::restart_request_path(&poll_home));
+                    println!("[meowse] 收到重啟請求但以 --no-supervisor 執行，忽略（請手動重啟）");
+                }
+            }
+        });
+    }
 
     // v0.7 桌面常駐：系統匣 + 全域快捷鍵 + runtime.json（quick-chat 用）。
     // 關閉瀏覽器分頁不退出（server 本來就常駐）；退出走匣 Quit 或 Ctrl+C。
@@ -554,13 +726,30 @@ fn doctor(home: &std::path::Path) {
     for line in meowse::v13::doctor_lines(home) {
         println!("{}", line);
     }
+    // v0.14 supervisor watchdog + 更新模式
+    for line in meowse::v14::doctor_lines(home) {
+        println!("{}", line);
+    }
+    let upd = meowse::v10::load_update_settings(home);
+    println!("更新模式：{}（notify 只通知 / download 自動下載 / auto 自動套用重啟）；最新已知 {}；已下載 {}；上次套用確認 {}",
+        upd.mode,
+        if upd.last_latest.is_empty() { "未知".into() } else { format!("v{}", upd.last_latest) },
+        if upd.downloaded_version.is_empty() { "無".into() } else { format!("v{}", upd.downloaded_version) },
+        if upd.last_applied_version.is_empty() { "無".into() } else { format!("v{}", upd.last_applied_version) });
+    if !upd.last_error.is_empty() {
+        println!("更新檢查錯誤（離線誠實顯示）：{}", upd.last_error);
+    }
+    if let Some(p) = meowse::v14::load_pending_update(home) {
+        println!("待確認更新：v{} -> v{}（備份 {}；重啟後新版確認版本，啟動失敗 supervisor 自動回退）",
+            p.from_version, p.to_version, p.backup_path);
+    }
 }
 
 /// ask 模式起一個臨時本機 API，讓 Pi 的 MCP extension 能回呼 Meowse（核准卡需 UI，ask 模式 ask 工具會逾時被擋並誠實回報）
 fn start_ephemeral_api(app: &Arc<App>) {
     for port in 17788..17808u16 {
         if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            app.set_api_base(format!("http://127.0.0.1:{}", port));
+    app.set_api_base(format!("http://127.0.0.1:{}", port));
             let handler_app = app.clone();
             let handler: http::Handler =
                 Arc::new(move |req: Request| -> Response { handler_app.handle(req) });

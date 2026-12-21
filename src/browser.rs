@@ -1100,7 +1100,7 @@ impl BrowserManager {
         let Ok(v) = serde_json::from_str::<Value>(&text) else { return };
         let Some(port) = v["port"].as_u64().map(|p| p as u16) else { return };
         if cdp_reachable(port) {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.port = Some(port);
             inner.headless = v["headless"].as_bool().unwrap_or(false);
             inner.attached = v["attached"].as_bool().unwrap_or(false);
@@ -1177,7 +1177,7 @@ impl BrowserManager {
 
     fn detected(&self) -> Option<BrowserExe> {
         let cfg = load_config(&self.home);
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.detected.is_none() {
             inner.detected = Some(detect_browser(&cfg.browser_path));
         }
@@ -1185,7 +1185,7 @@ impl BrowserManager {
     }
 
     fn invalidate_detected(&self) {
-        self.inner.lock().unwrap().detected = None;
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).detected = None;
     }
 
     /// 目前狀態（不啟動瀏覽器）：stopped | running | error
@@ -1193,7 +1193,7 @@ impl BrowserManager {
         let cfg = load_config(&self.home);
         let exe = self.detected();
         let (port, headless, attached, last_error, last_hint, console, active_tab) = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             // 子程序死亡偵測
             if let Some(child) = inner.child.as_mut() {
                 if let Ok(Some(status)) = child.try_wait() {
@@ -1282,7 +1282,7 @@ impl BrowserManager {
         let cfg = load_config(&self.home);
         let want_headless = headless.unwrap_or(cfg.headless);
         {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(port) = inner.port {
                 if cdp_reachable(port) {
                     if inner.attached || inner.headless == want_headless {
@@ -1311,7 +1311,7 @@ impl BrowserManager {
                 });
             }
             {
-                let mut inner = self.inner.lock().unwrap();
+                let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 inner.port = Some(port);
                 inner.attached = true;
                 inner.headless = want_headless;
@@ -1369,6 +1369,7 @@ impl BrowserManager {
                 cmd.stdout(Stdio::from(log)).stderr(Stdio::from(log2));
             }
         }
+        crate::v15::configure_child_tree(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| {
             BrowserError::crashed(format!("啟動 {} 失敗：{}", exe.path, e))
         })?;
@@ -1403,7 +1404,7 @@ impl BrowserManager {
             std::thread::sleep(Duration::from_millis(250));
         }
         {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.child = Some(child);
             inner.port = Some(port);
             inner.headless = want_headless;
@@ -1430,7 +1431,7 @@ impl BrowserManager {
 
     pub fn stop(&self, source: &str) -> BResult<Value> {
         let (port, attached) = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             (inner.port, inner.attached)
         };
         let Some(port) = port else {
@@ -1438,7 +1439,7 @@ impl BrowserManager {
         };
         if attached {
             // attach 模式只解除連接，不關使用者的瀏覽器
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.port = None;
             inner.attached = false;
             drop(inner);
@@ -1456,13 +1457,14 @@ impl BrowserManager {
             }
         }
         {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(mut child) = inner.child.take() {
                 std::thread::sleep(Duration::from_millis(300));
                 if matches!(child.try_wait(), Ok(None)) {
-                    let _ = child.kill();
+                    let _ = crate::v15::kill_tree(&mut child);
+                } else {
+                    let _ = child.wait();
                 }
-                let _ = child.wait();
             }
             inner.port = None;
             inner.active_tab.clear();
@@ -1473,7 +1475,7 @@ impl BrowserManager {
     }
 
     fn set_error(&self, err: &BrowserError) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.last_error = err.message.clone();
         inner.last_hint = err.hint.clone();
     }
@@ -1506,22 +1508,26 @@ impl BrowserManager {
     /// 確保瀏覽器在跑（死亡自動重啟一次）；回傳 CDP port
     fn ensure_running(&self, source: &str) -> BResult<u16> {
         {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(port) = inner.port {
                 if cdp_reachable(port) {
                     return Ok(port);
                 }
             }
         }
-        let was_running = self.inner.lock().unwrap().port.is_some();
+        let was_running = self.inner.lock().unwrap_or_else(|e| e.into_inner()).port.is_some();
         if was_running {
             self.log_activity("restart", "瀏覽器已結束或無回應，自動重啟", true, source);
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.port = None;
-            inner.child = None;
+            // v0.15 S-5：先整樹 kill 再丟 handle，卡死瀏覽器不變孤兒佔 profile
+            if let Some(mut old) = inner.child.take() {
+                drop(inner);
+                let _ = crate::v15::kill_tree(&mut old);
+            }
         }
         let headless = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if was_running { Some(inner.headless) } else { None }
         };
         let v = self.start(headless, source)?;
@@ -1532,7 +1538,7 @@ impl BrowserManager {
 
     fn list_tabs(&self, port: u16) -> BResult<Vec<Value>> {
         let list = cdp_http(port, "GET", "/json/list")?;
-        let active = self.inner.lock().unwrap().active_tab.clone();
+        let active = self.inner.lock().unwrap_or_else(|e| e.into_inner()).active_tab.clone();
         let mut tabs: Vec<Value> = list
             .as_array()
             .cloned()
@@ -1573,7 +1579,7 @@ impl BrowserManager {
             }
             return Err(BrowserError::bad_request(format!("找不到分頁 {}", id)));
         }
-        let active = self.inner.lock().unwrap().active_tab.clone();
+        let active = self.inner.lock().unwrap_or_else(|e| e.into_inner()).active_tab.clone();
         if let Some(t) = pages.iter().find(|t| t["id"].as_str() == Some(active.as_str())) {
             return Ok(t.clone());
         }
@@ -1585,13 +1591,13 @@ impl BrowserManager {
         // 新版 Chrome 要求 PUT，舊版 GET；先 PUT 失敗再 GET
         let target = cdp_http(port, "PUT", &path).or_else(|_| cdp_http(port, "GET", &path))?;
         if let Some(id) = target["id"].as_str() {
-            self.inner.lock().unwrap().active_tab = id.to_string();
+            self.inner.lock().unwrap_or_else(|e| e.into_inner()).active_tab = id.to_string();
         }
         Ok(target)
     }
 
     pub fn current_url(&self) -> Option<String> {
-        let port = self.inner.lock().unwrap().port?;
+        let port = self.inner.lock().unwrap_or_else(|e| e.into_inner()).port?;
         if !cdp_reachable(port) {
             return None;
         }
@@ -1721,7 +1727,7 @@ impl BrowserManager {
                 let id = target["id"].as_str().unwrap_or("").to_string();
                 let url = target["url"].as_str().unwrap_or("").to_string();
                 cdp_http(port, "GET", &format!("/json/close/{}", id))?;
-                let mut inner = self.inner.lock().unwrap();
+                let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 if inner.active_tab == id {
                     inner.active_tab.clear();
                 }
@@ -1735,7 +1741,7 @@ impl BrowserManager {
                     return Err(BrowserError::bad_request("需要 tabId".into()));
                 }
                 cdp_http(port, "GET", &format!("/json/activate/{}", id))?;
-                self.inner.lock().unwrap().active_tab = id.to_string();
+                self.inner.lock().unwrap_or_else(|e| e.into_inner()).active_tab = id.to_string();
                 Ok(json!({"ok": true, "activeTab": id, "activityDetail": "切換分頁"}))
             }
             "open" | "navigate" => {
@@ -2099,7 +2105,7 @@ impl BrowserManager {
         let mut cdp = Cdp::connect_ws_url(ws_url)?;
         cdp.enable();
         if let Some(id) = target["id"].as_str() {
-            self.inner.lock().unwrap().active_tab = id.to_string();
+            self.inner.lock().unwrap_or_else(|e| e.into_inner()).active_tab = id.to_string();
         }
         Ok(cdp)
     }
@@ -2117,7 +2123,7 @@ impl BrowserManager {
 
     fn save_console(&self, cdp: &Cdp) {
         if !cdp.console.is_empty() {
-            self.inner.lock().unwrap().console = cdp.console.clone();
+            self.inner.lock().unwrap_or_else(|e| e.into_inner()).console = cdp.console.clone();
         }
     }
 
