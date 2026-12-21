@@ -4,7 +4,7 @@
 
 Meowse 把 Muse bot 的體驗（串流對話、結果優先 Steps、記憶、目標、排程、子代理、Feed/Ideas、成果庫、核准卡、精巧通知）搬到你自己的電腦上跑：UI、記憶、排程與權限由 Meowse 負責，模型推理與工具執行交給 Pi 正式 RPC 模式（`pi --mode rpc`）。不用雲端帳號、不用把資料交給第三方；公司內網、離線環境也能用（模型走你 Pi 既有設定，例如公司 LiteLLM）。
 
-目前版本：**v0.16.2**。詳細版本紀錄與功能對照見 [README.zh-TW.md](README.zh-TW.md)。
+目前版本：**v0.16.3**。詳細版本紀錄與功能對照見 [README.zh-TW.md](README.zh-TW.md)。
 
 ## 截圖
 

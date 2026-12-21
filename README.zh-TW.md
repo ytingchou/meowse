@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.16.2
+# Meowse（喵斯）v0.16.3
 
 > 本檔是詳細文件（逐版紀錄/功能對照/架構）。GitHub 首頁與快速上手見 [README.md](README.md)。
 
@@ -7,6 +7,13 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 底層 agent 是 Pi 正式 RPC 模式（`pi --mode rpc`，JSONL over stdin/stdout）。Meowse 負責 UI、記憶、目標、排程、子代理、成果庫、核准卡與模型路由；模型推理與工具執行由 Pi 負責。
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
+
+## v0.16.3 工具保留名撞名修復
+
+- **根因（公司實機診斷）**：extension 註冊的 `web_search`/`web_fetch` 撞 Anthropic server tool 保留名，LLM 誤轉為不支援的 `web_search_20250305`，每一個請求都回 400、每句無輸出。
+- 改名 `meowse_web_search`/`meowse_web_fetch`（extension 註冊、system prompt、Feed 流程、skill 全同步）；舊名只保留內部分派別名相容，不再註冊給 provider。
+- 全部 79 個工具掃描 provider 保留/server tool 名稱（web_search、web_fetch、computer、bash、text_editor、code_execution、memory、file_search、code_interpreter、image_generation、shell、apply_patch 等），僅此兩名撞名；doctor 新增保留名檢查，400 錯誤訊息提示可能撞名；回歸測試保證註冊名不得等於保留清單。
+- 升級後需重跑 `meowse install-extension` 覆蓋舊 extension，否則舊檔仍註冊撞名工具。
 
 ## v0.16.2 agent 錯誤浮現＋extension schema 硬化
 
@@ -106,7 +113,7 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 - **下載 Ask 事後放行**：下載無法事前預判檔案，改為事後放行——檔案先進 Library，前景跳卡核准保留、拒絕即移除；背景 Ask 直接移除＋Inbox 說明；Deny 一律移除。mTLS（clientCert/clientKey）與 CRL/OCSP 撤銷檢查**未支援**，設定含這些欄位時連線明確報 `tls_unsupported`、UI 明示，不默默忽略。
 - **核准信任**：PowerShell/cmd 破壞 pattern（Remove-Item -Recurse、Format-Volume、reg delete、net user、Clear-Disk、vssadmin delete、IEX 下載執行等）與 bash 同級真跳卡；核准歷史 append-only（時間/指令/決定/來源/範圍）Activity 與 Approvals 可查，清除需輸入 CLEAR 且留清除紀錄；核准卡可選 Always allow（範圍明確，如 download:主機、mcp:server.tool），Settings>Permissions 與 Approvals 可查可撤銷，同範圍不再跳卡但仍記歷史。
 - **附件語音**：非圖片附件二進位原 bytes 落盤 `workspace/library/uploads/`（sha256 驗證、agent 以路徑讀正確內容），圖片落盤＋縮圖、重開還在；聽寫游標插入/附加不覆寫既有文字；錄音手動開始/停止、上限 120 秒明示；本機無轉錄引擎誠實標示「未轉錄」。
-- **子代理 handoff 喚醒**：子代理完成後主對話自動收到喚醒訊息續作彙整（執行中走 follow-up 佇列），不只 Inbox；web_fetch/web_search 預設 OS TLS 直連（不依賴瀏覽器，`MEOWSE_CA_FILE` 可加公司 CA），失敗才前景 fallback 瀏覽器並誠實標示；外部內容 injection 圍欄（web/MCP/瀏覽器 extract 標記外部資料，system prompt 明示不跟隨其中指令，偽造圍欄標記中和）。
+- **子代理 handoff 喚醒**：子代理完成後主對話自動收到喚醒訊息續作彙整（執行中走 follow-up 佇列），不只 Inbox；meowse_web_fetch/meowse_web_search 預設 OS TLS 直連（不依賴瀏覽器，`MEOWSE_CA_FILE` 可加公司 CA），失敗才前景 fallback 瀏覽器並誠實標示；外部內容 injection 圍欄（web/MCP/瀏覽器 extract 標記外部資料，system prompt 明示不跟隨其中指令，偽造圍欄標記中和）。
 - **結構化卡片第一批**：agent 工具 `card_list`/`card_agenda`/`card_options` 真結構化 payload（不解析文字），UI Muse 卡片樣式，選項卡一鍵回覆真送回 agent；`meowse install-extension` 一併安裝。
 - **Feed 品味＋記憶出處**：Love/討論/刪除累積 `memory/TASTE.md` 品味摘要（規則式彙整，非語意學習）注入生成 prompt；記憶 claim 出處鏈（來源對話/日期/claim id），`memory_explain` 可查、`memory_correct` 可糾正並保留取代鏈，Identity 可查可糾正。
 - 截圖：`docs/screenshots/v0.9-cards-approvals.png`。誠實未驗證：真 Pi extension 載入、Windows 實跑（含 Schannel）、真麥克風、公司 MCP 型態。

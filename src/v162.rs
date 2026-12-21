@@ -176,12 +176,21 @@ pub fn format_agent_error(error: &str) -> String {
     if error.contains("aborted") {
         return format!("⚠️ agent 出錯：{}\n\n這一回合被中止，沒有產生回覆。直接重送一次即可；若不是你按的停止，請把這段原因貼回報。", error);
     }
+    let hint = if error.contains("400")
+        || error.contains("web_search_20")
+        || error.contains("web_fetch_20")
+        || error.contains("server tool")
+    {
+        "\n提示：錯誤含 400/server tool，可能是工具名撞 provider 保留名（如舊版 web_search/web_fetch 撞 Anthropic server tool，每請求 400）。重跑 `meowse install-extension` 裝 v0.16.3+（已改名 meowse_web_search/meowse_web_fetch）再試；`meowse doctor` 會掃描已安裝 extension 的保留名撞名。\n"
+    } else {
+        ""
+    };
     format!(
-        "⚠️ agent 出錯：{}\n\n下一步（照順序試）：\n\
+        "⚠️ agent 出錯：{}{}\n下一步（照順序試）：\n\
          1. 跑 `meowse uninstall-extension` 移除四個 meowse-*.ts extension（核准閘門也會一併移除），重啟 Meowse 後送一句話——若一般對話恢復，問題就是 extension（工具 schema 被 provider 拒絕或載入期錯誤）；之後跑 `meowse install-extension` 可裝回新版。\n\
          2. 跑 `meowse doctor` 看四個 extension 的安裝狀態/版本/parse 風險與模型路由。\n\
          3. 把上面「agent 出錯」的原因原文貼回報（已截斷去敏）；若移除 extension 後仍出錯，是 Pi/provider 本身的問題。",
-        error
+        error, hint
     )
 }
 
@@ -284,6 +293,76 @@ pub fn schema_risk_scan(src: &str) -> Vec<String> {
     risks
 }
 
+/// provider 保留 / server tool 名稱（v0.16.3 實機教訓）：function tool
+/// 若與這些同名，LLM/provider 可能誤轉為 server tool（如 web_search
+/// 被轉成不支援的 web_search_20250305）而每請求 400。註冊名不得等於
+/// 清單任一項；新工具一律加 meowse_ 前綴或確認不在清單。
+pub const RESERVED_TOOL_NAMES: &[&str] = &[
+    // Anthropic server tools / 官方工具名
+    "web_search", "web_fetch", "computer", "bash", "text_editor",
+    "code_execution", "memory", "str_replace_editor", "str_replace_based_edit_tool",
+    // OpenAI hosted / server tools
+    "file_search", "code_interpreter", "computer_use_preview", "image_generation",
+    "web_search_preview", "mcp", "shell", "local_shell", "apply_patch",
+    "function_call", "tool_search",
+    // 其他常見保留名
+    "google_search", "url_context", "retrieval", "search", "fetch",
+];
+
+/// 從 extension 原始碼萃取註冊工具名：reg("name", ...) 與
+/// registerTool({ name: "name", label: ... }) 兩種寫法。
+pub fn registered_tool_names(src: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut rest = src;
+    while let Some(p) = rest.find("reg(\"") {
+        let after = &rest[p + 5..];
+        if let Some(end) = after.find('"') {
+            let name = &after[..end];
+            if !name.is_empty()
+                && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+            {
+                names.push(name.to_string());
+            }
+        }
+        rest = &rest[p + 5..];
+    }
+    let lines: Vec<&str> = src.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim_start();
+        if let Some(after) = t.strip_prefix("name: \"") {
+            if let Some(end) = after.find('"') {
+                let name = &after[..end];
+                // 下一行是 label: 才算 registerTool 註冊（排除 schema 欄位 name: "string"）
+                let next_is_label = lines
+                    .get(i + 1)
+                    .map(|l| l.trim_start().starts_with("label:"))
+                    .unwrap_or(false);
+                if next_is_label
+                    && !name.is_empty()
+                    && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+                {
+                    names.push(name.to_string());
+                }
+            }
+        }
+    }
+    names
+}
+
+/// 保留名撞名掃描：註冊名等於 provider 保留/server tool 名稱即回報。
+pub fn reserved_name_scan(src: &str) -> Vec<String> {
+    registered_tool_names(src)
+        .into_iter()
+        .filter(|n| RESERVED_TOOL_NAMES.contains(&n.as_str()))
+        .map(|n| {
+            format!(
+                "工具名 {} 撞 provider 保留/server tool 名稱（可能每請求 400），請改名並重跑 `meowse install-extension`",
+                n
+            )
+        })
+        .collect()
+}
+
 /// extension 原始碼註冊的工具數（registerTool 直接註冊 + reg() 輔助註冊；
 /// reg 輔助本身含一處 registerTool，需扣掉）。
 pub fn count_tools(src: &str) -> usize {
@@ -328,8 +407,9 @@ pub fn extension_doctor_lines(dir: &Path) -> Vec<String> {
                 };
                 let mut risks = parse_risk_scan(&installed);
                 risks.extend(schema_risk_scan(&installed));
+                risks.extend(reserved_name_scan(&installed));
                 let risk_text = if risks.is_empty() {
-                    "parse/schema 風險：無".to_string()
+                    "parse/schema/保留名風險：無".to_string()
                 } else {
                     format!("⚠️ 風險：{}", risks.join("；"))
                 };
