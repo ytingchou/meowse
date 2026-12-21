@@ -22,6 +22,7 @@ fn print_help() {
          meowse export [路徑] [--encrypt]         匯出備份（--encrypt 用環境變數 MEOWSE_BACKUP_PASSPHRASE 加密）\n  \
          meowse import <路徑>                     從備份還原（加密備份同上環境變數給密碼）\n  \
          meowse install-extension                 安裝核准閘門 + MCP + 瀏覽器 + 排程/記憶工具 extension 到 ~/.pi/agent/extensions/\n  \
+         meowse uninstall-extension               移除四個 meowse-*.ts extension（agent 每句出錯/無輸出時先移除驗證是否 extension 引起）\n  \
          meowse mcp list                          列出公司內 MCP server 與狀態\n  \
          meowse mcp test <name>                   測試連線並列工具\n  \
          meowse mcp tools <name>                  列某 server 工具與權限\n  \
@@ -158,16 +159,26 @@ fn main() {
                 }
             }
         }
+        Some("uninstall-extension") => {
+            let dir = meowse::v162::extension_dir();
+            let (lines, removed, failed) = meowse::v162::uninstall_extensions(&dir);
+            for line in &lines {
+                println!("{}", line);
+            }
+            if failed > 0 {
+                eprintln!("有 {} 個檔案移除失敗（見上），請手動刪除後再試。", failed);
+                std::process::exit(1);
+            }
+            if removed == 0 {
+                println!("沒有找到已安裝的 meowse extension（可能已移除）。一般對話不受 extension 影響；若 agent 仍出錯，跑 `meowse doctor` 看 Pi/provider。");
+            } else {
+                println!("已移除 {} 個 extension。重啟 Meowse（或開新對話讓 Pi session 重啟）後送一句話驗證：若一般對話恢復，問題就是 extension；要裝回跑 `meowse install-extension`。注意：核准閘門也已移除，危險指令暫時不會跳核准卡。", removed);
+            }
+        }
         Some("install-extension") => {
-            let dir = util::user_home().join(".pi/agent/extensions");
+            let dir = meowse::v162::extension_dir();
             let _ = std::fs::create_dir_all(&dir);
-            let files: [(&str, &str); 4] = [
-                ("meowse-approval.ts", include_str!("../extensions/meowse-approval.ts")),
-                ("meowse-mcp.ts", include_str!("../extensions/meowse-mcp.ts")),
-                ("meowse-browser.ts", include_str!("../extensions/meowse-browser.ts")),
-                ("meowse-agent-tools.ts", include_str!("../extensions/meowse-agent-tools.ts")),
-            ];
-            for (name, content) in files {
+            for (name, content) in meowse::v162::EXTENSIONS {
                 let dest = dir.join(name);
                 match std::fs::write(&dest, content) {
                     Ok(()) => println!("已安裝 extension：{}", dest.display()),
@@ -607,15 +618,11 @@ fn doctor(home: &std::path::Path) {
         println!("  在接上真 Pi 之前，Meowse 會以明確標示的 DEMO 模式（echo agent）運行。");
     }
 
-    let ext = util::user_home().join(".pi/agent/extensions/meowse-approval.ts");
-    println!(
-        "核准閘門 extension：{}",
-        if ext.exists() {
-            format!("已安裝（{}）", ext.display())
-        } else {
-            "未安裝（跑 `meowse install-extension` 安裝；未安裝時危險指令不會跳核准卡）".into()
-        }
-    );
+    // v0.16.2：四個 extension 統一診斷（安裝/版本/大小/parse+schema 風險/工具總數）
+    for line in meowse::v162::extension_doctor_lines(&meowse::v162::extension_dir()) {
+        println!("{}", line);
+    }
+    println!("（未安裝 approval 時危險指令不會跳核准卡；未安裝 agent-tools 時 agent 不能建排程/查記憶；每句出錯先跑 `meowse uninstall-extension` 驗證）");
     let port = cfg.port;
     println!(
         "埠 {}：{}",
@@ -647,11 +654,6 @@ fn doctor(home: &std::path::Path) {
             );
         }
     }
-    let mcp_ext = util::user_home().join(".pi/agent/extensions/meowse-mcp.ts");
-    println!(
-        "MCP extension：{}",
-        if mcp_ext.exists() { "已安裝" } else { "未安裝（跑 `meowse install-extension`）" }
-    );
     // v0.4 本機瀏覽器
     let bmgr = browser::BrowserManager::new(home.to_path_buf());
     let bdoc = bmgr.doctor_json();
@@ -677,16 +679,6 @@ fn doctor(home: &std::path::Path) {
         bdoc["cdpPort"],
         bdoc["evaluate"].as_str().unwrap_or("ask"),
         if bdoc["attach"].as_str().unwrap_or("").is_empty() { "無（Meowse 自己啟動）" } else { bdoc["attach"].as_str().unwrap_or("") }
-    );
-    let browser_ext = util::user_home().join(".pi/agent/extensions/meowse-browser.ts");
-    let agent_ext = util::user_home().join(".pi/agent/extensions/meowse-agent-tools.ts");
-    println!(
-        "排程/記憶工具 extension：{}",
-        if agent_ext.exists() { "已安裝" } else { "未安裝（跑 `meowse install-extension`；未安裝時 agent 不能建排程/查記憶）" }
-    );
-    println!(
-        "瀏覽器 extension：{}",
-        if browser_ext.exists() { "已安裝" } else { "未安裝（跑 `meowse install-extension`）" }
     );
     println!("真 Pi 整合狀態：{}", if info.found { "已偵測到 Pi，RPC 探測結果如上" } else { "未驗證（本機沒有 Pi）" });
     for line in desktop::doctor_lines(home) {

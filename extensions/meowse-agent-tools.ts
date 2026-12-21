@@ -1,4 +1,5 @@
 /**
+ * Meowse extension version: 0.16.2
  * meowse-agent-tools.ts -- Pi extension: schedule + memory tools via Meowse.
  *
  * Tools: schedule_create/list/update/delete/run_now, memory_search/save/forget,
@@ -33,34 +34,114 @@ try {
   }
 }
 
+// v0.16.2 schema 硬化（嚴格 provider 相容，typebox 與 plain fallback 兩路同形狀）：
+// - 不用空 schema 型別（產出 {}）與 Record 型別（產出 patternProperties），
+//   嚴格 provider（如部分 LiteLLM 後端）會直接拒絕整組工具、每句出錯
+// - array items 用 anyOf 明確型別聯集，不用空物件
+// - object 明示 additionalProperties:true；頂層 additionalProperties:false
+// - required 為空時省略，不送空陣列；每個欄位都有明確 type
+function anyValuePlain(depth: number): any {
+  const prim: any[] = [
+    { type: "string" },
+    { type: "number" },
+    { type: "boolean" },
+    { type: "null" },
+  ];
+  if (depth <= 0) return { anyOf: prim };
+  return {
+    anyOf: [
+      ...prim,
+      { type: "object", additionalProperties: true },
+      { type: "array", items: anyValuePlain(depth - 1) },
+    ],
+  };
+}
+
+function anyValueType(depth: number): any {
+  const prim: any[] = [Type.String(), Type.Number(), Type.Boolean(), Type.Null()];
+  if (depth <= 0) return Type.Union(prim);
+  return Type.Union([
+    ...prim,
+    Type.Object({}, { additionalProperties: true }),
+    Type.Array(anyValueType(depth - 1)),
+  ]);
+}
+
+function fieldPlain(kind: string): any {
+  switch (kind) {
+    case "number":
+      return { type: "number" };
+    case "boolean":
+      return { type: "boolean" };
+    case "array":
+      return { type: "array", items: anyValuePlain(1) };
+    case "object":
+      return { type: "object", additionalProperties: true };
+    default:
+      return { type: "string" };
+  }
+}
+
+function fieldType(kind: string): any {
+  switch (kind) {
+    case "number":
+      return Type.Number();
+    case "boolean":
+      return Type.Boolean();
+    case "array":
+      return Type.Array(anyValueType(1));
+    case "object":
+      return Type.Object({}, { additionalProperties: true });
+    default:
+      return Type.String();
+  }
+}
+
+// 正規化：刪空 required / 空 properties，讓 typebox 與 plain 產出一致
+function normalizeSchema(node: any): any {
+  if (Array.isArray(node)) {
+    for (const item of node) normalizeSchema(item);
+    return node;
+  }
+  if (node && typeof node === "object") {
+    if (Array.isArray(node.required) && node.required.length === 0) {
+      delete node.required;
+    }
+    if (
+      node.properties &&
+      typeof node.properties === "object" &&
+      Object.keys(node.properties).length === 0 &&
+      node.additionalProperties === true
+    ) {
+      delete node.properties;
+    }
+    for (const value of Object.values(node)) normalizeSchema(value);
+  }
+  return node;
+}
+
 function params(schema: Record<string, any>): any {
+  const entries = Object.entries(schema).map(([k, v]) => {
+    const raw = String(v);
+    const optional = raw.endsWith("?");
+    return { k, kind: optional ? raw.slice(0, -1) : raw, optional };
+  });
   if (Type) {
     const props: Record<string, any> = {};
-    for (const [k, v] of Object.entries(schema)) {
-      if (v === "string") props[k] = Type.String();
-      else if (v === "string?") props[k] = Type.Optional(Type.String());
-      else if (v === "boolean?") props[k] = Type.Optional(Type.Boolean());
-      else if (v === "number?") props[k] = Type.Optional(Type.Number());
-      else if (v === "array") props[k] = Type.Array(Type.Any());
-      else if (v === "array?") props[k] = Type.Optional(Type.Array(Type.Any()));
-      else if (v === "object") props[k] = Type.Record(Type.String(), Type.Any());
-      else if (v === "object?") props[k] = Type.Optional(Type.Record(Type.String(), Type.Any()));
-      else props[k] = Type.Any();
+    for (const e of entries) {
+      props[e.k] = e.optional ? Type.Optional(fieldType(e.kind)) : fieldType(e.kind);
     }
-    return Type.Object(props);
+    return normalizeSchema(Type.Object(props, { additionalProperties: false }));
   }
   const properties: Record<string, any> = {};
   const required: string[] = [];
-  for (const [k, v] of Object.entries(schema)) {
-    properties[k] =
-      v === "boolean?" ? { type: "boolean" }
-      : v === "number?" ? { type: "number" }
-      : v === "array" || v === "array?" ? { type: "array", items: {} }
-      : v === "object" || v === "object?" ? { type: "object" }
-      : { type: "string" };
-    if (!String(v).endsWith("?")) required.push(k);
+  for (const e of entries) {
+    properties[e.k] = fieldPlain(e.kind);
+    if (!e.optional) required.push(e.k);
   }
-  return { type: "object", properties, required };
+  const out: any = { type: "object", properties, additionalProperties: false };
+  if (required.length > 0) out.required = required;
+  return normalizeSchema(out);
 }
 
 async function callTool(tool: string, args: any): Promise<any> {
@@ -121,7 +202,7 @@ export default function (pi: any): void {
     name: "schedule_create",
     label: "建立排程",
     description:
-      "建立真排程（使用者說提醒我/每天/每週/定時就用這個，不要口頭答應）。kind: once（expr 如 2026-12-21 09:00）/ interval（30m、2h、1d）/ cron（5 欄，如 30 8 * * *）/ hook（file:路徑 或 file:路徑:contains:文字）。target: chat（回原對話，預設）/ inbox / feed / ideas。timezone 選填 IANA 名稱（如 America/New_York，含 DST 處理；不填用使用者設定時區）。建立後對話會出現排程卡。",
+      "建立真排程（提醒我/每天/每週/定時就用這個，不要口頭答應）。kind: once（expr 如 2026-12-21 09:00）/ interval（30m、2h）/ cron（5 欄）/ hook（file:路徑[:contains:文字]）。target: chat（預設）/inbox/feed/ideas。timezone 選填 IANA 名稱。建立後出現排程卡。",
     parameters: params({ ...SCHEDULE_FIELDS, name: "string", prompt: "string", kind: "string", expr: "string" }),
     async execute(_id: string, p: any) {
       return textResult(await callTool("schedule_create", p));
@@ -260,7 +341,7 @@ export default function (pi: any): void {
     "需要使用者決策時出結構化選項卡（question + options [{label, value?}] 或字串陣列，1-8 個）。使用者一鍵選擇後回覆會以新訊息送回你；不要假裝已選、不要在文字裡列選項假裝卡片。",
     { question: "string", options: "array" });
   reg("card_widget", "出互動 widget 卡",
-    "在對話出互動 HTML widget（sandbox iframe 渲染，狀態持久化）。html 是完整片段（可含 <style>/<script>，上限 64K）；widget 內用 window.meowseWidget.getState() 讀初始狀態、setState(obj) 保存（重開對話還在）、onState(cb) 接收更新。sandbox 無 same-origin 權限、預設不連外。計算機/小遊戲/互動圖表/表單用這個，不要貼程式碼要使用者自己跑。",
+    "在對話出互動 HTML widget（sandbox iframe，狀態持久化）。html 完整片段（可含 style/script，上限 64K）；widget 內用 window.meowseWidget.getState()/setState(obj)/onState(cb)。sandbox 不連外。計算機/小遊戲/互動圖表/表單用這個。",
     { title: "string?", html: "string", height: "number?", state: "object?" });
   reg("card_letter", "出 Letter 簡報卡",
     "在對話出 Letter 長文簡報卡（標題/副標/日期 + Markdown body 或 sections [{heading, body}]）。週報/回顧/正式簡報用這個，不要貼一長串文字。",
@@ -275,10 +356,10 @@ export default function (pi: any): void {
     "糾正一條記憶 claim（需 claimId 先 memory_explain 查 + text 新事實）。舊 claim 標 superseded 保留出處鏈，新 claim 生效。",
     { claimId: "string", text: "string" });
   reg("document_create", "產出文件",
-    "產出文件進 Library 並在對話出文件卡（產出後 Meowse 自檢格式）。format: pdf/docx/xlsx/csv/pptx/html（html=單檔簡報）。title 必填。內容擇一或組合：sections [{heading, paragraphs[], bullets[]}]（pdf/docx/html）、tables [{title, headers[], rows[[]]}]（xlsx/csv/pdf/docx）、slides [{title, bullets[], notes}]（pptx/html）。使用者要報告/簡報/試算表/文件就用這個，不要只貼文字假裝交付；工具回錯誤就誠實說明。",
+    "產出文件進 Library 並出文件卡（Meowse 自檢格式）。format: pdf/docx/xlsx/csv/pptx/html，title 必填。內容：sections [{heading,paragraphs[],bullets[]}]、tables [{title,headers[],rows[[]]}]、slides [{title,bullets[],notes}]，依 format 擇用。要報告/簡報/試算表就用這個，不要貼文字假裝交付。",
     { format: "string", title: "string", body: "string?", sections: "array?", tables: "array?", slides: "array?" });
   reg("workflow_create", "建立工作流",
-    "建立多步驟 workflow（name + steps[{id?,name?,kind:prompt/tool/approval,prompt?,tool?,arguments?,dependsOn?,condition?(contains:/notContains:/equals:),retries?,mode?}]）。依賴成 DAG、條件依前步輸出、approval 是人工核准點。prompt 可用 {{stepId}} 注入前步輸出。",
+    "建立多步驟 workflow（name + steps[{id?,kind:prompt/tool/approval,prompt?,tool?,arguments?,dependsOn?,condition?,retries?}]）。依賴成 DAG，approval 為人工核准點，prompt 可用 {{stepId}} 注入前步輸出。",
     { name: "string", description: "string?", steps: "array" });
   reg("workflow_list", "列出工作流", "列出 workflows 與最近執行。執行/查狀態前先呼叫找 id。", {});
   reg("workflow_run", "執行工作流",
@@ -322,10 +403,10 @@ export default function (pi: any): void {
     "寫入 SQL（INSERT/UPDATE/DELETE/CREATE/ALTER/DROP）。會跳核准卡、使用者核准才執行；DROP 與無 WHERE 的 DELETE/UPDATE 有強警告；背景任務直接拒絕。被拒絕不要重試。params 用參數綁定。",
     { name: "string", sql: "string", params: "array?" });
   reg("space_create", "建立 Space",
-    "建立 Space 頁面（workspace/spaces/<name>.html），可一併帶 manifest 建資料層（tables+actions，資料存 space 專屬 data.db）。template=expense 建記帳範例。html 選填自訂頁面（頁面用 postMessage {meowse:'space-action',id,action,params} 呼叫 actions）。建立後對話出現 Space 卡。",
+    "建立 Space 頁面（workspace/spaces/<name>.html），可帶 manifest 建資料層（tables+actions，存專屬 data.db）。template=expense 為記帳範例。html 選填（頁面用 postMessage space-action 呼叫 actions）。建立後出現 Space 卡。",
     { name: "string", title: "string?", html: "string?", template: "string?", manifest: "object?" });
   reg("space_data_define", "定義 Space 資料層",
-    "為既有 space 加/更新結構化資料層：manifest={tables:[{name,columns:[{name,type(integer/real/text/boolean/blob),required,primaryKey,autoIncrement,maxLength,min,max,default}]}],actions:[{name,kind(insert/update/delete/query),table,sql?(query 唯讀),orderBy,limit,params:[{name,type,required}]}]}。建表冪等、既有表補缺欄不刪資料。",
+    "為既有 space 加/更新資料層：manifest={tables:[{name,columns:[{name,type,required,primaryKey}]}],actions:[{name,kind(insert/update/delete/query),table,sql?,params:[{name,type,required}]}]}。建表冪等、補缺欄不刪資料。",
     { path: "string", manifest: "object" });
   reg("space_records_list", "列 Space 資料表",
     "列 space 資料層的表格/欄位/筆數與 actions（path 如 workspace/spaces/expense-tracker.html）。讀寫 records 前先查。",

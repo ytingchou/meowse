@@ -154,6 +154,48 @@ class FakePi:
             self._emit_turn_tail("slow done")
             return
 
+        # v0.16.2: provider 錯誤三情境（錯誤浮現測試；舊版 UI 只剩空文字）
+        if "[[meowse-err-message-end]]" in user_message:
+            msg = {"role": "assistant", "content": [],
+                   "stopReason": "error",
+                   "errorMessage": "fake provider 拒絕工具 schema：tools[0].parameters 不合法（模擬）"}
+            emit({"type": "message_end", "message": msg})
+            emit({"type": "agent_end", "messages": [msg], "willRetry": False})
+            emit({"type": "agent_settled"})
+            return
+        if "[[meowse-err-assistant-event]]" in user_message:
+            emit({"type": "message_update",
+                  "assistantMessageEvent": {
+                      "type": "error", "reason": "error",
+                      "error": {"role": "assistant", "content": [],
+                                "stopReason": "error",
+                                "errorMessage": "fake provider 連線失敗：upstream 502（模擬）"}}})
+            # message_end 只帶 stopReason 不帶 errorMessage：
+            # 具體錯誤不應被泛型訊息覆蓋
+            emit({"type": "message_end", "message": {
+                "role": "assistant", "content": [], "stopReason": "error"}})
+            emit({"type": "agent_end", "messages": [], "willRetry": False})
+            emit({"type": "agent_settled"})
+            return
+        if "[[meowse-err-agent-end]]" in user_message:
+            emit({"type": "agent_end", "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": [],
+                 "stopReason": "error",
+                 "errorMessage": "fake provider 額度不足：quota exceeded（模擬）"}],
+                "willRetry": False})
+            emit({"type": "agent_settled"})
+            return
+        if "[[meowse-err-partial]]" in user_message:
+            self.emit_text_delta("這是部分回覆，", "這是部分回覆，")
+            emit({"type": "message_end", "message": {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "這是部分回覆，"}],
+                "stopReason": "error",
+                "errorMessage": "fake provider 中途斷線（模擬）"}})
+            emit({"type": "agent_end", "messages": [], "willRetry": False})
+            emit({"type": "agent_settled"})
+            return
         # v0.6: Meowse 主動/工具標記（模擬 extension 工具呼叫與主動 prompt）
         if "[[meowse-fail]]" in user_message:
             emit({"type": "error", "error": "fake-pi 模擬失敗（[[meowse-fail]]）"})

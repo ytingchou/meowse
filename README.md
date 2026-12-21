@@ -4,7 +4,7 @@
 
 Meowse 把 Muse bot 的體驗（串流對話、結果優先 Steps、記憶、目標、排程、子代理、Feed/Ideas、成果庫、核准卡、精巧通知）搬到你自己的電腦上跑：UI、記憶、排程與權限由 Meowse 負責，模型推理與工具執行交給 Pi 正式 RPC 模式（`pi --mode rpc`）。不用雲端帳號、不用把資料交給第三方；公司內網、離線環境也能用（模型走你 Pi 既有設定，例如公司 LiteLLM）。
 
-目前版本：**v0.16.1**。詳細版本紀錄與功能對照見 [README.zh-TW.md](README.zh-TW.md)。
+目前版本：**v0.16.2**。詳細版本紀錄與功能對照見 [README.zh-TW.md](README.zh-TW.md)。
 
 ## 截圖
 
@@ -140,6 +140,7 @@ Linux binary 是 glibc 動態連結，需要相對新的 glibc；太舊的發行
 | `meowse status [--json]` / `stop` / `restart` | 服務狀態與控制 |
 | `meowse ask "問題" [--deep\|--fast]` | 一次性 prompt 到終端 |
 | `meowse install-extension` | 安裝核准閘門＋agent 工具 extension 到 Pi |
+| `meowse uninstall-extension` | 移除四個 meowse-*.ts（agent 每句出錯/無輸出時先移除驗證是否 extension 引起） |
 | `meowse export [路徑] [--encrypt]` / `import <路徑>` | 備份匯出/還原 |
 | `meowse update [--check]` | 檢查/套用新版（失敗自動回退） |
 | `meowse mcp list\|test\|tools\|call` | 公司內 MCP 管理 |

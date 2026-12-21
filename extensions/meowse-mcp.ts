@@ -1,4 +1,5 @@
 /**
+ * Meowse extension version: 0.16.2
  * meowse-mcp.ts -- Pi extension: company-internal MCP tools via Meowse.
  *
  * Registers tools for the agent:
@@ -43,25 +44,114 @@ try {
   }
 }
 
+// v0.16.2 schema 硬化（嚴格 provider 相容，typebox 與 plain fallback 兩路同形狀）：
+// - 不用空 schema 型別（產出 {}）與 Record 型別（產出 patternProperties），
+//   嚴格 provider（如部分 LiteLLM 後端）會直接拒絕整組工具、每句出錯
+// - array items 用 anyOf 明確型別聯集，不用空物件
+// - object 明示 additionalProperties:true；頂層 additionalProperties:false
+// - required 為空時省略，不送空陣列；每個欄位都有明確 type
+function anyValuePlain(depth: number): any {
+  const prim: any[] = [
+    { type: "string" },
+    { type: "number" },
+    { type: "boolean" },
+    { type: "null" },
+  ];
+  if (depth <= 0) return { anyOf: prim };
+  return {
+    anyOf: [
+      ...prim,
+      { type: "object", additionalProperties: true },
+      { type: "array", items: anyValuePlain(depth - 1) },
+    ],
+  };
+}
+
+function anyValueType(depth: number): any {
+  const prim: any[] = [Type.String(), Type.Number(), Type.Boolean(), Type.Null()];
+  if (depth <= 0) return Type.Union(prim);
+  return Type.Union([
+    ...prim,
+    Type.Object({}, { additionalProperties: true }),
+    Type.Array(anyValueType(depth - 1)),
+  ]);
+}
+
+function fieldPlain(kind: string): any {
+  switch (kind) {
+    case "number":
+      return { type: "number" };
+    case "boolean":
+      return { type: "boolean" };
+    case "array":
+      return { type: "array", items: anyValuePlain(1) };
+    case "object":
+      return { type: "object", additionalProperties: true };
+    default:
+      return { type: "string" };
+  }
+}
+
+function fieldType(kind: string): any {
+  switch (kind) {
+    case "number":
+      return Type.Number();
+    case "boolean":
+      return Type.Boolean();
+    case "array":
+      return Type.Array(anyValueType(1));
+    case "object":
+      return Type.Object({}, { additionalProperties: true });
+    default:
+      return Type.String();
+  }
+}
+
+// 正規化：刪空 required / 空 properties，讓 typebox 與 plain 產出一致
+function normalizeSchema(node: any): any {
+  if (Array.isArray(node)) {
+    for (const item of node) normalizeSchema(item);
+    return node;
+  }
+  if (node && typeof node === "object") {
+    if (Array.isArray(node.required) && node.required.length === 0) {
+      delete node.required;
+    }
+    if (
+      node.properties &&
+      typeof node.properties === "object" &&
+      Object.keys(node.properties).length === 0 &&
+      node.additionalProperties === true
+    ) {
+      delete node.properties;
+    }
+    for (const value of Object.values(node)) normalizeSchema(value);
+  }
+  return node;
+}
+
 function params(schema: Record<string, any>): any {
+  const entries = Object.entries(schema).map(([k, v]) => {
+    const raw = String(v);
+    const optional = raw.endsWith("?");
+    return { k, kind: optional ? raw.slice(0, -1) : raw, optional };
+  });
   if (Type) {
     const props: Record<string, any> = {};
-    for (const [k, v] of Object.entries(schema)) {
-      if (v === "string") props[k] = Type.String();
-      else if (v === "string?") props[k] = Type.Optional(Type.String());
-      else if (v === "object?") props[k] = Type.Optional(Type.Any());
-      else props[k] = Type.Any();
+    for (const e of entries) {
+      props[e.k] = e.optional ? Type.Optional(fieldType(e.kind)) : fieldType(e.kind);
     }
-    return Type.Object(props);
+    return normalizeSchema(Type.Object(props, { additionalProperties: false }));
   }
   const properties: Record<string, any> = {};
   const required: string[] = [];
-  for (const [k, v] of Object.entries(schema)) {
-    properties[k] =
-      v === "object?" ? { type: "object" } : { type: "string" };
-    if (!String(v).endsWith("?")) required.push(k);
+  for (const e of entries) {
+    properties[e.k] = fieldPlain(e.kind);
+    if (!e.optional) required.push(e.k);
   }
-  return { type: "object", properties, required };
+  const out: any = { type: "object", properties, additionalProperties: false };
+  if (required.length > 0) out.required = required;
+  return normalizeSchema(out);
 }
 
 function apiBase(): string {
@@ -108,7 +198,7 @@ export default function (pi: any): void {
     name: "mcp_list",
     label: "列出公司內 MCP 工具",
     description:
-      "列出 Meowse 已啟用的公司內 MCP server 與其工具（含每個工具的權限 allow/ask/deny 與 inputSchema），以及是否支援 resources/prompts（resourcesSupported/promptsSupported）。要用公司內系統（GitLab/Jira/資料庫等）前先呼叫這個確認有哪些工具，不要捏造工具名。",
+      "列出已啟用的公司內 MCP server 與工具（含權限 allow/ask/deny、inputSchema、resources/prompts 支援）。用公司內系統前先呼叫確認，不要捏造工具名。",
     parameters: params({ server: "string?" }),
     async execute(_id: string, p: any) {
       const data = await callMeowse(

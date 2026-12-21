@@ -1,4 +1,5 @@
 /**
+ * Meowse extension version: 0.16.2
  * meowse-browser.ts -- Pi extension: local browser automation via Meowse.
  *
  * Registers browser_* tools that drive the user's own Chrome/Edge through
@@ -28,31 +29,114 @@ try {
   }
 }
 
+// v0.16.2 schema 硬化（嚴格 provider 相容，typebox 與 plain fallback 兩路同形狀）：
+// - 不用空 schema 型別（產出 {}）與 Record 型別（產出 patternProperties），
+//   嚴格 provider（如部分 LiteLLM 後端）會直接拒絕整組工具、每句出錯
+// - array items 用 anyOf 明確型別聯集，不用空物件
+// - object 明示 additionalProperties:true；頂層 additionalProperties:false
+// - required 為空時省略，不送空陣列；每個欄位都有明確 type
+function anyValuePlain(depth: number): any {
+  const prim: any[] = [
+    { type: "string" },
+    { type: "number" },
+    { type: "boolean" },
+    { type: "null" },
+  ];
+  if (depth <= 0) return { anyOf: prim };
+  return {
+    anyOf: [
+      ...prim,
+      { type: "object", additionalProperties: true },
+      { type: "array", items: anyValuePlain(depth - 1) },
+    ],
+  };
+}
+
+function anyValueType(depth: number): any {
+  const prim: any[] = [Type.String(), Type.Number(), Type.Boolean(), Type.Null()];
+  if (depth <= 0) return Type.Union(prim);
+  return Type.Union([
+    ...prim,
+    Type.Object({}, { additionalProperties: true }),
+    Type.Array(anyValueType(depth - 1)),
+  ]);
+}
+
+function fieldPlain(kind: string): any {
+  switch (kind) {
+    case "number":
+      return { type: "number" };
+    case "boolean":
+      return { type: "boolean" };
+    case "array":
+      return { type: "array", items: anyValuePlain(1) };
+    case "object":
+      return { type: "object", additionalProperties: true };
+    default:
+      return { type: "string" };
+  }
+}
+
+function fieldType(kind: string): any {
+  switch (kind) {
+    case "number":
+      return Type.Number();
+    case "boolean":
+      return Type.Boolean();
+    case "array":
+      return Type.Array(anyValueType(1));
+    case "object":
+      return Type.Object({}, { additionalProperties: true });
+    default:
+      return Type.String();
+  }
+}
+
+// 正規化：刪空 required / 空 properties，讓 typebox 與 plain 產出一致
+function normalizeSchema(node: any): any {
+  if (Array.isArray(node)) {
+    for (const item of node) normalizeSchema(item);
+    return node;
+  }
+  if (node && typeof node === "object") {
+    if (Array.isArray(node.required) && node.required.length === 0) {
+      delete node.required;
+    }
+    if (
+      node.properties &&
+      typeof node.properties === "object" &&
+      Object.keys(node.properties).length === 0 &&
+      node.additionalProperties === true
+    ) {
+      delete node.properties;
+    }
+    for (const value of Object.values(node)) normalizeSchema(value);
+  }
+  return node;
+}
+
 function params(schema: Record<string, any>): any {
+  const entries = Object.entries(schema).map(([k, v]) => {
+    const raw = String(v);
+    const optional = raw.endsWith("?");
+    return { k, kind: optional ? raw.slice(0, -1) : raw, optional };
+  });
   if (Type) {
     const props: Record<string, any> = {};
-    for (const [k, v] of Object.entries(schema)) {
-      if (v === "string") props[k] = Type.String();
-      else if (v === "string?") props[k] = Type.Optional(Type.String());
-      else if (v === "number?") props[k] = Type.Optional(Type.Number());
-      else if (v === "boolean?") props[k] = Type.Optional(Type.Boolean());
-      else props[k] = Type.Any();
+    for (const e of entries) {
+      props[e.k] = e.optional ? Type.Optional(fieldType(e.kind)) : fieldType(e.kind);
     }
-    return Type.Object(props);
+    return normalizeSchema(Type.Object(props, { additionalProperties: false }));
   }
   const properties: Record<string, any> = {};
   const required: string[] = [];
-  for (const [k, v] of Object.entries(schema)) {
-    properties[k] = {
-      type: v.startsWith("number")
-        ? "number"
-        : v.startsWith("boolean")
-          ? "boolean"
-          : "string",
-    };
-    if (!String(v).endsWith("?")) required.push(k);
+  for (const e of entries) {
+    properties[e.k] = fieldPlain(e.kind);
+    if (!e.optional) required.push(e.k);
   }
-  return { type: "object", properties, required };
+  const out: any = { type: "object", properties, additionalProperties: false };
+  if (required.length > 0) out.required = required;
+  return normalizeSchema(out);
 }
 
 async function callBrowser(action: string, p: any): Promise<any> {
@@ -99,7 +183,7 @@ function textResult(data: any): any {
 }
 
 const BOUNDARY =
-  "邊界：絕不輸入密碼/驗證碼/信用卡；登入/驗證/結帳頁會停下跳卡請使用者接管，不要繞過。引用頁面內容要引 browser_extract 的實際文字，不要捏造。";
+  "邊界：絕不輸入密碼/驗證碼/信用卡；登入/結帳頁停下跳卡請使用者接管。引用頁面內容以 browser_extract 實際文字為準。";
 
 export default function (pi: any): void {
   pi.registerTool({

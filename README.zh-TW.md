@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.16.0
+# Meowse（喵斯）v0.16.2
 
 > 本檔是詳細文件（逐版紀錄/功能對照/架構）。GitHub 首頁與快速上手見 [README.md](README.md)。
 
@@ -7,6 +7,14 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 底層 agent 是 Pi 正式 RPC 模式（`pi --mode rpc`，JSONL over stdin/stdout）。Meowse 負責 UI、記憶、目標、排程、子代理、成果庫、核准卡與模型路由；模型推理與工具執行由 Pi 負責。
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
+
+## v0.16.2 agent 錯誤浮現＋extension schema 硬化
+
+- **錯誤不再被吞**：install-extension 後若 Pi/provider 出錯（最可能是工具 schema 被嚴格 provider 拒絕或 extension 載入期錯誤），舊版忽略 message_end 的 stopReason/errorMessage、assistantMessageEvent error 與 agent_end messages，UI 只剩「（agent 沒有輸出文字）」。現在三路錯誤都捕捉：無文字顯示「⚠️ agent 出錯：<原因>」＋下一步（先 `meowse uninstall-extension` 驗證、跑 `meowse doctor`、貼回報），有文字附註；無輸出/錯誤回合必記 Activity 診斷（事件計數/stopReason/錯誤摘要去敏），錯誤另進 Inbox。排程/子代理/ask 的 oneshot 路徑同步。
+- **工具 schema 硬化**：79 個工具（agent-tools 60＋browser 13＋mcp 6）參數 schema 移除空 schema（Type.Any）、patternProperties（Type.Record）、空 items；array items 改 anyOf 明確型別聯集、object 明示 additionalProperties:true、頂層 additionalProperties:false、required 空時省略；typebox 與 plain fallback 兩路正規化後同形狀。過長工具描述精簡（總長約 6.9k 字）。
+- **`meowse uninstall-extension`**：移除四個 meowse-*.ts 並誠實列出，讓使用者立即回復一般對話驗證問題來源（核准閘門一併移除，裝回跑 install-extension）。
+- **`meowse doctor`**：四個 extension 是否安裝、版本（檔頭標記）/檔案大小、與內建是否相同、parse 風險（block comment 提前結束）與 schema 風險掃描、工具總數；`/api/doctor` 同步 extensions 段。
+- 誠實未驗證：真 Pi＋公司 provider 是否接受新 schema（需實機 install-extension 後對話驗證；若仍出錯，錯誤訊息現在會直接顯示原因）。
 
 ## v0.16.0 規模牆＋對話精修（語音除外）
 
@@ -154,6 +162,7 @@ meowse-windows-x86_64.exe doctor
 | `meowse ask "問題" [--deep\|--fast]` | 一次性 prompt，輸出到終端 |
 | `meowse export [路徑]` / `meowse import <路徑>` | 備份匯出/還原（含記憶、目標、排程、對話） |
 | `meowse install-extension` | 安裝核准閘門（bash/PowerShell/cmd）＋MCP＋瀏覽器＋排程/記憶/目標/追蹤/子代理/Feed/Ideas＋結構化卡片（`card_list`/`card_agenda`/`card_options`）＋文件產出（`document_create`）extension 到 `~/.pi/agent/extensions/` |
+| `meowse uninstall-extension` | 移除四個 meowse-*.ts extension（agent 每句出錯/無輸出時先移除驗證是否 extension 引起；核准閘門一併移除） |
 | `meowse update [--check]` | 檢查 GitHub 最新版；無 `--check` 時下載+校驗 checksum+備份替換，服務執行中自動請求重啟（新版崩潰自動回退） |
 | `meowse browser status` / `open <url> [--headless]` / `extract` / `screenshot` / `close` | 本機瀏覽器自動化（CDP 直連 Chrome/Edge，獨立 profile） |
 | `meowse mcp list` / `test <name>` / `tools <name>` / `call <name> <tool> '<json>'` | 公司內 MCP 管理與呼叫（遵守 allow/ask/deny 權限） |

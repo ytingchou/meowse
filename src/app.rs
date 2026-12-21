@@ -23,6 +23,34 @@ struct StreamBuf {
     running: bool,
     gen: u64,
     queue_pending: usize,
+    /// v0.16.2：本回合錯誤摘要（provider/extension/session），finalize 浮現
+    error: String,
+    /// 錯誤來源：provider（後續成功 message_end 可清除）/ extension / session
+    error_kind: String,
+    /// v0.16.2：最後一則 assistant message_end 的 stopReason
+    stop_reason: String,
+    /// v0.16.2：回合事件型別計數（依首次出現順序，診斷用）
+    event_counts: Vec<(String, usize)>,
+}
+
+impl StreamBuf {
+    fn note_event(&mut self, ty: &str) {
+        if ty.is_empty() {
+            return;
+        }
+        if let Some((_, n)) = self.event_counts.iter_mut().find(|(k, _)| k == ty) {
+            *n += 1;
+        } else {
+            self.event_counts.push((ty.to_string(), 1));
+        }
+    }
+    fn set_error(&mut self, kind: &str, error: &str) {
+        let merged = crate::v162::merge_error(&self.error, error);
+        if merged != self.error {
+            self.error = merged;
+            self.error_kind = kind.to_string();
+        }
+    }
 }
 
 pub struct App {
@@ -1885,6 +1913,13 @@ impl App {
 
     fn on_agent_event(self: &Arc<Self>, chat_id: &str, ev: Value) {
         let ty = ev.get("type").and_then(|t| t.as_str()).unwrap_or("").to_string();
+        // v0.16.2 回合診斷：所有事件型別計數（finalize 寫 Activity）
+        self.streams
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(chat_id.to_string())
+            .or_default()
+            .note_event(&ty);
         match ty.as_str() {
             "agent_start" => {
                 let mut streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
@@ -1897,7 +1932,18 @@ impl App {
                 if let Some(delta) = ev.get("assistantMessageEvent") {
                     let dt = delta.get("type").and_then(|t| t.as_str()).unwrap_or("");
                     let text = delta.get("delta").and_then(|d| d.as_str()).unwrap_or("");
-                    if dt == "text_delta" && !text.is_empty() {
+                    if dt == "error" {
+                        // v0.16.2：assistantMessageEvent error 型別（舊版忽略，
+                        // provider 出錯時 UI 只剩空文字）
+                        if let Some(err) = crate::v162::error_from_assistant_event(delta) {
+                            self.streams
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .entry(chat_id.to_string())
+                                .or_default()
+                                .set_error("provider", &err);
+                        }
+                    } else if dt == "text_delta" && !text.is_empty() {
                         self.streams
                             .lock()
                             .unwrap()
@@ -2028,6 +2074,25 @@ impl App {
                         if let Some(usage) = msg.get("usage") {
                             buf.usage = Some(usage.clone());
                         }
+                        // v0.16.2：stopReason/errorMessage 不再忽略——provider
+                        // 拒絕工具 schema 等錯誤就藏在這裡，舊版吞掉只剩空文字
+                        let stop = msg.get("stopReason").and_then(|s| s.as_str()).unwrap_or("");
+                        if !stop.is_empty() {
+                            buf.stop_reason = stop.to_string();
+                        }
+                        match crate::v162::error_from_message(msg) {
+                            Some(err) => buf.set_error("provider", &err),
+                            None => {
+                                // 後續成功（自動重試/工具迴圈續跑）清除 provider
+                                // 舊錯誤；extension 錯誤保留到 finalize 附註
+                                if matches!(stop, "stop" | "toolUse" | "length")
+                                    && buf.error_kind == "provider"
+                                {
+                                    buf.error.clear();
+                                    buf.error_kind.clear();
+                                }
+                            }
+                        }
                         if buf.text.is_empty() {
                             if let Some(content) = msg.get("content").and_then(|c| c.as_array()) {
                                 for block in content {
@@ -2071,14 +2136,39 @@ impl App {
                         ev.get("attempt").and_then(|a| a.as_i64()).unwrap_or(1)),"level":"warning"}),
                 );
             }
-            "extension_error" => {
+            "extension_error" | "error" => {
+                // v0.16.2：記入回合錯誤供 finalize 浮現；用 notify toast
+                // 而非 SSE error（後者會清掉串流泡泡與 running 狀態）
+                let detail = crate::v162::generic_error_text(&ev)
+                    .unwrap_or_else(|| "（無詳細訊息）".to_string());
+                let label = if ty == "extension_error" {
+                    format!("extension 錯誤：{}", detail)
+                } else {
+                    detail
+                };
+                self.streams
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .entry(chat_id.to_string())
+                    .or_default()
+                    .set_error(if ty == "extension_error" { "extension" } else { "provider" }, &label);
                 self.broadcast(
                     chat_id,
-                    json!({"type":"error","chatId":chat_id,
-                           "message":format!("extension 錯誤：{}", ev.get("error").and_then(|e| e.as_str()).unwrap_or(""))}),
+                    json!({"type":"notify","chatId":chat_id,"level":"error",
+                           "message":label}),
                 );
             }
             "agent_end" => {
+                // v0.16.2：agent_end messages 最後一則 assistant 的錯誤
+                // （message_end 沒帶到時這裡是最後機會）
+                if let Some(err) = crate::v162::error_from_agent_end(&ev) {
+                    self.streams
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .entry(chat_id.to_string())
+                        .or_default()
+                        .set_error("provider", &err);
+                }
                 // agent_settled 才是真正結束；若舊版 Pi 沒發 settled，延遲後兜底 finalize
                 let gen = self.streams.lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).map(|b| b.gen).unwrap_or(0);
                 let app = self.clone();
@@ -2108,9 +2198,15 @@ impl App {
                     .map(|b| b.running)
                     .unwrap_or(false);
                 if running {
+                    self.streams
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .entry(chat_id.to_string())
+                        .or_default()
+                        .set_error("session", "Pi session 已結束（程序退出）。下一則訊息會重新啟動。");
                     self.broadcast(
                         chat_id,
-                        json!({"type":"error","chatId":chat_id,"message":"Pi session 已結束（程序退出）。下一則訊息會重新啟動。"}),
+                        json!({"type":"notify","chatId":chat_id,"level":"error","message":"Pi session 已結束（程序退出）。下一則訊息會重新啟動。"}),
                     );
                     self.finalize(chat_id);
                 }
@@ -2132,6 +2228,10 @@ impl App {
                         running: false,
                         gen: b.gen,
                         queue_pending: 0,
+                        error: std::mem::take(&mut b.error),
+                        error_kind: std::mem::take(&mut b.error_kind),
+                        stop_reason: std::mem::take(&mut b.stop_reason),
+                        event_counts: std::mem::take(&mut b.event_counts),
                     };
                     b.running = false;
                     taken
@@ -2140,14 +2240,22 @@ impl App {
             }
         };
         let citations = self.take_citations(chat_id);
+        // v0.16.2 錯誤浮現：無文字但有錯誤 → 原因＋下一步；有文字也有
+        // 錯誤 → 附註；真的無錯誤無文字才顯示舊文案（並記診斷，見下）
+        let has_text = !buf.text.trim().is_empty();
+        let text = if !has_text && !buf.error.is_empty() {
+            crate::v162::format_agent_error(&buf.error)
+        } else if has_text && !buf.error.is_empty() {
+            format!("{}{}", buf.text, crate::v162::format_error_note(&buf.error))
+        } else if !has_text {
+            "（agent 沒有輸出文字）".into()
+        } else {
+            buf.text.clone()
+        };
         let mut msg = Msg {
             id: util::new_id("msg"),
             role: "assistant".into(),
-            text: if buf.text.trim().is_empty() {
-                "（agent 沒有輸出文字）".into()
-            } else {
-                buf.text.clone()
-            },
+            text,
             steps: buf.steps.clone(),
             ts: util::now_ms(),
             model: buf.model.clone(),
@@ -2163,6 +2271,33 @@ impl App {
             if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
                 chat.messages.push(msg.clone());
                 chat.updated_at = util::now_ms();
+            }
+            // v0.16.2 診斷記錄：無輸出或有錯誤的回合必記 Activity
+            // （事件計數/stopReason/錯誤摘要），錯誤另進 Inbox 不被洗掉
+            if !has_text || !buf.error.is_empty() {
+                let diag = crate::v162::turn_diagnostic(
+                    &buf.event_counts,
+                    &buf.stop_reason,
+                    buf.text.chars().count(),
+                    &buf.error,
+                );
+                store.log_activity(
+                    if buf.error.is_empty() { "agent_empty" } else { "agent_error" },
+                    &diag,
+                );
+                if !buf.error.is_empty() {
+                    store.db.inbox.insert(
+                        0,
+                        InboxItem {
+                            id: util::new_id("inbox"),
+                            title: format!("agent 出錯：{}", buf.error.chars().take(60).collect::<String>()),
+                            body: format!("{}\n\n{}", diag, crate::v162::format_agent_error(&buf.error)),
+                            source: "agent".into(),
+                            read: false,
+                            ts: util::now_ms(),
+                        },
+                    );
+                }
             }
             store.save();
         }
@@ -2202,6 +2337,18 @@ impl App {
             steps: Vec<Step>,
             notes: Vec<String>,
             error: String,
+            error_kind: String,
+            stop_reason: String,
+            event_counts: Vec<(String, usize)>,
+        }
+        impl Collect {
+            fn set_error(&mut self, kind: &str, error: &str) {
+                let merged = crate::v162::merge_error(&self.error, error);
+                if merged != self.error {
+                    self.error = merged;
+                    self.error_kind = kind.to_string();
+                }
+            }
         }
         let collect = Arc::new(Mutex::new(Collect::default()));
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
@@ -2213,10 +2360,23 @@ impl App {
         let progress_sent = Arc::new(Mutex::new(0usize));
         let cb: EventCb = Arc::new(move |ev: Value| {
             let ty = ev.get("type").and_then(|t| t.as_str()).unwrap_or("");
+            {
+                let mut c = c2.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some((_, n)) = c.event_counts.iter_mut().find(|(k, _)| k == ty) {
+                    *n += 1;
+                } else if !ty.is_empty() {
+                    c.event_counts.push((ty.to_string(), 1));
+                }
+            }
             match ty {
                 "message_update" => {
                     if let Some(delta) = ev.get("assistantMessageEvent") {
-                        if delta.get("type").and_then(|t| t.as_str()) == Some("text_delta") {
+                        if delta.get("type").and_then(|t| t.as_str()) == Some("error") {
+                            if let Some(err) = crate::v162::error_from_assistant_event(delta) {
+                                c2.lock().unwrap_or_else(|e| e.into_inner())
+                                    .set_error("provider", &err);
+                            }
+                        } else if delta.get("type").and_then(|t| t.as_str()) == Some("text_delta") {
                             if let Some(t) = delta.get("delta").and_then(|d| d.as_str()) {
                                 let total = {
                                     let mut c = c2.lock().unwrap_or_else(|e| e.into_inner());
@@ -2278,21 +2438,61 @@ impl App {
                 "message_end" => {
                     if let Some(msg) = ev.get("message") {
                         if msg.get("role").and_then(|r| r.as_str()) == Some("assistant") {
+                            let mut c = c2.lock().unwrap_or_else(|e| e.into_inner());
                             if let Some(usage) = msg.get("usage") {
                                 // usage 由呼叫端在完成後統一記帳（見下方）
-                                c2.lock().unwrap_or_else(|e| e.into_inner()).notes.push(format!("__usage__{}", usage));
+                                c.notes.push(format!("__usage__{}", usage));
+                            }
+                            // v0.16.2：stopReason/errorMessage 浮現＋無 delta
+                            // 時用 content text blocks 補文字（與對話路徑一致）
+                            let stop = msg.get("stopReason").and_then(|s| s.as_str()).unwrap_or("");
+                            if !stop.is_empty() {
+                                c.stop_reason = stop.to_string();
+                            }
+                            match crate::v162::error_from_message(msg) {
+                                Some(err) => c.set_error("provider", &err),
+                                None => {
+                                    if matches!(stop, "stop" | "toolUse" | "length")
+                                        && c.error_kind == "provider"
+                                    {
+                                        c.error.clear();
+                                        c.error_kind.clear();
+                                    }
+                                }
+                            }
+                            if c.text.is_empty() {
+                                if let Some(content) = msg.get("content").and_then(|x| x.as_array()) {
+                                    for block in content {
+                                        if block.get("type").and_then(|t| t.as_str()) == Some("text") {
+                                            if let Some(t) = block.get("text").and_then(|t| t.as_str()) {
+                                                c.text.push_str(t);
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
                 "error" | "extension_error" => {
-                    c2.lock().unwrap_or_else(|e| e.into_inner()).error = ev.get("error")
-                        .and_then(|e| e.as_str()).unwrap_or("agent 執行錯誤").to_string();
+                    let detail = crate::v162::generic_error_text(&ev)
+                        .unwrap_or_else(|| "agent 執行錯誤".to_string());
+                    let label = if ty == "extension_error" {
+                        format!("extension 錯誤：{}", detail)
+                    } else {
+                        detail
+                    };
+                    c2.lock().unwrap_or_else(|e| e.into_inner())
+                        .set_error(if ty == "extension_error" { "extension" } else { "provider" }, &label);
                 }
                 "agent_settled" | "_session_closed" => {
                     let _ = d2.send(());
                 }
                 "agent_end" => {
+                    if let Some(err) = crate::v162::error_from_agent_end(&ev) {
+                        c2.lock().unwrap_or_else(|e| e.into_inner())
+                            .set_error("provider", &err);
+                    }
                     let d3 = d2.clone();
                     std::thread::spawn(move || {
                         std::thread::sleep(Duration::from_millis(1500));
@@ -2350,10 +2550,28 @@ impl App {
             return Err("背景任務逾時（15 分鐘）".into());
         }
         let c = collect.lock().unwrap_or_else(|e| e.into_inner());
-        if !c.error.is_empty() {
-            return Err(c.error.clone());
+        // v0.16.2 診斷記錄：錯誤/無輸出回合必記 Activity
+        if !c.error.is_empty() || c.text.trim().is_empty() {
+            let diag = crate::v162::turn_diagnostic(
+                &c.event_counts,
+                &c.stop_reason,
+                c.text.chars().count(),
+                &c.error,
+            );
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            store.log_activity(
+                if c.error.is_empty() { "agent_empty" } else { "agent_error" },
+                &diag,
+            );
+            store.save();
+        }
+        if !c.error.is_empty() && c.text.trim().is_empty() {
+            return Err(crate::v162::format_agent_error(&c.error));
         }
         let mut text = c.text.clone();
+        if !c.error.is_empty() {
+            text.push_str(&crate::v162::format_error_note(&c.error));
+        }
         for note in &c.notes {
             if let Some(u) = note.strip_prefix("__usage__") {
                 if let Ok(usage) = serde_json::from_str::<Value>(u) {
@@ -3792,6 +4010,9 @@ impl App {
                         .join(".pi/agent/extensions/meowse-browser.ts").exists(),
                     "agentToolsExtensionInstalled": util::user_home()
                         .join(".pi/agent/extensions/meowse-agent-tools.ts").exists(),
+                    // v0.16.2：四個 extension 安裝/版本/大小/parse+schema 風險/工具總數
+                    "extensions": crate::v162::extension_doctor_lines(
+                        &crate::v162::extension_dir()),
                     "sqlite": crate::v13::doctor_json(&self.home),
                 }))
             }
