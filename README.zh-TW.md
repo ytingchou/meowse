@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.16.3
+# Meowse（喵斯）v0.16.4
 
 > 本檔是詳細文件（逐版紀錄/功能對照/架構）。GitHub 首頁與快速上手見 [README.md](README.md)。
 
@@ -7,6 +7,12 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 底層 agent 是 Pi 正式 RPC 模式（`pi --mode rpc`，JSONL over stdin/stdout）。Meowse 負責 UI、記憶、目標、排程、子代理、成果庫、核准卡與模型路由；模型推理與工具執行由 Pi 負責。
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
+
+## v0.16.4 處理中狀態殘留修復
+
+- **根因（公司實機）**：對話完了 side chat 藍點、對話框處理中、底部 loading「...」仍殘留。finalize 只靠 `agent_settled` 或 1.5 秒兜底，真 Pi 不發 settled 或 `queue_pending` 卡住時 running 永遠不清；前端 done 重複訊息分支不刷新清單、遲到 delta 可復活串流泡泡、SSE 斷線錯過 done 無校正。
+- agent_end 且不重試、佇列空立即 finalize；willRetry/佇列未排空等下一輪，逾時兜底；queue 排空即 finalize；手動停止（abort）寬限後必清。
+- 前端：running 事件即時同步清單藍點、done/error 必刷新清單、遲到串流事件守衛、SSE 重連與回到分頁以伺服器狀態校正。藍點=處理中、數字 badge=未讀，語意分開；已讀且完成不顯示。
 
 ## v0.16.3 工具保留名撞名修復
 

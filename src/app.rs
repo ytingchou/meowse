@@ -23,6 +23,12 @@ struct StreamBuf {
     running: bool,
     gen: u64,
     queue_pending: usize,
+    /// v0.16.4：已收到 agent_end（等 agent_settled/佇列排空才 finalize；
+    /// 舊版只靠 1.5 秒兜底且 queue_pending 卡住就永遠 running——藍點與
+    /// loading「...」殘留實機回報）
+    ended: bool,
+    /// v0.16.4：agent_end willRetry（自動重試中，不可 finalize）
+    will_retry: bool,
     /// v0.16.2：本回合錯誤摘要（provider/extension/session），finalize 浮現
     error: String,
     /// 錯誤來源：provider（後續成功 message_end 可清除）/ extension / session
@@ -1925,6 +1931,8 @@ impl App {
                 let mut streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
                 let buf = streams.entry(chat_id.to_string()).or_default();
                 buf.running = true;
+                buf.ended = false;
+                buf.will_retry = false;
                 buf.gen += 1;
                 self.broadcast(chat_id, json!({"type":"running","chatId":chat_id,"running":true}));
             }
@@ -2112,12 +2120,15 @@ impl App {
                 let follow = ev.get("followUp").cloned().unwrap_or(json!([]));
                 let pending = steering.as_array().map(|a| a.len()).unwrap_or(0)
                     + follow.as_array().map(|a| a.len()).unwrap_or(0);
-                self.streams
-                    .lock()
-                    .unwrap()
-                    .entry(chat_id.to_string())
-                    .or_default()
-                    .queue_pending = pending;
+                let drained_after_end = {
+                    let mut streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
+                    let buf = streams.entry(chat_id.to_string()).or_default();
+                    buf.queue_pending = pending;
+                    pending == 0 && buf.running && buf.ended && !buf.will_retry
+                };
+                if drained_after_end {
+                    self.finalize(chat_id);
+                }
                 self.broadcast(
                     chat_id,
                     json!({"type":"queue","chatId":chat_id,"steering":steering,"followUp":follow}),
@@ -2169,23 +2180,48 @@ impl App {
                         .or_default()
                         .set_error("provider", &err);
                 }
-                // agent_settled 才是真正結束；若舊版 Pi 沒發 settled，延遲後兜底 finalize
-                let gen = self.streams.lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).map(|b| b.gen).unwrap_or(0);
-                let app = self.clone();
-                let cid = chat_id.to_string();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(1500));
-                    let should = {
-                        let streams = app.streams.lock().unwrap_or_else(|e| e.into_inner());
-                        streams
-                            .get(&cid)
-                            .map(|b| b.running && b.gen == gen && b.queue_pending == 0)
-                            .unwrap_or(false)
-                    };
-                    if should {
-                        app.finalize(&cid);
-                    }
-                });
+                // v0.16.4：agent_end 且不重試、佇列空 → 立即 finalize
+                // 清三處狀態（藍點/處理中/loading）。舊版等 agent_settled
+                // 或 1.5 秒兜底，真 Pi 不發 settled 或 queue_pending 卡住時
+                // running 永遠不清（實機：對話完了藍點與「...」還在）。
+                // willRetry 或佇列有 follow-up 時等下一輪 agent_start；
+                // 逾時仍卡住（佇列沒被消費）兜底 finalize，不殘留。
+                let will_retry = ev.get("willRetry").and_then(|w| w.as_bool()).unwrap_or(false);
+                let (gen, finalize_now) = {
+                    let mut streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
+                    let buf = streams.entry(chat_id.to_string()).or_default();
+                    buf.ended = true;
+                    buf.will_retry = will_retry;
+                    (buf.gen, buf.running && !will_retry && buf.queue_pending == 0)
+                };
+                if finalize_now {
+                    self.finalize(chat_id);
+                } else {
+                    let app = self.clone();
+                    let cid = chat_id.to_string();
+                    std::thread::spawn(move || {
+                        for i in 0..20 {
+                            std::thread::sleep(Duration::from_millis(500));
+                            let should = {
+                                let streams = app.streams.lock().unwrap_or_else(|e| e.into_inner());
+                                streams.get(&cid).map(|b| {
+                                    b.running && b.gen == gen && b.ended
+                                        && ((b.queue_pending == 0 && !b.will_retry) || i >= 11)
+                                }).unwrap_or(false)
+                            };
+                            if should {
+                                app.finalize(&cid);
+                                break;
+                            }
+                            // 新一輪已開始（gen 變）或已 finalize：不用再等
+                            let alive = {
+                                let streams = app.streams.lock().unwrap_or_else(|e| e.into_inner());
+                                streams.get(&cid).map(|b| b.running && b.gen == gen).unwrap_or(false)
+                            };
+                            if !alive { break; }
+                        }
+                    });
+                }
             }
             "agent_settled" => self.finalize(chat_id),
             "_session_closed" => {
@@ -2228,12 +2264,17 @@ impl App {
                         running: false,
                         gen: b.gen,
                         queue_pending: 0,
+                        ended: false,
+                        will_retry: false,
                         error: std::mem::take(&mut b.error),
                         error_kind: std::mem::take(&mut b.error_kind),
                         stop_reason: std::mem::take(&mut b.stop_reason),
                         event_counts: std::mem::take(&mut b.event_counts),
                     };
                     b.running = false;
+                    b.queue_pending = 0;
+                    b.ended = false;
+                    b.will_retry = false;
                     taken
                 }
                 _ => return,
@@ -2607,6 +2648,8 @@ impl App {
             let mut streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
             let buf = streams.entry(chat_id.to_string()).or_default();
             buf.running = true;
+            buf.ended = false;
+            buf.will_retry = false;
             buf.text.clear();
             buf.steps.clear();
         }
@@ -3781,6 +3824,23 @@ impl App {
                 if let Some(s) = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(*id) {
                     let _ = s.abort();
                 }
+                // v0.16.4：手動停止必清狀態——Pi abort 若沒發
+                // agent_end/agent_settled，寬限後兜底 finalize（保留
+                // 已串流的部分文字），藍點/loading 不殘留
+                let gen = self.streams.lock().unwrap_or_else(|e| e.into_inner())
+                    .get(*id).map(|b| b.gen).unwrap_or(0);
+                let app = self.clone();
+                let cid = id.to_string();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(1200));
+                    let should = {
+                        let streams = app.streams.lock().unwrap_or_else(|e| e.into_inner());
+                        streams.get(&cid).map(|b| b.running && b.gen == gen).unwrap_or(false)
+                    };
+                    if should {
+                        app.finalize(&cid);
+                    }
+                });
                 ok(json!({"ok":true}))
             }
             ("POST", ["api", "chats", id, "regenerate"]) => {
@@ -6659,6 +6719,8 @@ impl App {
                 model_name.clone()
             };
             buf.running = true;
+            buf.ended = false;
+            buf.will_retry = false;
         }
         match session.prompt(&prompt_text, &images, "prompt") {
             Ok(()) => Response::json(

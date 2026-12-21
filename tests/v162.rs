@@ -98,7 +98,7 @@ fn error_extraction_three_sources() {
 fn extension_schema_hardened_and_counts() {
     let mut total = 0;
     for (name, src) in v162::EXTENSIONS {
-        assert!(src.contains("Meowse extension version: 0.16.3"), "{} 缺版本標記", name);
+        assert!(src.contains(&format!("Meowse extension version: {}", env!("CARGO_PKG_VERSION"))), "{} 缺版本標記", name);
         assert!(!src.contains("Type.Any"), "{} 仍含 Type.Any（空 schema）", name);
         assert!(!src.contains("Type.Record"), "{} 仍含 Type.Record（patternProperties）", name);
         assert!(!src.contains("items: {}"), "{} 仍含空 items", name);
@@ -141,7 +141,7 @@ fn doctor_lines_and_uninstall() {
     .unwrap();
     let lines = v162::extension_doctor_lines(&dir);
     assert!(lines.iter().any(|l| l.contains("meowse-approval.ts：已安裝")
-        && l.contains("v0.16.3") && l.contains("與內建相同")
+        && l.contains(&format!("v{}", env!("CARGO_PKG_VERSION"))) && l.contains("與內建相同")
         && l.contains("bytes")), "{:?}", lines);
     assert!(lines.iter().any(|l| l.contains("meowse-mcp.ts：已安裝")
         && l.contains("與內建不同") && l.contains("parse error 風險")), "{:?}", lines);

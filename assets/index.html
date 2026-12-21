@@ -1259,6 +1259,13 @@ function setRunning(r){
   $("#composerHint").textContent=r?"執行中：Enter 插話調整方向 · Alt+Enter 排隊接著做 · 可切換其他對話繼續聊 · Esc 停止":"Enter 送出 · Shift+Enter 換行 · Esc 停止";
   input.placeholder=r?"插話或排隊下一件事…":t("placeholder");
 }
+/* v0.16.4 清單藍點與 running 同步：running 事件/done/停止都即時更新
+   清單條目，不靠 loadChats 偶然刷新（舊版 done 重複訊息分支不刷新，
+   藍點殘留） */
+function markListRunning(id,r){
+  const c=state.chats.find(x=>x.id===id);
+  if(c&&!!c.running!==!!r){c.running=!!r;renderChatList()}
+}
 /* v0.14 頭像名字下方即時狀態列（後端依優先序算 headline，SSE 推送） */
 function renderStatusLine(){
   const svc=state.status&&state.status.service;
@@ -1334,7 +1341,7 @@ $("#sendBtn").onclick=()=>{
   /* 執行中且有輸入 = 插話送出；執行中沒輸入 = 停止；閒置 = 送出 */
   if(state.running&&!input.value.trim()&&!state.attachments.length)guard(stopStreaming());
   else guard(sendFromInput())};
-async function stopStreaming(){await post(`/api/chats/${state.chatId}/abort`,{});setRunning(false);toast("已停止")}
+async function stopStreaming(){await post(`/api/chats/${state.chatId}/abort`,{});clearStreamBubble();setRunning(false);markListRunning(state.chatId,false);guard(loadChats());toast("已停止")}
 let draftTimer=null;
 function draftKey(){return "meowse-draft-"+state.chatId}
 function scheduleDraftSave(){clearTimeout(draftTimer);draftTimer=setTimeout(saveDraftNow,600)}
@@ -1538,7 +1545,7 @@ function showInlineError(message){
 }
 /* 回到分頁且正在看對話：清未讀 badge */
 document.addEventListener("visibilitychange",()=>{
-  if(!document.hidden&&state.view==="chat"&&state.chatId)markChatRead(state.chatId);
+  if(!document.hidden&&state.view==="chat"&&state.chatId){markChatRead(state.chatId);guard(reconcileRunning())}
 });
 /* SSE */
 let sse=null;
@@ -1548,13 +1555,23 @@ function connectSSE(){
   sse=new EventSource(url);
   sse.onmessage=ev=>{let d;try{d=JSON.parse(ev.data)}catch(e){return}handleEvent(d)};
   sse.onerror=()=>{};
+  /* v0.16.4 SSE（重）連線校正：斷線期間錯過 done/running 時，
+     以伺服器狀態為準清殘留藍點/loading，不等下一次事件 */
+  sse.onopen=()=>{guard(reconcileRunning())};
+}
+async function reconcileRunning(){
+  await loadChats();
+  if(!state.chatId)return;
+  const c=state.chats.find(x=>x.id===state.chatId);
+  if(c&&!c.running&&state.running){clearStreamBubble();setRunning(false)}
+  else if(c&&c.running&&!state.running){setRunning(true);paintStream()}
 }
 function handleEvent(d){
   const mine=!d.chatId||d.chatId===state.chatId;
   switch(d.type){
-    case "delta":if(mine){setRunning(true);state.streamText+=d.text||"";paintStream()}break;
-    case "thinking":if(mine){state.thinkingText+=d.text||"";paintStream()}break;
-    case "tool":if(mine&&d.step){
+    case "delta":if(mine&&state.running){state.streamText+=d.text||"";paintStream()}break;
+    case "thinking":if(mine&&state.running){state.thinkingText+=d.text||"";paintStream()}break;
+    case "tool":if(mine&&state.running&&d.step){
       const ex=state.streamSteps.find(s=>s.name===d.step.name&&s.status==="running");
       if(ex)Object.assign(ex,d.step);else state.streamSteps.push(d.step);
       paintStream()}break;
@@ -1562,17 +1579,18 @@ function handleEvent(d){
     case "status":if(d.service){state.status=state.status||{};state.status.service=d.service;
       state.status.pendingApprovals=d.service.pendingApprovals;
       state.status.unreadInbox=d.service.unreadInbox;renderStatusLine();renderNav()}break;
-    case "done":if(mine){clearStreamBubble();setRunning(false);
+    case "done":if(mine){clearStreamBubble();setRunning(false);markListRunning(state.chatId,false);
       /* v0.8 串流增量 append：直接把完成訊息接到 DOM，不全量 refetch 對話 */
       if(d.message&&state.chat&&!state.chat.messages.some(x=>x.id===d.message.id)){
         state.chat.messages.push(d.message);state.msgShown+=1;
         $("#msgWrap").insertAdjacentHTML("beforeend",msgEl(d.message));
-        bindMsgActions();maybeScrollBottom();guard(loadChats());
+        bindMsgActions();maybeScrollBottom();
         /* 正在看這個對話：回覆即已讀，不留 badge；分頁隱藏則保留未讀 */
         if(!document.hidden&&state.view==="chat")markChatRead(state.chatId);
-      }else if(!d.message){guard(openChat(state.chatId))}}break;
-    case "error":if(mine){clearStreamBubble();setRunning(false);
-      showInlineError(d.message||"發生錯誤")}break;
+      }else if(!d.message){guard(openChat(state.chatId))}
+      guard(loadChats())}break;
+    case "error":if(mine){clearStreamBubble();setRunning(false);markListRunning(state.chatId,false);
+      guard(loadChats());showInlineError(d.message||"發生錯誤")}break;
     case "queue":if(mine){const q=$("#queueBar");
       const parts=[...(d.steering||[]).map(x=>"↪ "+x),...(d.followUp||[]).map(x=>"⏭ "+x)];
       q.style.display=parts.length?"block":"none";q.textContent=parts.join("　")}break;
@@ -1601,7 +1619,7 @@ function handleEvent(d){
       history.replaceState(null,"","/?"+["to","ken"].join("")+"="+encodeURIComponent(token));connectSSE();
       toast("本機 token 已自動輪替")}break;
     case "reload":if(mine)guard(openChat(state.chatId));break;
-    case "running":if(mine)setRunning(!!d.running);break;
+    case "running":markListRunning(d.chatId,!!d.running);if(mine){setRunning(!!d.running);if(!d.running)clearStreamBubble()}break;
   }
 }
 async function refreshBadges(){

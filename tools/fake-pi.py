@@ -154,6 +154,27 @@ class FakePi:
             self._emit_turn_tail("slow done")
             return
 
+        # v0.16.4: 處理中狀態殘留三情境（agent_end 後狀態必清）
+        if "[[meowse-end-no-settled]]" in user_message:
+            self.emit_text_delta("完成回覆", "完成回覆")
+            emit({"type": "message_end", "message": {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "完成回覆"}],
+                "stopReason": "stop"}})
+            emit({"type": "agent_end", "messages": [], "willRetry": False})
+            return
+        if "[[meowse-end-queue-stuck]]" in user_message:
+            emit({"type": "queue_update", "steering": [], "followUp": ["排隊訊息"]})
+            self.emit_text_delta("佇列卡住回覆", "佇列卡住回覆")
+            emit({"type": "agent_end", "messages": [], "willRetry": False})
+            return
+        if "[[meowse-end-will-retry]]" in user_message:
+            emit({"type": "agent_end", "messages": [], "willRetry": True})
+            emit({"type": "agent_start"})
+            self.emit_text_delta("重試後回覆", "重試後回覆")
+            emit({"type": "agent_end", "messages": [], "willRetry": False})
+            return
+
         # v0.16.2: provider 錯誤三情境（錯誤浮現測試；舊版 UI 只剩空文字）
         if "[[meowse-err-message-end]]" in user_message:
             msg = {"role": "assistant", "content": [],
