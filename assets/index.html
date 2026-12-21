@@ -260,7 +260,15 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
 }
 #mobileHead{display:none;align-items:center;gap:4px;padding:8px 10px 0}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-.msg .bubble.seg{margin-bottom:4px}
+/* v0.16.1 訊息多泡泡：class 不可叫 .seg（與分段控制 .seg{display:inline-flex} 撞名，
+   會把步驟列/文字/時間/action 擠成同一列）。文字、步驟、meta/action 各自獨立成列。 */
+.msg .segs{flex:1;min-width:0;display:flex;flex-direction:column}
+.msg.user .segs{align-items:flex-end}
+.msg .bubble.msg-seg{display:block;margin-bottom:4px;min-width:0}
+.msg.assistant .bubble.msg-seg{max-width:100%}
+.msg .steps{display:block}
+.msg-meta{display:block;clear:both}
+.msg-actions{clear:both;flex-wrap:wrap}
 .msg{position:relative}
 .swipe-reply-icon{position:absolute;left:2px;top:50%;transform:translateY(-50%);opacity:0;pointer-events:none;font-size:18px}
 #inChatBar{position:sticky;top:0;z-index:5;display:flex;gap:8px;align-items:center;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:6px 10px;margin:8px}
@@ -707,9 +715,17 @@ async function ensureChat(){
   const c=await post("/api/chats",{title:"主對話",isMain:true});
   await loadChats();await openChat(c.id);
 }
+/* v0.16.1 標已讀：本地 badge 立即清零＋後端 last_read_at 落盤，
+   修「對話看完切走後 badge 還顯示 1」（清單資料過期/回覆晚於開啟時間） */
+function markChatRead(id){
+  const c=state.chats.find(x=>x.id===id);
+  if(c&&c.unread){c.unread=0;renderChatList()}
+  guard(post("/api/chats/"+id+"/read",{}).then(()=>refreshBadges()));
+}
 async function openChat(id){
   saveDraftNow();
   state.chatId=id;state.msgShown=60;state.chat=await get("/api/chats/"+id+"?msgLimit=60");
+  markChatRead(id);
   state.running=!!state.chat.running;state.streamText="";state.thinkingText="";state.streamSteps=[];
   renderChatList();renderMessages();restoreDraft();setRunning(state.running);
   connectSSE();
@@ -961,7 +977,7 @@ function msgEl(m){
   const segHtml=segs.map((seg,i)=>{
     const first=i===0,last=i===segs.length-1;
     const segMsg={...m,text:seg};
-    return `<div class="bubble seg">
+    return `<div class="bubble msg-seg">
       ${first&&m.replyQuote?`<div class="quote">${esc(m.replyQuote)}</div>`:""}
       ${first?stepsHtml(m.steps):""}
       <div class="${long&&last?"long-msg":""}${collapsed&&last?" collapsed":""}">
@@ -1520,6 +1536,10 @@ function showInlineError(message){
   el.querySelector("[data-dismiss]").onclick=()=>el.remove();
   maybeScrollBottom();
 }
+/* 回到分頁且正在看對話：清未讀 badge */
+document.addEventListener("visibilitychange",()=>{
+  if(!document.hidden&&state.view==="chat"&&state.chatId)markChatRead(state.chatId);
+});
 /* SSE */
 let sse=null;
 function connectSSE(){
@@ -1548,6 +1568,8 @@ function handleEvent(d){
         state.chat.messages.push(d.message);state.msgShown+=1;
         $("#msgWrap").insertAdjacentHTML("beforeend",msgEl(d.message));
         bindMsgActions();maybeScrollBottom();guard(loadChats());
+        /* 正在看這個對話：回覆即已讀，不留 badge；分頁隱藏則保留未讀 */
+        if(!document.hidden&&state.view==="chat")markChatRead(state.chatId);
       }else if(!d.message){guard(openChat(state.chatId))}}break;
     case "error":if(mine){clearStreamBubble();setRunning(false);
       showInlineError(d.message||"發生錯誤")}break;

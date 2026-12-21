@@ -3504,6 +3504,22 @@ impl App {
                     None => err("找不到對話"),
                 }
             }
+            ("POST", ["api", "chats", id, "read"]) => {
+                // v0.16.1 明確標已讀：正在看的對話回覆完成時前端呼叫，
+                // 避免 last_read_at 停在開啟當下、切走後 badge 復活顯示 1
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(c) = store.db.chats.iter_mut().find(|c| &c.id == id) {
+                    let last_ts = c.messages.last().map(|m| m.ts).unwrap_or(0);
+                    let target = util::now_ms().max(last_ts);
+                    if c.last_read_at < target {
+                        c.last_read_at = target;
+                        store.save();
+                    }
+                    ok(json!({"ok":true,"unread":0}))
+                } else {
+                    err("找不到對話")
+                }
+            }
             ("PATCH", ["api", "chats", id]) => {
                 let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(c) = store.db.chats.iter_mut().find(|c| &c.id == id) {

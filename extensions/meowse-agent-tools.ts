@@ -10,7 +10,8 @@
  *        document_create (PDF/DOCX/XLSX/CSV/PPTX/HTML into Library),
  *        memory_explain/memory_correct (claim provenance chain),
  *        db_create/list/schema/query/execute (local SQLite databases),
- *        space_create/data_define/records_*/actions_* (Spaces data layer).
+ *        space_create, space_data_define, space_records_*, space_actions_*
+ *        (Spaces data layer; glob suffix written out to avoid ending this comment).
  * All execution goes through Meowse (POST /api/agent/tools) so Meowse's
  * permission gate applies: token + chatId ownership verified server-side;
  * destructive tools (schedule_delete, memory_forget) pop a confirmation
