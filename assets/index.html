@@ -679,11 +679,17 @@ function parseOptions(text){
   return m[1].split(/\s*[/／、]\s*/).map(x=>x.trim()).filter(Boolean).slice(0,6);
 }
 /* generic menu / modal */
-let openMenuEl=null;
+let openMenuEl=null,menuJustOpened=false;
 function closeMenu(){if(openMenuEl){openMenuEl.remove();openMenuEl=null}}
-document.addEventListener("click",e=>{if(openMenuEl&&!openMenuEl.contains(e.target))closeMenu()});
+/* v0.17.2：開啟選單的那次 click 會繼續冒泡到 document，
+   若不在此擋下，選單建立後立刻被自己關掉（漢堡選單/附件鈕點了沒反應）。
+   menuJustOpened 只擋同一次事件派發，下一幀即解除，之後點外面照常關閉。 */
+document.addEventListener("click",e=>{
+  if(menuJustOpened)return;
+  if(openMenuEl&&!openMenuEl.contains(e.target))closeMenu()});
 function showMenu(x,y,items){
   closeMenu();const el=document.createElement("div");el.className="menu";
+  menuJustOpened=true;requestAnimationFrame(()=>{menuJustOpened=false});
   el.innerHTML=items.map((it,i)=>it==="---"?'<div style="border-top:1px solid var(--border);margin:5px 4px"></div>':
     `<button data-i="${i}" class="${it.danger?"danger":""}">${it.icon?icon(it.icon,16):""}${esc(it.label)}</button>`).join("");
   document.body.appendChild(el);
@@ -732,7 +738,9 @@ function renderNav(){
   $$("#rail [data-nav]").forEach(b=>b.onclick=()=>switchView(b.dataset.nav));
   $$("#rail [data-space]").forEach(b=>b.onclick=()=>{switchView("library");guard(previewSpace(b.dataset.space))});
   $("#railSearch").onclick=openPalette;
-  $("#railMenu").onclick=e=>{const r=e.currentTarget.getBoundingClientRect();
+  $("#railMenu").onclick=e=>{e.stopPropagation();
+    if(openMenuEl){closeMenu();return}
+    const r=e.currentTarget.getBoundingClientRect();
     showMenu(r.right+6,r.top-90,[
       {label:"Settings",icon:"gear",fn:()=>openSettings("general")},
       {label:"Keyboard shortcuts",icon:"clock",fn:showShortcuts},
@@ -1488,7 +1496,8 @@ function addFiles(files){
   }
 }
 $("#attachBtn").innerHTML=icon("plus");
-$("#attachBtn").onclick=e=>{
+$("#attachBtn").onclick=e=>{e.stopPropagation();
+  if(openMenuEl){closeMenu();return}
   const r=e.currentTarget.getBoundingClientRect();
   showMenu(r.left,r.top-150,[
     {label:"附加檔案／圖片",icon:"file",fn:()=>$("#fileInput").click()},
@@ -4330,6 +4339,7 @@ document.addEventListener("keydown",e=>{
     else if($("#settingsOverlay").classList.contains("open"))closeSettings();
     else if($("#modalOverlay").classList.contains("open"))closeModal();
     else if(openMenuEl)closeMenu();
+    else if($("#chatPanel").classList.contains("open"))setDrawer(false);
     // v0.17.1：Library 詳情 Esc 返回列表（編輯/輸入中先不攔截）
     else if(state.view==="library"&&state.libDetail
       &&!/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement&&document.activeElement.tagName||""))
@@ -4394,10 +4404,13 @@ function jumpInChat(i){
 $("#drawerBtn").innerHTML=icon("menu");
 $("#mobileSearchBtn").innerHTML=icon("search");
 $("#mobileSettingsBtn").innerHTML=icon("gear");
-$("#drawerBtn").onclick=()=>{
-  $("#chatPanel").classList.add("open");$("#drawerScrim").classList.add("open")};
-$("#drawerScrim").onclick=()=>{
-  $("#chatPanel").classList.remove("open");$("#drawerScrim").classList.remove("open")};
+function setDrawer(open){
+  $("#chatPanel").classList.toggle("open",open);
+  $("#drawerScrim").classList.toggle("open",open);
+  $("#drawerBtn").setAttribute("aria-expanded",String(open));}
+$("#drawerBtn").setAttribute("aria-expanded","false");
+$("#drawerBtn").onclick=()=>setDrawer(!$("#chatPanel").classList.contains("open"));
+$("#drawerScrim").onclick=()=>setDrawer(false);
 $("#mobileSearchBtn").onclick=openPalette;
 $("#mobileSettingsBtn").onclick=()=>openSettings("general");
 /* ============ init / onboarding ============ */

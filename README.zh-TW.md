@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.17.1
+# Meowse（喵斯）v0.17.2
 
 > 本檔是詳細文件（逐版紀錄/功能對照/架構）。GitHub 首頁與快速上手見 [README.md](README.md)。
 
@@ -7,6 +7,11 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 底層 agent 是 Pi 正式 RPC 模式（`pi --mode rpc`，JSONL over stdin/stdout）。Meowse 負責 UI、記憶、目標、排程、子代理、成果庫、核准卡與模型路由；模型推理與工具執行由 Pi 負責。
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
+
+## v0.17.2 漢堡選單修復
+
+- 左側欄漢堡選單（與附件鈕）點了沒反應：開啟選單的那次 click 冒泡到 document，被「點外面關選單」handler 立刻關掉。showMenu 現在擋下同一次事件派發，漢堡/附件再點一次可關閉（toggle）。
+- 手機 drawer 漢堡改可開可關、同步 `aria-expanded`，Esc 可關閉。
 
 ## v0.17.1 Library 詳情/預覽版面重新設計
 
