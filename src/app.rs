@@ -4596,12 +4596,22 @@ impl App {
                             "jpg" | "jpeg" => "image/jpeg",
                             "gif" => "image/gif",
                             "svg" => "image/svg+xml",
+                            "webp" => "image/webp",
                             "pdf" => "application/pdf",
-                            "webm" => "audio/webm",
+                            // v0.17.1：影片正確 MIME；webm 語音訊息（library/voice）
+                            // 仍是 audio，其餘 webm 視為影片（原全標 audio 無法播）
+                            "mp4" => "video/mp4",
+                            "mov" => "video/quicktime",
+                            "webm" if rel.contains("/voice/") => "audio/webm",
+                            "webm" => "video/webm",
                             "mp3" => "audio/mpeg",
                             "m4a" => "audio/mp4",
                             "ogg" => "audio/ogg",
                             "wav" => "audio/wav",
+                            "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                            "zip" => "application/zip",
                             _ => "application/octet-stream",
                         };
                         let mut headers = vec![];
@@ -4610,6 +4620,24 @@ impl App {
                                 "Content-Disposition".into(),
                                 format!("attachment; filename=\"{}\"", p.file_name().unwrap_or_default().to_string_lossy()),
                             ));
+                        }
+                        // v0.17.1：Range 串流（影片拖曳/邊播邊載）；不合法 range 回完整內容
+                        headers.push(("Accept-Ranges".into(), "bytes".into()));
+                        if let Some(range) = req.header("range") {
+                            if let Some((start, end)) =
+                                crate::http::parse_range(range, data.len() as u64)
+                            {
+                                headers.push((
+                                    "Content-Range".into(),
+                                    format!("bytes {}-{}/{}", start, end, data.len()),
+                                ));
+                                return Response::Bytes {
+                                    status: 206,
+                                    content_type: ct.into(),
+                                    body: data[start as usize..=end as usize].to_vec(),
+                                    extra_headers: headers,
+                                };
+                            }
                         }
                         Response::Bytes {
                             status: 200,
@@ -10918,7 +10946,12 @@ impl App {
         json!({"ok": true, "sections": sections, "totalBytes": grand})
     }
     fn library_preview(&self, rel: &str) -> Result<Value, String> {
-        if !rel.starts_with("workspace/library/") || rel.contains("..") {
+        // v0.17.1：spaces/uploads 內的 CSV/PDF 也可預覽（原只限 library）
+        if !(rel.starts_with("workspace/library/")
+            || rel.starts_with("workspace/spaces/")
+            || rel.starts_with("workspace/uploads/"))
+            || rel.contains("..")
+        {
             return Err("只能預覽 Library 內檔案".into());
         }
         let path = self.home.join(rel);

@@ -222,19 +222,103 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 .idea-card{transition:transform .18s,opacity .18s;touch-action:pan-y}
 .goal-card{cursor:grab}.goal-card.dragging{opacity:.45}
 .subgoal{margin-left:26px;border-left:2px solid var(--border);padding-left:14px}
+/* v0.17 Library 重新設計：單一分類導覽（桌面側欄／手機橫向 tabs）、
+   一致卡片、工具列分行不擠壓 */
 .lib-layout{display:flex;flex:1;min-height:0}
-#libSide{width:196px;flex:0 0 196px;border-right:1px solid var(--border);padding:20px 12px;overflow-y:auto}
+#libSide{width:208px;flex:0 0 208px;border-right:1px solid var(--border);padding:20px 12px;overflow-y:auto}
+#libSide h1{font-size:21px;margin:0 8px 4px}
+#libSide .lib-side-sub{color:var(--muted);font-size:12.5px;margin:0 8px 14px}
 #libSide h4{color:var(--muted);font-size:12px;margin:16px 8px 6px;letter-spacing:.04em}
 #libSide button{display:flex;width:100%;text-align:left;padding:7px 10px;border-radius:9px;color:var(--muted);gap:8px;align-items:center}
 #libSide button.active{background:var(--hover);color:var(--text);font-weight:600}
-#libMain{flex:1;overflow-y:auto;padding:24px 24px 60px;min-width:0}
-.lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:14px;margin-top:16px}
-.lib-card{border:1px solid var(--border);border-radius:16px;padding:14px;background:var(--surface);position:relative;cursor:pointer}
-.lib-card:hover{background:var(--muted-bg)} .lib-card .thumb{height:86px;border-radius:11px;background:var(--muted-bg);display:flex;align-items:center;justify-content:center;color:var(--muted);overflow:hidden;margin-bottom:10px}
+#libSide button .cnt{margin-left:auto;font-size:12px;color:var(--muted);background:var(--muted-bg);border-radius:999px;padding:0 7px;line-height:18px}
+#libMain{flex:1;overflow-y:auto;padding:20px 24px 60px;min-width:0}
+.lib-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.lib-head h1{font-size:24px;margin:0}
+.lib-head .lib-count{color:var(--muted);font-size:13.5px}
+.lib-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:14px}
+.lib-search{position:relative;flex:1 1 220px;max-width:420px}
+.lib-search svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none}
+.lib-search input{width:100%;padding-left:34px}
+.lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px;margin-top:16px}
+.lib-card{border:1px solid var(--border);border-radius:16px;padding:14px;background:var(--surface);position:relative;cursor:pointer;display:flex;flex-direction:column}
+.lib-card:hover{background:var(--muted-bg)}
+.lib-card .thumb{height:92px;border-radius:11px;background:var(--muted-bg);display:flex;align-items:center;justify-content:center;color:var(--muted);overflow:hidden;margin-bottom:10px;position:relative}
 .lib-card .thumb img{width:100%;height:100%;object-fit:cover}
-.lib-card .name{font-size:13.5px;font-weight:600;word-break:break-all}
-.lib-list .lib-card{display:flex;gap:14px;align-items:center;margin-bottom:8px}
-.lib-list .thumb{width:52px;height:52px;flex:0 0 52px;margin:0}
+.lib-card .type-badge{position:absolute;left:8px;bottom:8px;font-size:11px;font-weight:700;letter-spacing:.04em;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:1px 6px;color:var(--muted)}
+.lib-card .name{font-size:13.5px;font-weight:600;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all;min-height:38px;padding-right:26px}
+.lib-card .meta{color:var(--muted);font-size:12.5px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lib-card .path{color:var(--muted);font-size:11.5px;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lib-card .pin-mark{position:absolute;top:10px;left:10px;z-index:2;color:var(--accent);background:var(--surface);border:1px solid var(--border);border-radius:999px;width:26px;height:26px;display:flex;align-items:center;justify-content:center}
+.lib-card [data-libmenu]{position:absolute;top:8px;right:8px;z-index:2;background:var(--surface)}
+.lib-card [data-libcheck]{position:absolute;top:12px;left:12px;z-index:3;width:19px;height:19px}
+.lib-card.selected{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.lib-list{margin-top:16px;border:1px solid var(--border);border-radius:16px;overflow:hidden}
+.lib-list .lib-card{flex-direction:row;align-items:center;gap:14px;border:0;border-bottom:1px solid var(--border);border-radius:0;padding:10px 14px}
+.lib-list .lib-card:last-child{border-bottom:0}
+.lib-list .thumb{width:48px;height:48px;flex:0 0 48px;margin:0;border-radius:10px}
+.lib-list .type-badge{display:none}
+.lib-list .lib-body{flex:1;min-width:0}
+.lib-list .name{min-height:0;-webkit-line-clamp:1;padding-right:0}
+.lib-list [data-libmenu]{position:static;flex:0 0 auto}
+.lib-list .pin-mark{position:static;flex:0 0 auto}
+.lib-list [data-libcheck]{position:static;flex:0 0 auto}
+.lib-empty{border:1.5px dashed var(--border);border-radius:16px;padding:40px 20px;text-align:center;color:var(--muted);margin-top:16px}
+.lib-empty strong{display:block;color:var(--text);font-size:15.5px;margin-bottom:6px}
+#libUsage{margin-top:14px}
+/* v0.17.1 Library 詳情：選取 item 後整頁切換（不再貼在列表下方）。
+   標題列（返回/名稱/徽章/上一個下一個/關閉）＋操作列一排可見＋
+   主預覽最大化＋右側資訊欄；手機上下堆疊。 */
+.lib-detail-head{display:flex;align-items:center;gap:8px;min-width:0}
+.lib-detail-back{flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;padding:7px 12px 7px 8px;border:1px solid var(--border);border-radius:999px;background:var(--surface);font-size:13.5px;color:var(--muted);white-space:nowrap}
+.lib-detail-back:hover{color:var(--text)}
+.lib-detail-title{flex:1;min-width:0;display:flex;align-items:center;gap:9px}
+.lib-detail-title h1{font-size:20px;margin:0;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.lib-detail-badge{flex:0 0 auto;font-size:11px;font-weight:700;letter-spacing:.04em;background:var(--muted-bg);border:1px solid var(--border);border-radius:6px;padding:2px 7px;color:var(--muted)}
+.lib-detail-pos{flex:0 0 auto;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.lib-detail-nav{flex:0 0 auto;display:inline-flex;gap:2px}
+.lib-detail-nav button{width:34px;height:34px;display:flex;align-items:center;justify-content:center;border:1px solid var(--border);border-radius:999px;background:var(--surface);color:var(--muted)}
+.lib-detail-nav button:hover:not(:disabled){color:var(--text)}
+.lib-detail-nav button:disabled{opacity:.35;cursor:default}
+.lib-detail-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.lib-detail-actions .spacer{flex:1}
+.lib-detail-body{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;margin-top:16px;align-items:start}
+.lib-preview{background:var(--surface);border:1px solid var(--border);border-radius:16px;overflow:hidden;min-width:0}
+.lib-preview-pad{padding:22px 24px}
+.lib-preview-frame{width:100%;height:min(72dvh,900px);min-height:420px;border:0;display:block;background:var(--surface)}
+.lib-preview-media{display:flex;align-items:center;justify-content:center;background:var(--muted-bg);min-height:280px}
+.lib-preview-media img{max-width:100%;max-height:min(72dvh,900px);object-fit:contain;display:block}
+.lib-preview-media img.actual{max-height:none;object-fit:none;cursor:zoom-out}
+.lib-preview-media img.zoomable{cursor:zoom-in}
+.lib-preview-media video{width:100%;max-height:min(72dvh,900px);display:block;background:#000}
+.lib-preview-media audio{width:min(560px,92%);margin:44px 0}
+.lib-preview-cap{display:flex;gap:8px;align-items:center;padding:9px 14px;border-top:1px solid var(--border);color:var(--muted);font-size:12.5px;flex-wrap:wrap}
+.lib-preview-cap .grow{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lib-preview-fail{padding:44px 24px;text-align:center;color:var(--muted)}
+.lib-preview-fail .big{width:64px;height:64px;margin:0 auto 14px;border:1px solid var(--border);border-radius:18px;display:flex;align-items:center;justify-content:center;color:var(--muted);background:var(--muted-bg)}
+.lib-preview-fail strong{display:block;color:var(--text);font-size:16px;margin-bottom:6px}
+.lib-preview-fail .row{justify-content:center;margin-top:16px}
+.lib-preview pre.code-view{margin:0;padding:20px 24px;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.65;max-height:min(72dvh,900px);overflow:auto}
+.lib-preview .md-view{padding:8px 28px 24px;max-height:min(72dvh,900px);overflow:auto}
+.lib-preview .table-scroll{overflow:auto;max-height:min(72dvh,900px)}
+.lib-info{display:flex;flex-direction:column;gap:14px;min-width:0}
+.lib-info-card{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:16px 18px}
+.lib-info-card h3{margin:0 0 10px;font-size:13px;font-weight:650;color:var(--muted);letter-spacing:.04em}
+.lib-info-row{display:flex;gap:10px;padding:6px 0;font-size:13.5px;align-items:flex-start}
+.lib-info-row .k{flex:0 0 74px;color:var(--muted)}
+.lib-info-row .v{flex:1;min-width:0;overflow-wrap:anywhere}
+.lib-info-row .v.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+.lib-copy-btn{flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border:1px solid var(--border);border-radius:999px;font-size:12.5px;color:var(--muted);background:var(--surface)}
+.lib-copy-btn:hover{color:var(--text)}
+.lib-version-row{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--border);font-size:13.5px}
+.lib-version-row:last-child{border-bottom:0}
+.lib-space-table{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--border);font-size:13.5px}
+.lib-space-table:last-child{border-bottom:0}
+.lib-action-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border);border-radius:999px;padding:2px 10px;font-size:12.5px;margin:0 6px 6px 0;background:var(--muted-bg)}
+.lib-action-chip .kind{color:var(--muted);font-size:11px}
+.md-table{border-collapse:collapse;width:100%;font-size:13.5px}
+.md-table th,.md-table td{border-bottom:1px solid var(--border);padding:8px 12px;text-align:left;white-space:nowrap}
+.md-table th{background:var(--muted-bg);font-weight:650;position:sticky;top:0}
 textarea.code{width:100%;min-height:300px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;line-height:1.6}
 .field{margin:12px 0}.field label{display:block;font-size:13px;color:var(--muted);margin-bottom:5px}
 .field input,.field textarea,.field select{width:100%}
@@ -251,7 +335,24 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
   #statusPanel{position:fixed;right:0;top:0;bottom:0;width:min(360px,94vw);box-shadow:var(--shadow)}
   #bottomBar{display:flex;border-top:1px solid var(--border);background:var(--bg);padding:6px 4px calc(6px + env(safe-area-inset-bottom));z-index:30}
   #bottomBar .rail-btn{flex:1;width:auto;height:50px}
-  #libSide{display:none}
+  .lib-layout{flex-direction:column}
+  #libSide{width:auto;flex:0 0 auto;border-right:0;border-bottom:1px solid var(--border);padding:12px 12px 8px;overflow-x:auto;overflow-y:hidden;display:flex;align-items:center;gap:4px;scrollbar-width:none}
+  #libSide::-webkit-scrollbar{display:none}
+  #libSide h1,#libSide .lib-side-sub,#libSide h4{display:none}
+  #libSide button{width:auto;white-space:nowrap;padding:7px 12px;border:1px solid var(--border);border-radius:999px;flex:0 0 auto}
+  #libSide button.active{border-color:var(--accent)}
+  #libMain{padding:16px 14px 48px}
+  .lib-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+  .lib-search{max-width:none;flex-basis:100%}
+  .lib-detail-body{grid-template-columns:minmax(0,1fr)}
+  .lib-detail-title h1{font-size:17px}
+  .lib-detail-pos{display:none}
+  .lib-detail-actions{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+  .lib-detail-actions::-webkit-scrollbar{display:none}
+  .lib-detail-actions .btn{flex:0 0 auto}
+  .lib-detail-actions .spacer{display:none}
+  .lib-preview-frame{height:62dvh;min-height:340px}
+  .lib-preview .md-view{padding:4px 18px 18px}
   .bubble{max-width:86%}
   #settingsDialog{flex-direction:column;height:92dvh}
   #setNav{width:100%;flex:0 0 auto;display:flex;overflow-x:auto;padding:12px;gap:4px}
@@ -411,11 +512,22 @@ const I={
  share:'<path d="M12 3v12M8 6l4-3 4 3M5 12v8h14v-8"/>',
  check:'<path d="m5 12 5 5 9-10"/>',
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+ edit:'<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z"/>',
+ grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+ list:'<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+ db:'<ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+ video:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3V9Z"/>',
+ chevL:'<path d="m14 6-6 6 6 6"/>',
+ chevR:'<path d="m10 6 6 6-6 6"/>',
+ copy:'<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+ external:'<path d="M14 4h6v6M20 4l-9 9"/><path d="M19 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6"/>',
+ music:'<path d="M9 18V6l10-2v11"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="15" r="2.5"/>',
 };
 const icon=(n,sz)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" ${sz?`width="${sz}" height="${sz}"`:""} aria-hidden="true">${I[n]||""}</svg>`;
 const state={view:"chat",chats:[],chatId:null,chat:null,running:false,streamText:"",thinkingText:"",streamSteps:[],
   identity:{assistantName:"喵斯",assistantEmoji:"🐱",theme:"light"},config:{},status:null,replyTo:null,attachments:[],
-  spTab:"activity",setPane:"general",libSection:"spaces",libSort:"mtime",libGrid:true,libSelect:false,libSelected:new Set(),
+  spTab:"activity",setPane:"general",libSection:"all",libSort:"mtime",libGrid:true,libSelect:false,libSelected:new Set(),
+  libDetail:null,libDetailSeq:0,libListScroll:0,libDbs:[],libDbPending:"",
   expandedMsgs:new Set(),lastSentText:"",nearBottom:true,
   spaces:[],dbName:"",dbSql:"",goalFilter:"active",overview:null,helps:new Map(),feed:[],ideas:[],goals:[],tracking:[],msgShown:60,libShown:80,feedShown:30};
 const TABS=[["chat","Chat","chat"],["feed","Feed","feed"],["ideas","Ideas","ideas"],["goals","Goals","goals"],["library","Library","library"]];
@@ -1103,7 +1215,7 @@ function bindMsgActions(){
   $$("#msgWrap [data-schedcard]").forEach(b=>b.onclick=()=>openStatusPanel("activity"));
   $$("#msgWrap [data-goalcard]").forEach(b=>b.onclick=()=>switchView("goals"));
   $$("#msgWrap [data-doclib]").forEach(b=>b.onclick=()=>{state.libSection="documents";switchView("library")});
-  $$("#msgWrap [data-dbcard]").forEach(b=>b.onclick=()=>{state.libSection="databases";state.dbName=b.dataset.dbcard;switchView("library")});
+  $$("#msgWrap [data-dbcard]").forEach(b=>b.onclick=()=>{state.libSection="databases";state.libDetail=null;state.libDbPending=b.dataset.dbcard;switchView("library")});
   $$("#msgWrap [data-spacecard]").forEach(b=>b.onclick=()=>{state.libSection="spaces";switchView("library");guard(loadLibrary()).then(()=>previewSpace(b.dataset.spacecard))});
   $$("#msgWrap [data-substop]").forEach(b=>b.onclick=async()=>{
     const r=await post(`/api/subagents/${b.dataset.substop}/stop`,{});
@@ -1887,22 +1999,74 @@ async function goalAction(g,act){
 /* ============ Library ============ */
 const spaceUrl=(path,dl)=>`/api/spaces/file?path=${encodeURIComponent(path)}&token=${encodeURIComponent(token)}${dl?"&download=1":""}`;
 async function loadLibrary(){
+  try{const g=localStorage.getItem("meowse-lib-grid");if(g!=null)state.libGrid=g==="1";
+    const so=localStorage.getItem("meowse-lib-sort");if(so)state.libSort=so;}catch(_){}
   state.spaces=await get("/api/spaces");renderLibrary();renderNav();
+  get("/api/databases").then(d=>{state.libDbCount=(d.databases||[]).length;renderLibSide()}).catch(()=>{});
+  get("/api/trash").then(x=>{state.libTrashCount=x.length;renderLibSide()}).catch(()=>{});
+}
+const LIB_DOC_KINDS=["md","txt","pdf","doc","docx","xls","xlsx","csv","ppt","pptx","json"];
+const LIB_IMG_KINDS=["png","jpg","jpeg","gif","svg","webp"];
+const LIB_VID_KINDS=["mp4","mov","webm"];
+function libSections(){
+  const en=lang()==="en";
+  return [
+    {group:en?"Browse":"瀏覽",items:[
+      ["all",en?"All":"全部","library"],
+      ["pinned",en?"Pinned":"已釘選","pin"],
+      ["spaces","Spaces","globe"],
+      ["documents",en?"Documents":"文件","file"],
+      ["databases",en?"Databases":"資料庫","db"]]},
+    {group:en?"Media":"媒體",items:[
+      ["images",en?"Images":"圖片","image"],
+      ["videos",en?"Videos":"影片","video"]]},
+    {group:en?"System":"系統",items:[
+      ["system",en?"System files":"系統檔案","gear"],
+      ["trash",t("trash"),"trash"]]}];
+}
+function libSectionLabel(sec){
+  for(const g of libSections())for(const [v,l]of g.items)if(v===sec)return l;
+  return "Library";
+}
+function libInSection(f,sec){
+  if(sec==="system")return !!f.system;
+  if(f.system)return false;
+  if(sec==="all")return true;
+  if(sec==="pinned")return !!f.pinned;
+  if(sec==="spaces")return f.path.startsWith("workspace/spaces/");
+  if(sec==="documents")return LIB_DOC_KINDS.includes(f.kind);
+  if(sec==="images")return LIB_IMG_KINDS.includes(f.kind);
+  if(sec==="videos")return LIB_VID_KINDS.includes(f.kind);
+  return false;
+}
+function libCounts(){
+  const c={};
+  for(const g of libSections())for(const [v]of g.items)
+    if(v!=="databases"&&v!=="trash")c[v]=state.spaces.filter(f=>libInSection(f,v)).length;
+  if(state.libDbCount!=null)c.databases=state.libDbCount;
+  if(state.libTrashCount!=null)c.trash=state.libTrashCount;
+  return c;
+}
+function fmtBytes(n){
+  n=Number(n||0);
+  if(n<1024)return n+" B";
+  if(n<1048576)return (n/1024).toFixed(n<10240?1:0)+" KB";
+  if(n<1073741824)return (n/1048576).toFixed(1)+" MB";
+  return (n/1073741824).toFixed(2)+" GB";
+}
+function libTypeLabel(f){
+  const en=lang()==="en";
+  if(f.path.startsWith("workspace/spaces/"))return "Space";
+  if(LIB_IMG_KINDS.includes(f.kind))return en?"Image":"圖片";
+  if(LIB_VID_KINDS.includes(f.kind))return en?"Video":"影片";
+  if(LIB_DOC_KINDS.includes(f.kind))return (f.kind||"").toUpperCase();
+  return (f.kind||(en?"File":"檔案")).toUpperCase();
 }
 function libFiltered(){
   const sec=state.libSection;
-  let list=state.spaces.filter(f=>{
-    if(sec==="trash"||sec==="databases")return false;
-    if(sec==="system")return f.system;
-    if(f.system)return false;
-    if(sec==="spaces")return f.path.startsWith("workspace/spaces/");
-    if(sec==="documents")return ["md","txt","pdf","doc","docx","xls","xlsx","csv","ppt","pptx","json"].includes(f.kind);
-    if(sec==="images")return ["png","jpg","jpeg","gif","svg","webp"].includes(f.kind);
-    if(sec==="videos")return ["mp4","mov","webm"].includes(f.kind);
-    return true;
-  });
-  const q=($("#libSearch")&&$("#libSearch").value||"").toLowerCase();
-  if(q)list=list.filter(f=>f.name.toLowerCase().includes(q));
+  let list=state.spaces.filter(f=>libInSection(f,sec));
+  const q=($("#libSearch")&&$("#libSearch").value||"").trim().toLowerCase();
+  if(q)list=list.filter(f=>f.name.toLowerCase().includes(q)||f.path.toLowerCase().includes(q));
   list.sort((a,b)=>{
     if(a.pinned!==b.pinned)return a.pinned?-1:1;
     if(state.libSort==="name")return a.name.localeCompare(b.name);
@@ -1911,73 +2075,94 @@ function libFiltered(){
   });
   return list;
 }
+function renderLibSide(){
+  const counts=libCounts();
+  $("#libSide").innerHTML=`<h1>Library</h1>
+    <p class="lib-side-sub">${lang()==="en"?"Spaces, documents and files Meowse made for you.":"喵斯為你做的 Spaces、文件與檔案都在這裡。"}</p>`+
+    libSections().map(g=>`<h4>${esc(g.group)}</h4>`+g.items.map(([v,l,ic])=>
+      `<button data-libsec="${v}" class="${state.libSection===v?"active":""}" aria-current="${state.libSection===v}">${icon(ic,16)}<span>${esc(l)}</span>${counts[v]!=null?`<span class="cnt">${counts[v]}</span>`:""}</button>`).join("")).join("");
+  $$("#libSide [data-libsec]").forEach(b=>b.onclick=()=>{
+    state.libSection=b.dataset.libsec;state.libShown=80;state.libSelect=false;state.libSelected.clear();
+    state.libDetail=null;state.libListScroll=0;
+    renderLibrary()});
+}
 async function renderLibrary(){
-  const secs=[["spaces","Spaces"],["documents","Documents"],["databases","Databases"]];
-  const media=[["images","Images"],["videos","Videos"]];
-  $("#libSide").innerHTML=`<h1 style="font-size:21px;margin:0 8px">Library</h1>
-    <h4>Files</h4>${secs.map(([v,l])=>`<button data-libsec="${v}" class="${state.libSection===v?"active":""}">${icon(v==="spaces"?"globe":"file",16)}${l}</button>`).join("")}
-    <h4>Media</h4>${media.map(([v,l])=>`<button data-libsec="${v}" class="${state.libSection===v?"active":""}">${icon("image",16)}${l}</button>`).join("")}
-    <h4>System</h4>
-    <button data-libsec="system" class="${state.libSection==="system"?"active":""}">${icon("gear",16)}System files</button>
-    <button data-libsec="trash" class="${state.libSection==="trash"?"active":""}">${icon("trash",16)}${t("trash")}</button>`;
-  $$("#libSide [data-libsec]").forEach(b=>b.onclick=()=>{state.libSection=b.dataset.libsec;state.libShown=80;state.libSelect=false;state.libSelected.clear();renderLibrary()});
+  renderLibSide();
+  // v0.17.1：詳情開啟時整頁顯示詳情（列表隱藏），loadLibrary 重繪不踢回列表
+  if(state.libDetail){ await renderLibDetail(); return; }
   if(state.libSection==="databases"){ await renderDatabases(); return; }
   if(state.libSection==="trash"){
     const trash=await get("/api/trash");
-    $("#libMain").innerHTML=`<h1 style="font-size:24px;margin:0">${t("trash")}</h1>
+    state.libTrashCount=trash.length;renderLibSide();
+    $("#libMain").innerHTML=`<div class="lib-head"><h1>${t("trash")}</h1>
+      <span class="lib-count">${trash.length} ${lang()==="en"?"items":"項"}</span></div>
       <p class="muted">${t("trashSub")}</p>`+
-      (trash.length?trash.map(t=>`<div class="list-row"><span class="grow">${esc(t.name)}<br>
-        <span class="muted small">${esc(t.path)} · ${fmtTime(t.deletedAt)}</span></span>
-        <button class="btn" data-restore="${esc(t.trashPath)}">${t("restore")}</button>
-        <button class="btn danger" data-purge="${esc(t.trashPath)}">${t("purge")}</button></div>`).join("")
-        :'<div class="empty">'+t("trashEmpty")+'</div>');
+      (trash.length?`<div class="lib-list">`+trash.map(x=>`<div class="lib-card" style="cursor:default">
+        <div class="thumb">${icon("trash",22)}</div>
+        <div class="lib-body"><div class="name">${esc(x.name)}</div>
+        <div class="meta">${esc(x.path)} · ${fmtTime(x.deletedAt)}</div></div>
+        <button class="btn" data-restore="${esc(x.trashPath)}">${t("restore")}</button>
+        <button class="btn danger" data-purge="${esc(x.trashPath)}">${t("purge")}</button></div>`).join("")+"</div>"
+        :`<div class="lib-empty"><strong>${t("trashEmpty")}</strong>${lang()==="en"?"Deleted files land here first and can be restored.":"刪除的檔案會先進回收桶，可還原。"}</div>`);
     $$("#libMain [data-restore]").forEach(b=>b.onclick=async()=>{await post("/api/trash/restore",{trashPath:b.dataset.restore});toast("已還原");guard(loadLibrary())});
     $$("#libMain [data-purge]").forEach(b=>b.onclick=async()=>{
       if(await confirmDialog("永久刪除？","無法復原。","永久刪除")){
         await post("/api/trash/purge",{trashPath:b.dataset.purge});guard(loadLibrary())}});
     return;
   }
+  const en=lang()==="en";
   const list=libFiltered();
+  const q=($("#libSearch")&&$("#libSearch").value||"").trim();
+  const emptyHtml=q
+    ?`<div class="lib-empty"><strong>${en?"No matches":"找不到符合的檔案"}</strong>${en?"Try another keyword, or browse a different category.":"換個關鍵字，或到其他分類看看。"}<div style="margin-top:12px"><button class="btn" id="libClearSearch">${en?"Clear search":"清除搜尋"}</button></div></div>`
+    :`<div class="lib-empty"><strong>${en?"Nothing here yet":"這裡還沒有東西"}</strong>${
+      state.libSection==="pinned"?(en?"Pin a file from its ⋯ menu and it will stay here.":"在檔案的 ⋯ 選單按「釘選」，就會固定在這裡。")
+      :state.libSection==="spaces"?(en?"Ask Meowse to build a small tool or page; it becomes a Space here.":"在對話裡請喵斯做個小工具或頁面，就會成為這裡的 Space。")
+      :(en?"Deliverables Meowse makes for you appear here.":"喵斯為你產出的交付物會出現在這裡。")}</div>`;
   $("#libMain").innerHTML=`
-    <div class="row"><h1 style="font-size:24px;margin:0" class="grow">Library</h1>
-      <input id="libSearch" type="search" placeholder="${t("searchFiles")}" style="max-width:190px" aria-label="${t("searchFiles")}">
+    <div class="lib-head"><h1>${esc(libSectionLabel(state.libSection))}</h1>
+      <span class="lib-count">${list.length} ${en?"items":"項"}${q?` · ${en?"matching":"符合"}「${esc(q)}」`:""}</span></div>
+    <div class="lib-toolbar">
+      <div class="lib-search">${icon("search",16)}<input id="libSearch" type="search" placeholder="${en?"Search name or path…":"搜尋名稱或路徑…"}" value="${esc(q)}" aria-label="${t("searchFiles")}"></div>
       <select id="libSort" aria-label="sort">
         <option value="mtime" ${state.libSort==="mtime"?"selected":""}>${t("sortRecent")}</option>
         <option value="name" ${state.libSort==="name"?"selected":""}>${t("sortName")}</option>
         <option value="size" ${state.libSort==="size"?"selected":""}>${t("sortSize")}</option></select>
-      <div class="seg"><button id="libGridBtn" class="${state.libGrid?"active":""}">Grid</button>
-      <button id="libListBtn" class="${!state.libGrid?"active":""}">List</button></div>
-      <button class="btn" id="libSelectBtn">${state.libSelect?t("finish"):"Select"}</button>
-      ${state.libSelect?`<button class="btn danger" id="libDelSel">刪除所選（${state.libSelected.size}）</button>`:""}
-    </div>
-    <div class="row" style="margin-top:10px">
-      ${[["spaces","Spaces"],["documents","Documents"],["databases","Databases"],["images","Images"],["videos","Videos"],["system","System files"],["trash","回收桶"]]
-        .map(([v,l])=>`<button class="chip" data-libsec2="${v}">${l}</button>`).join("")}
+      <div class="seg" role="group" aria-label="${en?"View":"檢視"}">
+        <button id="libGridBtn" class="${state.libGrid?"active":""}" aria-pressed="${state.libGrid}">${icon("grid",14)} ${en?"Grid":"格狀"}</button>
+        <button id="libListBtn" class="${!state.libGrid?"active":""}" aria-pressed="${!state.libGrid}">${icon("list",14)} ${en?"List":"列表"}</button></div>
+      <button class="btn" id="libSelectBtn">${state.libSelect?t("finish"):(en?"Select":"選取")}</button>
+      ${state.libSelect?`<button class="btn danger" id="libDelSel" ${state.libSelected.size?"":"disabled"}>刪除所選（${state.libSelected.size}）</button>`:""}
     </div>
     <div id="libGrid" class="${state.libGrid?"lib-grid":"lib-list"}">
     ${list.length?list.slice(0,state.libShown).map(f=>`
-      <div class="lib-card" data-lib="${esc(f.path)}">
-        ${state.libSelect?`<input type="checkbox" data-libcheck="${esc(f.path)}" ${state.libSelected.has(f.path)?"checked":""} style="position:absolute;top:10px;left:10px;width:19px;height:19px">`:""}
-        <div class="thumb">${["png","jpg","jpeg","gif","svg","webp"].includes(f.kind)
-          ?`<img src="${spaceUrl(f.path)}" alt="" loading="lazy">`:icon(f.kind==="html"?"globe":"file",30)}</div>
-        <div class="grow"><div class="name">${f.pinned?"📌 ":""}${esc(f.name)}</div>
-        <div class="muted small">${esc(f.path)} · ${fmtNum(f.size)} B</div></div>
-        <button class="icon-btn" data-libmenu="${esc(f.path)}" aria-label="檔案選單">${icon("more",18)}</button>
+      <div class="lib-card ${state.libSelected.has(f.path)?"selected":""}" data-lib="${esc(f.path)}" title="${esc(f.path)}">
+        ${state.libSelect?`<input type="checkbox" data-libcheck="${esc(f.path)}" ${state.libSelected.has(f.path)?"checked":""} aria-label="${esc(f.name)}">`:""}
+        ${f.pinned&&!state.libSelect?`<span class="pin-mark" title="${en?"Pinned":"已釘選"}">${icon("pin",14)}</span>`:""}
+        <div class="thumb">${LIB_IMG_KINDS.includes(f.kind)
+          ?`<img src="${spaceUrl(f.path)}" alt="" loading="lazy">`
+          :icon(f.path.startsWith("workspace/spaces/")?"globe":LIB_VID_KINDS.includes(f.kind)?"video":"file",30)}
+          <span class="type-badge">${esc(libTypeLabel(f))}</span></div>
+        <div class="lib-body"><div class="name">${esc(f.name)}</div>
+        <div class="meta">${esc(libTypeLabel(f))} · ${fmtBytes(f.size)} · ${fmtTime(f.mtime)}</div>
+        <div class="path">${esc(f.path.replace(/^workspace\//,""))}</div></div>
+        <button class="icon-btn" data-libmenu="${esc(f.path)}" aria-label="${en?"File menu":"檔案選單"}">${icon("more",18)}</button>
       </div>`).join("")
       +(list.length>state.libShown?`<div class="virt-bar" style="grid-column:1/-1"><button class="btn" id="libMore">載入更多（還有 ${list.length-state.libShown} 個）</button></div>`:"")
-      :'<div class="empty">'+t("libEmpty")+'</div>'}
+      :emptyHtml}
     </div>
-    <div id="libUsage" class="muted small" style="margin-top:10px"></div>
-    <div id="libPreview"></div>`;
+    <div id="libUsage" class="muted small"></div>`;
+  if(state.libListScroll)$("#libMain").scrollTop=state.libListScroll;
   get("/api/v12/library/usage").then(u=>{
     const el=$("#libUsage");if(el)el.textContent=t("usageStats")+"："+
-      u.sections.map(x=>`${x.name} ${(x.bytes/1048576).toFixed(1)}MB/${x.files}檔`).join(" · ");
+      u.sections.map(x=>`${x.name} ${fmtBytes(x.bytes)}/${x.files}${en?" files":"檔"}`).join(" · ");
   }).catch(()=>{});
   const libMore=$("#libMore");if(libMore)libMore.onclick=()=>{state.libShown+=80;renderLibrary()};
+  const clearBtn=$("#libClearSearch");if(clearBtn)clearBtn.onclick=()=>{const el=$("#libSearch");if(el)el.value="";state.libShown=80;renderLibrary()};
   $("#libSearch").addEventListener("input",()=>{state.libShown=80;renderLibraryKeepSearch()});
-  $("#libSort").onchange=e=>{state.libSort=e.target.value;renderLibrary()};
-  $("#libGridBtn").onclick=()=>{state.libGrid=true;renderLibrary()};
-  $("#libListBtn").onclick=()=>{state.libGrid=false;renderLibrary()};
+  $("#libSort").onchange=e=>{state.libSort=e.target.value;try{localStorage.setItem("meowse-lib-sort",state.libSort)}catch(_){}renderLibrary()};
+  $("#libGridBtn").onclick=()=>{state.libGrid=true;try{localStorage.setItem("meowse-lib-grid","1")}catch(_){}renderLibrary()};
+  $("#libListBtn").onclick=()=>{state.libGrid=false;try{localStorage.setItem("meowse-lib-grid","0")}catch(_){}renderLibrary()};
   $("#libSelectBtn").onclick=()=>{state.libSelect=!state.libSelect;state.libSelected.clear();renderLibrary()};
   const delSel=$("#libDelSel");
   if(delSel)delSel.onclick=async()=>{
@@ -1985,23 +2170,26 @@ async function renderLibrary(){
     if(await confirmDialog("刪除所選檔案？",`${state.libSelected.size} 個檔案將移入回收桶。`,"刪除")){
       for(const p of state.libSelected)await del("/api/spaces/file?path="+encodeURIComponent(p));
       state.libSelected.clear();state.libSelect=false;guard(loadLibrary());}};
-  $$("#libMain [data-libsec2]").forEach(b=>b.onclick=()=>{state.libSection=b.dataset.libsec2;renderLibrary()});
   $$("#libMain [data-libcheck]").forEach(c=>c.onclick=e=>{e.stopPropagation();
     c.checked?state.libSelected.add(c.dataset.libcheck):state.libSelected.delete(c.dataset.libcheck);
-    const btn=$("#libDelSel");if(btn)btn.textContent=`刪除所選（${state.libSelected.size}）`});
+    const card=c.closest(".lib-card");if(card)card.classList.toggle("selected",c.checked);
+    const btn=$("#libDelSel");if(btn){btn.textContent=`刪除所選（${state.libSelected.size}）`;btn.disabled=!state.libSelected.size}});
   $$("#libMain [data-lib]").forEach(card=>card.onclick=e=>{
     if(e.target.closest("[data-libmenu]")||e.target.closest("[data-libcheck]"))return;
+    if(state.libSelect){const c=card.querySelector("[data-libcheck]");if(c)c.click();return}
+    state.libListScroll=$("#libMain").scrollTop;
     guard(previewSpace(card.dataset.lib))});
   $$("#libMain [data-libmenu]").forEach(b=>b.onclick=e=>{
     e.stopPropagation();const f=state.spaces.find(x=>x.path===b.dataset.libmenu);
     const r=b.getBoundingClientRect();
-    showMenu(r.left-150,r.bottom+4,[
-      {label:f.pinned?"取消釘選":"Pin 釘選",icon:"pin",fn:async()=>{
+    showMenu(Math.min(r.left-150,innerWidth-210),r.bottom+4,[
+      {label:en?"Open":"開啟",icon:"library",fn:()=>guard(previewSpace(f.path))},
+      {label:f.pinned?(en?"Unpin":"取消釘選"):(en?"Pin":"釘選"),icon:"pin",fn:async()=>{
         await post("/api/spaces/pin",{path:f.path,pinned:!f.pinned});guard(loadLibrary())}},
-      {label:"Share（匯出檔案）",icon:"share",fn:()=>{location.href=spaceUrl(f.path,true);
+      {label:en?"Share (export file)":"分享（匯出檔案）",icon:"share",fn:()=>{location.href=spaceUrl(f.path,true);
         toast("本地版無公開連結，已匯出檔案供你傳送")}},
-      {label:"Download 下載",icon:"download",fn:()=>location.href=spaceUrl(f.path,true)},
-      {label:"版本歷史",icon:"clock",fn:()=>guard(showVersions(f.path))},
+      {label:en?"Download":"下載",icon:"download",fn:()=>location.href=spaceUrl(f.path,true)},
+      {label:en?"Version history":"版本歷史",icon:"clock",fn:()=>guard(showVersions(f.path))},
       {label:t("rename"),icon:"edit",fn:async()=>{
         const name=prompt(t("rename"),f.name);if(!name)return;
         const r=await post("/api/v12/library/rename",{path:f.path,newName:name});
@@ -2009,18 +2197,22 @@ async function renderLibrary(){
       ...(f.path.toLowerCase().endsWith(".zip")?[{label:t("unzip"),icon:"file",fn:async()=>{
         const r=await post("/api/v12/library/unzip",{path:f.path});
         toast(r.message);guard(loadLibrary())}}]:[]),
-      ...(f.path.toLowerCase().endsWith(".mp4")||f.path.toLowerCase().endsWith(".mov")||f.path.toLowerCase().endsWith(".webm")
+      ...(LIB_VID_KINDS.includes(f.kind)
         ?[{label:"影片抽幀",icon:"image",fn:async()=>{
           const r=await post("/api/v12/media/video-frames",{path:f.path,count:6});
           toast(r.message);guard(loadLibrary())}}]:[]),
-      {label:"在對話中討論",icon:"chat",fn:()=>newChat("討論檔案",`我們來討論這個檔案：${f.path}`)},
+      {label:en?"Discuss in chat":"在對話中討論",icon:"chat",fn:()=>newChat("討論檔案",`我們來討論這個檔案：${f.path}`)},
       "---",
-      {label:"Delete 刪除",icon:"trash",danger:true,fn:async()=>{
+      {label:en?"Delete":"刪除",icon:"trash",danger:true,fn:async()=>{
         if(f.system)return toast("System files 不可刪除","error");
         if(await confirmDialog("刪除檔案？","將移入回收桶，可還原。","刪除")){
           await del("/api/spaces/file?path="+encodeURIComponent(f.path));guard(loadLibrary())}}},
     ])});
 }
+document.addEventListener("click",e=>{
+  const c=e.target.closest("[data-libclose]");if(!c)return;
+  if(state.libDetail)closeLibDetail();
+  else{const card=c.closest(".card");if(card)card.remove()}});
 function renderLibraryKeepSearch(){
   const v=$("#libSearch").value;renderLibrary();
   const el=$("#libSearch");el.value=v;el.focus();el.setSelectionRange(v.length,v.length);
@@ -2028,57 +2220,310 @@ function renderLibraryKeepSearch(){
 async function showVersions(path){
   const versions=await get("/api/spaces/versions?path="+encodeURIComponent(path));
   modal(`<h2>版本歷史</h2><p class="muted">${esc(path)}</p>`+
-    (versions.length?versions.map(v=>`<div class="list-row"><span class="grow">${fmtTime(+v.version)} · ${fmtNum(v.size)} B</span>
+    (versions.length?versions.map(v=>`<div class="list-row"><span class="grow">${fmtTime(+v.version)} · ${fmtBytes(v.size)}</span>
       <button class="btn" data-vrestore="${esc(v.version)}">還原</button></div>`).join("")
       :'<div class="empty">尚無版本快照（編輯儲存時自動留版）</div>'));
   $$("#modalBox [data-vrestore]").forEach(b=>b.onclick=async()=>{
     await post("/api/spaces/restore",{path,version:b.dataset.vrestore});
     closeModal();toast("已還原版本");guard(previewSpace(path))});
 }
+/* ============ v0.17.1 Library 詳情/預覽版面 ============
+   選取 item 後整頁切換：標題列（返回/名稱/類型徽章/上一個下一個/關閉）、
+   主要操作一排可見、主預覽最大化、右側資訊欄（大小/時間/路徑複製/版本）。
+   預覽依類型分流；二進位格式誠實顯示無法內嵌預覽，不再當文字硬讀。 */
+const LIB_AUDIO_KINDS=["mp3","m4a","wav","ogg"];
+const LIB_TEXT_KINDS=["md","txt","json","log","csv","js","ts","css","xml","yml","yaml","toml","ini","sh","py","rs","html","htm"];
+function libNaturalSection(f){
+  if(f.system)return "system";
+  if(f.path.startsWith("workspace/spaces/"))return "spaces";
+  if(LIB_IMG_KINDS.includes(f.kind))return "images";
+  if(LIB_VID_KINDS.includes(f.kind))return "videos";
+  if(LIB_DOC_KINDS.includes(f.kind))return "documents";
+  return "all";
+}
+function libSiblings(path){
+  let list=libFiltered();
+  if(!list.some(f=>f.path===path)){
+    const f=state.spaces.find(x=>x.path===path);
+    if(f){state.libSection=libNaturalSection(f);list=libFiltered();}
+  }
+  return list;
+}
 async function previewSpace(path){
+  // 既有入口（卡片/rail 釘選/對話卡/版本還原）統一進詳情頁
+  if(!state.spaces.some(f=>f.path===path)){
+    try{state.spaces=await get("/api/spaces")}catch(_){}
+  }
   const f=state.spaces.find(x=>x.path===path);
-  const box=$("#libPreview");if(!box)return;
-  box.scrollIntoView({behavior:"smooth"});
-  if(["png","jpg","jpeg","gif","svg","webp"].includes(f?f.kind:"")){
-    box.innerHTML=`<div class="card"><strong>${esc(path)}</strong>
-      <img src="${spaceUrl(path)}" style="max-width:100%;border-radius:12px;margin-top:10px" alt=""></div>`;return;
+  if(!f){toast("找不到這個檔案（可能已被刪除或移動）","error");return}
+  state.libDetail={type:"file",path};
+  await renderLibrary();
+}
+function closeLibDetail(){
+  state.libDetail=null;
+  guard(renderLibrary());
+}
+function libDetailStep(dir){
+  const d=state.libDetail;if(!d)return;
+  if(d.type==="db"){
+    const names=state.libDbs.map(x=>x.name);
+    const i=names.indexOf(d.name),j=i+dir;
+    if(j<0||j>=names.length)return;
+    state.libDetail={type:"db",name:names[j]};state.dbName=names[j];
+    guard(renderLibrary());return;
   }
-  if((f&&f.kind==="html")||path.endsWith(".html")){
-    box.innerHTML=`<div class="card"><div class="row"><strong class="grow">${esc(path)}</strong>
-      <span class="pill">Space · 狀態經 postMessage bridge 持久化</span></div>
-      <iframe id="spaceFrame" data-space-path="${esc(path)}" src="${spaceUrl(path)}" sandbox="allow-scripts" style="width:100%;height:520px;border:1px solid var(--border);border-radius:12px;margin-top:10px"></iframe>
-      <p class="muted small">Space 內用 parent.postMessage({meowse:"space-state",id,op:"get"|"set",state},"*") 讀寫狀態，或 {meowse:"space-action",id,action,params} 呼叫資料層 actions（讀放行、寫依 Permissions ask/deny）；parent 驗證來源 iframe 後以本 space 路徑轉發，space 不能自報路徑。</p></div>`;return;
-  }
-  if(path.toLowerCase().endsWith(".csv")||path.toLowerCase().endsWith(".pdf")){
-    const r=await post("/api/v12/library/preview",{path});
-    if(r.kind==="csv"){
-      box.innerHTML=`<div class="card"><strong>${esc(path)}</strong>
-        <div style="overflow:auto;margin-top:10px"><table class="md-table">${r.rows.map((row,i)=>
-          `<tr>${row.map(c=>i===0?`<th>${esc(c)}</th>`:`<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</table></div></div>`;
-    }else if(r.dataUrl){
-      box.innerHTML=`<div class="card"><strong>${esc(path)}</strong>
-        <iframe src="${r.dataUrl}" style="width:100%;height:560px;border:1px solid var(--border);border-radius:12px;margin-top:10px" title="PDF preview"></iframe></div>`;
+  const list=libSiblings(d.path);
+  const i=list.findIndex(f=>f.path===d.path),j=i+dir;
+  if(j<0||j>=list.length)return;
+  state.libDetail={type:"file",path:list[j].path};
+  guard(renderLibrary());
+}
+function libDetailHeadHtml(title,badge,idx,total){
+  const en=lang()==="en";
+  return `<div class="lib-detail-head">
+    <button class="lib-detail-back" id="libDetailBack">${icon("chevL",16)}${esc(libSectionLabel(state.libSection))}</button>
+    <div class="lib-detail-title"><h1 title="${esc(title)}">${esc(title)}</h1>
+      <span class="lib-detail-badge">${esc(badge)}</span></div>
+    ${total>1?`<span class="lib-detail-pos">${idx+1} / ${total}</span>`:""}
+    ${total>1?`<span class="lib-detail-nav">
+      <button id="libDetailPrev" aria-label="${en?"Previous item":"上一個"}" title="${en?"Previous (←)":"上一個（←）"}" ${idx<=0?"disabled":""}>${icon("chevL",17)}</button>
+      <button id="libDetailNext" aria-label="${en?"Next item":"下一個"}" title="${en?"Next (→)":"下一個（→）"}" ${idx>=total-1?"disabled":""}>${icon("chevR",17)}</button>
+    </span>`:""}
+    <button class="icon-btn" data-libclose aria-label="${en?"Close detail":"關閉詳情"}">${icon("x",17)}</button>
+  </div>`;
+}
+function wireLibDetailHead(){
+  const back=$("#libDetailBack");if(back)back.onclick=closeLibDetail;
+  const prev=$("#libDetailPrev");if(prev)prev.onclick=()=>libDetailStep(-1);
+  const next=$("#libDetailNext");if(next)next.onclick=()=>libDetailStep(1);
+  $("#libMain").scrollTop=0;
+}
+function libInfoCardHtml(rows){
+  return `<div class="lib-info-card"><h3>資訊</h3>`+rows.map(([k,v,extra])=>
+    `<div class="lib-info-row"><span class="k">${esc(k)}</span><span class="v${k==="路徑"?" mono":""}">${v}</span>${extra||""}</div>`).join("")+"</div>";
+}
+function libPathHtml(p){return esc(p).replaceAll("/","/<wbr>")}
+function libCopyBtn(text){
+  return `<button class="lib-copy-btn" data-libcopy="${esc(text)}">${icon("copy",13)}複製</button>`;
+}
+function wireLibCopy(){
+  $$("#libMain [data-libcopy]").forEach(b=>b.onclick=async()=>{
+    try{await navigator.clipboard.writeText(b.dataset.libcopy);toast("路徑已複製")}
+    catch(_){toast("複製失敗，請手動選取路徑","error")}});
+}
+async function renderLibDetail(){
+  renderLibSide();
+  if(state.libDetail.type==="db"){await renderDbDetailPage(state.libDetail.name);return}
+  const path=state.libDetail.path;
+  const f=state.spaces.find(x=>x.path===path);
+  if(!f){state.libDetail=null;await renderLibrary();return}
+  const seq=++state.libDetailSeq;
+  const en=lang()==="en";
+  const siblings=libSiblings(path);
+  const idx=siblings.findIndex(x=>x.path===path);
+  const isSpace=path.startsWith("workspace/spaces/")&&["html","htm"].includes(f.kind);
+  const isImg=LIB_IMG_KINDS.includes(f.kind);
+  const isAudio=LIB_AUDIO_KINDS.includes(f.kind)||(f.kind==="webm"&&path.includes("/voice/"));
+  const isVid=LIB_VID_KINDS.includes(f.kind)&&!isAudio;
+  const isPdf=f.kind==="pdf";
+  const isCsv=f.kind==="csv";
+  const isText=LIB_TEXT_KINDS.includes(f.kind)&&!isSpace&&!isCsv;
+  const previewable=isSpace||isImg||isVid||isAudio||isPdf||isCsv||isText;
+  const editable=isText&&!f.system&&(path.startsWith("workspace/spaces/")||path.startsWith("workspace/library/"));
+  const canRename=!f.system&&(path.startsWith("workspace/library/")||path.startsWith("workspace/spaces/"));
+  const canDelete=!f.system;
+  const act=(id,ic,label,cls)=>`<button class="btn ${cls||""}" id="${id}">${icon(ic,15)}${label}</button>`;
+  $("#libMain").innerHTML=
+    libDetailHeadHtml(f.name,libTypeLabel(f),Math.max(idx,0),siblings.length)+
+    `<div class="lib-detail-actions">
+      ${previewable?act("libActOpen","external",en?"Open":"開啟"):""}
+      ${act("libActDiscuss","chat",en?"Discuss in chat":"在對話中討論")}
+      ${editable?act("libActEdit","edit",en?"Edit":"編輯"):""}
+      ${act("libActPin","pin",f.pinned?(en?"Unpin":"取消釘選"):(en?"Pin":"釘選"))}
+      ${canRename?act("libActRename","edit",en?"Rename":"重新命名"):""}
+      ${path.toLowerCase().endsWith(".zip")?act("libActUnzip","file",t("unzip")):""}
+      ${isVid?act("libActFrames","image","影片抽幀"):""}
+      ${act("libActDownload","download",en?"Download":"下載")}
+      <span class="spacer"></span>
+      ${canDelete?act("libActDelete","trash",en?"Delete":"刪除","danger"):""}
+    </div>
+    <div class="lib-detail-body">
+      <div class="lib-preview" id="libPreviewBox"><div class="lib-preview-pad">${skeleton()}</div></div>
+      <aside class="lib-info">
+        ${libInfoCardHtml([
+          ["類型",esc(libTypeLabel(f))+(f.system?" · 系統檔案（唯讀）":"")],
+          ["大小",esc(fmtBytes(f.size))],
+          ["修改時間",esc(f.mtime?fmtTime(f.mtime):"—")],
+          ["釘選",f.pinned?"已釘選":"未釘選"],
+          ["路徑",libPathHtml(path),libCopyBtn(path)],
+        ])}
+        <div id="libSpaceInfo"></div>
+        <div class="lib-info-card"><h3>版本歷史</h3><div id="libVersions"><span class="muted">載入中…</span></div></div>
+      </aside>
+    </div>`;
+  wireLibDetailHead();wireLibCopy();
+  const reload=async()=>{state.spaces=await get("/api/spaces");await renderLibrary()};
+  const on=(id,fn)=>{const el=$(id);if(el)el.onclick=()=>guard(fn())};
+  on("#libActOpen",async()=>{window.open(spaceUrl(path),"_blank")});
+  on("#libActDiscuss",async()=>{newChat("討論檔案",`我們來討論這個檔案：${path}`)});
+  on("#libActPin",async()=>{
+    await post("/api/spaces/pin",{path,pinned:!f.pinned});
+    toast(f.pinned?"已取消釘選":"已釘選");await reload()});
+  on("#libActRename",async()=>{
+    const name=prompt(t("rename"),f.name);if(!name||name===f.name)return;
+    const r=await post("/api/v12/library/rename",{path,newName:name});
+    toast(r.message);
+    state.libDetail={type:"file",path:r.path||path};await reload()});
+  on("#libActUnzip",async()=>{
+    const r=await post("/api/v12/library/unzip",{path});
+    toast(r.message);state.libDetail=null;await reload()});
+  on("#libActFrames",async()=>{
+    const r=await post("/api/v12/media/video-frames",{path,count:6});
+    toast(r.message);await reload()});
+  on("#libActDownload",async()=>{location.href=spaceUrl(path,true)});
+  on("#libActDelete",async()=>{
+    if(await confirmDialog("刪除檔案？",`「${f.name}」將移入回收桶，可還原。`,"刪除")){
+      await del("/api/spaces/file?path="+encodeURIComponent(path));
+      toast("已移入回收桶");state.libDetail=null;await reload()}});
+  // 主預覽（依類型分流；失敗誠實顯示原因＋下載）
+  const box=$("#libPreviewBox");
+  const failHtml=(title,reason)=>`<div class="lib-preview-fail">
+      <div class="big">${icon(isImg?"image":isVid?"video":isAudio?"music":isSpace?"globe":"file",30)}</div>
+      <strong>${esc(title)}</strong><div>${esc(reason)}</div>
+      <div class="row"><a class="btn" href="${spaceUrl(path,true)}">${icon("download",15)}下載檔案</a>
+      <button class="btn" id="libPreviewRetry">重試預覽</button></div></div>`;
+  const setFail=(title,reason)=>{
+    if(seq!==state.libDetailSeq||!box.isConnected)return;
+    box.innerHTML=failHtml(title,reason);
+    const r=$("#libPreviewRetry");if(r)r.onclick=()=>guard(renderLibrary());
+  };
+  try{
+    if(isImg){
+      box.innerHTML=`<div class="lib-preview-media"><img id="libPreviewImg" src="${spaceUrl(path)}" alt="${esc(f.name)}"></div>
+        <div class="lib-preview-cap"><span class="grow" id="libImgMeta">載入中…</span>
+        <button class="lib-copy-btn" id="libImgZoom">實際大小</button></div>`;
+      const img=$("#libPreviewImg");
+      img.onload=()=>{const m=$("#libImgMeta");
+        if(m)m.textContent=`${img.naturalWidth} × ${img.naturalHeight} px · ${fmtBytes(f.size)}`;
+        if(img.naturalHeight>img.clientHeight+4)img.classList.add("zoomable")};
+      img.onerror=()=>setFail("圖片載入失敗","檔案可能已損壞或被移動，下載後用其他程式開啟看看。");
+      const toggle=()=>{img.classList.toggle("actual");
+        $("#libImgZoom").textContent=img.classList.contains("actual")?"符合視窗":"實際大小"};
+      img.onclick=toggle;$("#libImgZoom").onclick=toggle;
+    }else if(isVid){
+      box.innerHTML=`<div class="lib-preview-media"><video id="libPreviewVideo" src="${spaceUrl(path)}" controls preload="metadata" playsinline></video></div>
+        <div class="lib-preview-cap"><span class="grow" id="libVidMeta">載入中…</span></div>`;
+      const v=$("#libPreviewVideo");
+      v.onloadedmetadata=()=>{const m=$("#libVidMeta");if(!m)return;
+        const s=Math.round(v.duration||0);
+        m.textContent=`${v.videoWidth} × ${v.videoHeight} · ${Math.floor(s/60)}:${String(s%60).padStart(2,"0")} · ${fmtBytes(f.size)}`};
+      v.onerror=()=>setFail("影片無法播放","瀏覽器不支援這個編碼或檔案已損壞，下載後用播放器開啟。");
+    }else if(isAudio){
+      box.innerHTML=`<div class="lib-preview-media"><audio src="${spaceUrl(path)}" controls preload="metadata"></audio></div>
+        <div class="lib-preview-cap"><span class="grow">${esc(f.name)} · ${fmtBytes(f.size)}</span></div>`;
+      const a=box.querySelector("audio");
+      a.onerror=()=>setFail("音檔無法播放","瀏覽器不支援這個格式或檔案已損壞，下載後用播放器開啟。");
+    }else if(isSpace){
+      box.innerHTML=`<iframe id="spaceFrame" class="lib-preview-frame" data-space-path="${esc(path)}"
+        src="${spaceUrl(path)}" sandbox="allow-scripts" title="${esc(f.name)}"></iframe>
+        <div class="lib-preview-cap"><span class="grow">Space · 狀態自動保存</span>
+        <button class="lib-copy-btn" id="libSpaceReload">重新載入</button></div>`;
+      $("#libSpaceReload").onclick=()=>{const fr=$("#spaceFrame");if(fr)fr.src=spaceUrl(path)};
+      guard(loadSpaceInfo(path,seq));
+    }else if(isPdf){
+      box.innerHTML=`<iframe class="lib-preview-frame" src="${spaceUrl(path)}" title="${esc(f.name)}"></iframe>
+        <div class="lib-preview-cap"><span class="grow">PDF · ${fmtBytes(f.size)}</span></div>`;
+    }else if(isCsv){
+      const r=await post("/api/v12/library/preview",{path});
+      if(seq!==state.libDetailSeq)return;
+      if(r.kind==="csv"&&r.rows){
+        box.innerHTML=`<div class="table-scroll"><table class="md-table">${r.rows.map((row,i)=>
+          `<tr>${row.map(c=>i===0?`<th>${esc(c)}</th>`:`<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</table></div>
+          <div class="lib-preview-cap"><span class="grow">${esc(r.message||"CSV 預覽")}</span></div>`;
+      }else setFail("CSV 預覽失敗",r.message||"無法解析這個 CSV。");
+    }else if(isText){
+      const r=await fetch(spaceUrl(path));
+      if(!r.ok)throw new Error("讀取失敗（HTTP "+r.status+"）");
+      const text=await r.text();
+      if(seq!==state.libDetailSeq)return;
+      const truncated=text.length>60000;
+      const shown=truncated?text.slice(0,60000):text;
+      box.innerHTML=(f.kind==="md"
+        ?`<div class="md-view body">${md(shown)}</div>`
+        :`<pre class="code-view">${esc(shown)}</pre>`)+
+        `<div class="lib-preview-cap"><span class="grow">${truncated?"內容較長，僅顯示前 60,000 字 · ":""}${fmtBytes(f.size)}</span></div>
+         <div id="libEditBox"></div>`;
+      const eb=$("#libActEdit");
+      if(eb)eb.onclick=()=>{
+        const editBox=$("#libEditBox");if(!editBox)return;
+        editBox.innerHTML=`<div class="lib-preview-pad" style="border-top:1px solid var(--border)">
+          <textarea class="code" id="libEditText" aria-label="編輯內容">${esc(text)}</textarea>
+          <div class="row" style="margin-top:8px">
+            <button class="btn primary" id="libSaveBtn">儲存（留版本快照）</button>
+            <button class="btn" id="libEditCancel">取消</button></div></div>`;
+        editBox.scrollIntoView({behavior:"smooth",block:"nearest"});
+        $("#libEditCancel").onclick=()=>{editBox.innerHTML=""};
+        $("#libSaveBtn").onclick=()=>guard((async()=>{
+          await post("/api/spaces/file",{path,content:$("#libEditText").value});
+          toast("已儲存");await reload()})());
+      };
     }else{
-      box.innerHTML=`<div class="card"><strong>${esc(path)}</strong><p class="muted">${esc(r.message||"")}</p>
-        <a class="btn" href="${spaceUrl(path,true)}">下載</a></div>`;
+      box.innerHTML=`<div class="lib-preview-fail">
+        <div class="big">${icon("file",30)}</div>
+        <strong>${esc(libTypeLabel(f))} 檔案無法內嵌預覽</strong>
+        <div>這個格式（${esc((f.kind||"未知").toUpperCase())}）瀏覽器無法直接顯示。下載後用對應程式開啟，或在對話中請喵斯讀取內容。</div>
+        <div class="row"><a class="btn primary" href="${spaceUrl(path,true)}">${icon("download",15)}下載檔案</a>
+        <button class="btn" id="libFailDiscuss">${icon("chat",15)}在對話中討論</button></div></div>`;
+      const fd=$("#libFailDiscuss");
+      if(fd)fd.onclick=()=>guard(newChat("討論檔案",`我們來討論這個檔案：${path}`));
     }
+  }catch(e){
+    setFail("預覽失敗",e.message||String(e));
+  }
+  // 版本歷史（可還原；還原前確認）
+  guard((async()=>{
+    const versions=await get("/api/spaces/versions?path="+encodeURIComponent(path));
+    if(seq!==state.libDetailSeq)return;
+    const el=$("#libVersions");if(!el)return;
+    el.innerHTML=versions.length?versions.map(v=>`<div class="lib-version-row">
+        <span class="grow">${fmtTime(+v.version)}<br><span class="muted small">${fmtBytes(v.size)}${v.hasDb?" · 含資料庫":""}</span></span>
+        <button class="btn" data-libvrestore="${esc(v.version)}">還原</button></div>`).join("")
+      :'<span class="muted">尚無版本快照（編輯儲存時自動留版）</span>';
+    $$("#libVersions [data-libvrestore]").forEach(b=>b.onclick=()=>guard((async()=>{
+      if(!await confirmDialog("還原這個版本？","目前內容會被該版本取代（還原前也會留一份快照）。","還原"))return;
+      await post("/api/spaces/restore",{path,version:b.dataset.libvrestore});
+      toast("已還原版本");await reload()})()));
+  })());
+}
+async function loadSpaceInfo(path,seq){
+  // Space 專屬概覽：資料層 tables/records 筆數、actions、bridge 狀態
+  const el=$("#libSpaceInfo");if(!el)return;
+  let info=null,stateKeys=null;
+  try{info=await get("/api/spaces/data?path="+encodeURIComponent(path))}catch(_){}
+  try{const s=await get("/api/spaces/state?path="+encodeURIComponent(path));
+    stateKeys=Object.keys(s.state||{}).length}catch(_){}
+  if(seq!==state.libDetailSeq||!el.isConnected)return;
+  if(!info||!info.hasData){
+    el.innerHTML=`<div class="lib-info-card"><h3>Space 資料</h3>
+      <div class="muted">尚無結構化資料層${stateKeys!=null?` · bridge 狀態 ${stateKeys} 個鍵`:""}。
+      在對話中請喵斯用 space_data_define 加上資料表與 actions。</div></div>`;
     return;
   }
-  const r=await fetch(spaceUrl(path));const text=await r.text();
-  const editable=!f||!f.system;
-  box.innerHTML=`<div class="card"><div class="row"><strong class="grow">${esc(path)}</strong>
-    ${editable?'<button class="btn" id="libEditBtn">編輯</button>':""}
-    <a class="btn" href="${spaceUrl(path,true)}">下載</a></div>
-    <div class="body" style="margin-top:10px">${path.endsWith(".md")?md(text):`<pre style="white-space:pre-wrap">${esc(text.slice(0,20000))}</pre>`}</div>
-    <div id="libEditBox"></div></div>`;
-  const eb=$("#libEditBtn");
-  if(eb)eb.onclick=()=>{
-    $("#libEditBox").innerHTML=`<textarea class="code" id="libEditText">${esc(text)}</textarea>
-      <div class="row" style="margin-top:8px"><button class="btn primary" id="libSaveBtn">儲存（留版本快照）</button></div>`;
-    $("#libSaveBtn").onclick=async()=>{
-      await post("/api/spaces/file",{path,content:$("#libEditText").value});
-      toast("已儲存");guard(loadLibrary()).then(()=>previewSpace(path))};
-  };
+  const tables=info.tables||[],actions=info.actions||[];
+  el.innerHTML=`<div class="lib-info-card"><h3>Space 資料</h3>
+    ${tables.length?tables.map(t=>`<div class="lib-space-table">
+      <span class="grow"><strong>${esc(t.name)}</strong><br>
+      <span class="muted small">${(t.columns||[]).map(c=>esc(c.name)).join(" · ")}</span></span>
+      <span class="pill">${fmtNum(t.rowCount)} 筆</span></div>`).join("")
+      :'<div class="muted">尚無資料表</div>'}
+    ${actions.length?`<div style="margin-top:12px"><div class="muted small" style="margin-bottom:6px">Actions</div>
+      ${actions.map(a=>`<span class="lib-action-chip">${esc(a.name)}<span class="kind">${esc(a.kind)}</span></span>`).join("")}</div>`:""}
+    <div class="lib-info-row" style="margin-top:6px"><span class="k">狀態</span>
+      <span class="v">${stateKeys!=null?`bridge 狀態 ${stateKeys} 個鍵`:"—"}</span></div>
+    <div class="lib-info-row"><span class="k">資料庫</span>
+      <span class="v mono">${libPathHtml(info.dbPath||"")}</span>${info.dbPath?libCopyBtn(info.dbPath):""}</div>
+  </div>`;
+  wireLibCopy();
 }
 /* Space state bridge：sandbox iframe（origin null）只能 postMessage；
    parent 驗證 event.source 是目前開啟的 space iframe，路徑以 parent
@@ -2110,80 +2555,118 @@ window.addEventListener("message",async e=>{
     }
   }catch(err){reply(false,{error:err.message||String(err)})}
 });
-/* ============ v0.13 Databases（Library > Databases） ============ */
+/* ============ v0.13 Databases（Library > 資料庫） ============
+   v0.17.1：列表（一致卡片）→ 詳情頁與檔案詳情同版式
+   （標題列/操作列/主區 schema+查詢/右側資訊欄/上一個下一個）。 */
 async function renderDatabases(){
   const main=$("#libMain");
-  main.innerHTML=`<h1 style="font-size:24px;margin:0">Databases</h1><p class="muted">載入中…</p>`;
+  main.innerHTML=`<div class="lib-head"><h1>資料庫</h1></div><p class="muted">載入中…</p>`;
   let d;
   try{ d=await get("/api/databases"); }
-  catch(e){ main.innerHTML=`<h1 style="font-size:24px;margin:0">Databases</h1>
+  catch(e){ main.innerHTML=`<div class="lib-head"><h1>資料庫</h1></div>
     <div class="card"><strong>SQLite 不可用</strong><p class="muted">${esc(e.message)}</p></div>`; return; }
   const sq=d.sqlite||{};
+  state.libDbs=d.databases||[];
+  state.libDbCount=state.libDbs.length;renderLibSide();
   if(!sq.available){
-    main.innerHTML=`<h1 style="font-size:24px;margin:0">Databases</h1>
+    main.innerHTML=`<div class="lib-head"><h1>資料庫</h1></div>
       <div class="card"><strong>⚠️ SQLite 引擎不可用</strong>
       <p class="muted">${esc(sq.hint||"找不到系統 SQLite")}</p>
       <p class="muted small">嘗試過：${esc((sq.candidates||[]).join("、"))}。資料庫功能不會降級成假資料庫。</p></div>`;
     return;
   }
-  const list=d.databases||[];
-  if(!state.dbName&&list.length)state.dbName=list[0].name;
+  // 對話卡指定開啟某個資料庫 → 直接進詳情
+  if(state.libDbPending){
+    const name=state.libDbPending;state.libDbPending="";
+    if(state.libDbs.some(x=>x.name===name)){
+      state.libDetail={type:"db",name};state.dbName=name;
+      await renderLibDetail();return;
+    }
+  }
+  const list=state.libDbs;
   main.innerHTML=`
-    <div class="row"><h1 style="font-size:24px;margin:0" class="grow">Databases</h1>
-      <span class="pill ok">SQLite ${esc(sq.version||"")} · ${esc(sq.library||"")}</span></div>
-    <p class="muted">本地 SQLite 資料庫，檔案在 <code>workspace/databases/*.db</code>（可見、可備份）。查詢框預設唯讀；寫入走 Execute，DROP/無 WHERE 的 DELETE 會強警告二次確認。</p>
+    <div class="lib-head"><h1>資料庫</h1>
+      <span class="lib-count">${list.length} 項</span>
+      <span class="pill ok" style="margin-left:auto">SQLite ${esc(sq.version||"")}</span></div>
+    <p class="muted">本地 SQLite 資料庫，檔案在 <code>workspace/databases/*.db</code>（可見、可備份）。點選資料庫查看表格與查詢。</p>
     <div class="card"><div class="row">
       <input id="dbNewName" placeholder="新資料庫名稱（英數/-/_）" style="max-width:240px" aria-label="新資料庫名稱">
       <button class="btn primary" id="dbCreateBtn">建立資料庫</button>
-      <span class="muted small">建表請在下方 SQL 框用 CREATE TABLE（Execute），或在對話請喵斯用 db_create 一併建表。</span>
+      <span class="muted small">建表在詳情頁 SQL 框用 CREATE TABLE（Execute），或在對話請喵斯用 db_create 一併建表。</span>
     </div></div>
-    ${list.length?`<div class="row" style="margin:12px 0;flex-wrap:wrap">${list.map(db=>
-      `<button class="chip" data-dbname="${esc(db.name)}" style="${state.dbName===db.name?"font-weight:700;border-color:var(--accent)":""}">
-        🗄 ${esc(db.name)} · ${db.tables} 表 · ${fmtNum(db.size)} B</button>`).join("")}</div>`
-      :'<div class="empty">尚無資料庫。建立第一個，或在對話說「幫我建一個記帳資料庫」。</div>'}
-    <div id="dbDetail"></div>`;
-  $("#dbCreateBtn").onclick=async()=>{
+    ${list.length?`<div class="lib-grid">${list.map(db=>`
+      <div class="lib-card" data-dbcard-open="${esc(db.name)}" title="${esc(db.path||db.name)}">
+        <div class="thumb">${icon("db",30)}<span class="type-badge">資料庫</span></div>
+        <div class="lib-body"><div class="name">${esc(db.name)}</div>
+        <div class="meta">${db.tables} 張表 · ${fmtBytes(db.size)}</div>
+        <div class="path">${esc(db.path||("workspace/databases/"+db.name+".db"))}</div></div>
+      </div>`).join("")}</div>`
+      :`<div class="lib-empty"><strong>尚無資料庫</strong>建立第一個，或在對話說「幫我建一個記帳資料庫」。</div>`}`;
+  if(state.libListScroll)main.scrollTop=state.libListScroll;
+  $("#dbCreateBtn").onclick=()=>guard((async()=>{
     const name=$("#dbNewName").value.trim(); if(!name)return toast("請輸入名稱","error");
-    const r=await post("/api/databases",{name}); state.dbName=r.name;
-    toast("已建立資料庫 "+r.name); guard(renderDatabases());
-  };
-  $$("#libMain [data-dbname]").forEach(b=>b.onclick=()=>{state.dbName=b.dataset.dbname;guard(renderDatabases())});
-  if(state.dbName)guard(renderDbDetail(state.dbName));
+    const r=await post("/api/databases",{name});
+    toast("已建立資料庫 "+r.name);
+    state.libDetail={type:"db",name:r.name};state.dbName=r.name;
+    await renderLibrary();
+  })());
+  $$("#libMain [data-dbcard-open]").forEach(c=>c.onclick=()=>{
+    state.libListScroll=$("#libMain").scrollTop;
+    state.libDetail={type:"db",name:c.dataset.dbcardOpen};state.dbName=c.dataset.dbcardOpen;
+    guard(renderLibrary())});
 }
-async function renderDbDetail(name){
-  const box=$("#dbDetail"); if(!box)return;
-  const schema=await get("/api/databases/schema?name="+encodeURIComponent(name));
-  const tables=schema.tables||[];
-  box.innerHTML=`
-    <div class="card"><div class="row"><strong class="grow">🗄 ${esc(name)}</strong>
-      <span class="muted small">workspace/databases/${esc(name)}.db</span></div>
-      ${tables.length?tables.map(t=>`<div style="margin-top:10px">
-        <div class="row"><strong class="grow">${esc(t.name)}</strong>
-          <span class="pill">${fmtNum(t.rowCount)} 筆</span>
-          <button class="btn" data-dbcsv="${esc(t.name)}">匯出 CSV</button>
-          <button class="btn" data-dbbrowse="${esc(t.name)}">瀏覽</button></div>
-        <div class="muted small">${t.columns.map(c=>esc(c.name)+" "+esc(c.type||"")+(c.primaryKey?" PK":"")+(c.notNull?" NOT NULL":"")).join(" · ")}</div>
-      </div>`).join(""):'<p class="muted">尚無表格。用下方 SQL 框 CREATE TABLE，或請喵斯建表。</p>'}
+async function renderDbDetailPage(name){
+  const seq=++state.libDetailSeq;
+  // 確保 sibling 清單最新（上一個/下一個、大小）
+  if(!state.libDbs.some(x=>x.name===name)){
+    try{const d=await get("/api/databases");state.libDbs=d.databases||[]}catch(_){}
+  }
+  const meta=state.libDbs.find(x=>x.name===name)||{name,tables:0,size:0,path:"workspace/databases/"+name+".db"};
+  const idx=state.libDbs.findIndex(x=>x.name===name);
+  $("#libMain").innerHTML=
+    libDetailHeadHtml(name,"資料庫",Math.max(idx,0),state.libDbs.length)+
+    `<div class="lib-detail-actions">
+      <button class="btn" id="dbActDiscuss">${icon("chat",15)}在對話中討論</button>
+      <button class="btn" id="dbActRefresh">${icon("clock",15)}重新整理</button>
     </div>
-    <div class="card">
-      <strong>SQL</strong>
-      <textarea id="dbSql" class="code" style="width:100%;min-height:84px;margin-top:8px" aria-label="SQL"
-        placeholder="SELECT * FROM 表格 LIMIT 50">${esc(state.dbSql||"")}</textarea>
-      <div class="row" style="margin-top:8px">
-        <button class="btn primary" id="dbQueryBtn">查詢（唯讀）</button>
-        <button class="btn" id="dbExecBtn">Execute（寫入）</button>
-        <button class="btn" id="dbExportBtn">查詢結果匯出 CSV</button>
-        <span class="muted small">參數綁定請在對話用 db_query/db_execute 的 params；UI 框直接寫 SQL。</span>
+    <div class="lib-detail-body">
+      <div style="min-width:0;display:flex;flex-direction:column;gap:14px">
+        <div class="lib-preview"><div class="lib-preview-pad" id="dbTablesBox">${skeleton()}</div></div>
+        <div class="lib-preview"><div class="lib-preview-pad">
+          <strong>SQL 查詢</strong>
+          <p class="muted small" style="margin:4px 0 0">查詢框預設唯讀；寫入走 Execute，DROP／無 WHERE 的 DELETE 會強警告二次確認。</p>
+          <textarea id="dbSql" class="code" style="width:100%;min-height:84px;margin-top:10px" aria-label="SQL"
+            placeholder="SELECT * FROM 表格 LIMIT 50">${esc(state.dbSql||"")}</textarea>
+          <div class="row" style="margin-top:8px">
+            <button class="btn primary" id="dbQueryBtn">查詢（唯讀）</button>
+            <button class="btn" id="dbExecBtn">Execute（寫入）</button>
+            <button class="btn" id="dbExportBtn">${icon("download",15)}查詢結果匯出 CSV</button>
+          </div>
+          <div id="dbResult" style="margin-top:12px"></div>
+        </div></div>
       </div>
-      <div id="dbResult" style="margin-top:10px"></div>
+      <aside class="lib-info">
+        ${libInfoCardHtml([
+          ["類型","SQLite 資料庫"],
+          ["大小",esc(fmtBytes(meta.size))],
+          ["資料表",esc(String(meta.tables))+" 張"],
+          ["路徑",libPathHtml(meta.path||("workspace/databases/"+name+".db")),libCopyBtn(meta.path||("workspace/databases/"+name+".db"))],
+        ])}
+        <div class="lib-info-card"><h3>說明</h3>
+          <div class="muted">參數綁定請在對話用 db_query／db_execute 的 params；這裡的 SQL 框直接寫 SQL。
+          資料庫檔案可直接複製備份。</div></div>
+      </aside>
     </div>`;
+  wireLibDetailHead();wireLibCopy();
+  $("#dbActDiscuss").onclick=()=>guard(newChat("討論資料庫",`我們來討論這個資料庫：${name}（workspace/databases/${name}.db）`));
+  $("#dbActRefresh").onclick=()=>guard(renderLibrary());
   const resultHtml=r=>{
     if(!r.rows||!r.rows.length)
       return `<p class="muted">完成：${r.changes!=null?"影響 "+r.changes+" 列":"0 列"}${r.lastInsertRowid?" · lastInsertRowid "+r.lastInsertRowid:""}</p>`;
     const cell=v=>v===null||v===undefined?'<span class="muted">NULL</span>'
       :(typeof v==="object"&&v.$blob!==undefined)?esc("blob "+v.bytes+"B")
       :esc(String(v));
-    return `<div style="overflow:auto"><table class="md-table">
+    return `<div class="table-scroll" style="overflow:auto"><table class="md-table">
       <tr>${r.columns.map(c=>`<th>${esc(c)}</th>`).join("")}</tr>
       ${r.rows.map(row=>`<tr>${r.columns.map(c=>`<td>${cell(row[c])}</td>`).join("")}</tr>`).join("")}
       </table></div><p class="muted small">${r.rowCount} 列${r.truncated?"（已截斷）":""}</p>`;
@@ -2209,7 +2692,10 @@ async function renderDbDetail(name){
     }
     if(!r.ok)throw new Error(d.error||("HTTP "+r.status));
     $("#dbResult").innerHTML=resultHtml(d);
-    toast("執行完成"); guard(renderDatabases());
+    toast("執行完成");
+    const keep=$("#dbResult").innerHTML;
+    await renderLibrary();
+    const box=$("#dbResult");if(box)box.innerHTML=keep;
   })());
   const downloadCsv=async(payload)=>{
     const r=await fetch("/api/databases/export",{method:"POST",
@@ -2222,11 +2708,30 @@ async function renderDbDetail(name){
     a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),4000);
   };
   $("#dbExportBtn").onclick=()=>guard(downloadCsv({name,sql:$("#dbSql").value,params:[]}));
-  $$("#dbDetail [data-dbcsv]").forEach(b=>b.onclick=()=>guard(downloadCsv({name,table:b.dataset.dbcsv})));
-  $$("#dbDetail [data-dbbrowse]").forEach(b=>b.onclick=()=>{
-    const sql=`SELECT * FROM "${b.dataset.dbbrowse}" LIMIT 100`;
-    $("#dbSql").value=sql; guard(runQuery(sql));
-  });
+  // 表格/schema（主區）
+  try{
+    const schema=await get("/api/databases/schema?name="+encodeURIComponent(name));
+    if(seq!==state.libDetailSeq)return;
+    const tables=schema.tables||[];
+    const box=$("#dbTablesBox");if(!box)return;
+    box.innerHTML=`<strong>資料表</strong>`+(tables.length?tables.map(t=>`
+      <div style="margin-top:14px">
+        <div class="row"><strong class="grow">${esc(t.name)}</strong>
+          <span class="pill">${fmtNum(t.rowCount)} 筆</span>
+          <button class="btn" data-dbcsv="${esc(t.name)}">${icon("download",14)}匯出 CSV</button>
+          <button class="btn" data-dbbrowse="${esc(t.name)}">瀏覽</button></div>
+        <div class="muted small" style="margin-top:4px">${t.columns.map(c=>esc(c.name)+" "+esc(c.type||"")+(c.primaryKey?" PK":"")+(c.notNull?" NOT NULL":"")).join(" · ")}</div>
+      </div>`).join("")
+      :'<p class="muted">尚無表格。用下方 SQL 框 CREATE TABLE（Execute），或請喵斯建表。</p>');
+    $$("#dbTablesBox [data-dbcsv]").forEach(b=>b.onclick=()=>guard(downloadCsv({name,table:b.dataset.dbcsv})));
+    $$("#dbTablesBox [data-dbbrowse]").forEach(b=>b.onclick=()=>{
+      const sql=`SELECT * FROM "${b.dataset.dbbrowse}" LIMIT 100`;
+      $("#dbSql").value=sql; guard(runQuery(sql));
+    });
+  }catch(e){
+    const box=$("#dbTablesBox");
+    if(box)box.innerHTML=`<strong>讀取 schema 失敗</strong><p class="muted">${esc(e.message)}</p>`;
+  }
 }
 /* ============ Browser space ============ */
 async function loadBrowser(){
@@ -2634,7 +3139,7 @@ async function renderIdentity(body){
 async function openMemoryFile(path){
   const d=await get("/api/memory/file?path="+encodeURIComponent(path));
   const box=$("#memEditor")||$("#spBody");
-  box.innerHTML=`<div class="card"><strong>${esc(path)}</strong>
+  box.innerHTML=`<div class="card"><div class="lib-preview-head"><strong>${esc(path)}</strong><button class="icon-btn" data-libclose aria-label="關閉預覽">${icon("x",16)}</button></div>
     <textarea class="code" id="memText" style="margin-top:10px">${esc(d.content)}</textarea>
     <div class="row" style="margin-top:8px"><button class="btn primary" id="memSave">儲存</button></div></div>`;
   box.scrollIntoView({behavior:"smooth"});
@@ -3825,7 +4330,20 @@ document.addEventListener("keydown",e=>{
     else if($("#settingsOverlay").classList.contains("open"))closeSettings();
     else if($("#modalOverlay").classList.contains("open"))closeModal();
     else if(openMenuEl)closeMenu();
+    // v0.17.1：Library 詳情 Esc 返回列表（編輯/輸入中先不攔截）
+    else if(state.view==="library"&&state.libDetail
+      &&!/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement&&document.activeElement.tagName||""))
+      closeLibDetail();
     else if(state.running)guard(stopStreaming());
+  }
+  // v0.17.1：Library 詳情左右鍵切換同分類上一個/下一個 item
+  else if((e.key==="ArrowLeft"||e.key==="ArrowRight")
+    &&state.view==="library"&&state.libDetail
+    &&!$("#modalOverlay").classList.contains("open")
+    &&!$("#settingsOverlay").classList.contains("open")
+    &&!/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement&&document.activeElement.tagName||"")){
+    e.preventDefault();
+    libDetailStep(e.key==="ArrowLeft"?-1:1);
   }
 });
 let inChatHits=[],inChatIdx=0;

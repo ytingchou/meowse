@@ -230,6 +230,7 @@ fn status_text(code: u16) -> &'static str {
     match code {
         200 => "OK",
         201 => "Created",
+        206 => "Partial Content",
         400 => "Bad Request",
         401 => "Unauthorized",
         404 => "Not Found",
@@ -238,6 +239,43 @@ fn status_text(code: u16) -> &'static str {
         500 => "Internal Server Error",
         _ => "OK",
     }
+}
+
+/// 解析 Range header（單段 bytes=start-end / start- / -suffix），
+/// 回傳含尾的 (start, end)；不合法或超出範圍回 None（呼叫端回完整內容）。
+/// v0.17.1：Library 影片預覽拖曳/串流用。
+pub fn parse_range(header: &str, total: u64) -> Option<(u64, u64)> {
+    if total == 0 {
+        return None;
+    }
+    let spec = header.trim().strip_prefix("bytes=")?.trim();
+    if spec.contains(',') {
+        return None; // 多段 range 不支援，回完整內容
+    }
+    let (a, b) = spec.split_once('-')?;
+    let (a, b) = (a.trim(), b.trim());
+    if a.is_empty() {
+        // suffix：最後 N bytes
+        let n: u64 = b.parse().ok()?;
+        if n == 0 {
+            return None;
+        }
+        let start = total.saturating_sub(n);
+        return Some((start, total - 1));
+    }
+    let start: u64 = a.parse().ok()?;
+    if start >= total {
+        return None;
+    }
+    let end: u64 = if b.is_empty() {
+        total - 1
+    } else {
+        b.parse().ok()?
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end.min(total - 1)))
 }
 
 pub type Handler = Arc<dyn Fn(Request) -> Response + Send + Sync>;
