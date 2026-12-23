@@ -2,7 +2,12 @@
 
 給使用者看的版本重點：這一版多了什麼、修好了什麼、升級要注意什麼。技術細節與逐版完整紀錄見 [README.zh-TW.md](README.zh-TW.md)。
 
-目前最新版：**v0.21.1**。
+目前最新版：**v0.21.2**。
+
+## v0.21.2 — 長跑穩定性
+
+- 本機 soak 加速模擬（300 輪）抓修：SSE 斷線訂閱即時清理、刪對話清 stream buffer、搜尋索引 tombstone 釋放內文、通知去重/限流表過期清理、Inbox/Feed 保留上限、Space 版本快照保留最近 20 組。詳見 docs/soak-test.zh-TW.md。
+- 升級注意：更新後重跑 `meowse install-extension`。
 
 ## v0.21.1 — 收斂與上手
 

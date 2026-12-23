@@ -1019,6 +1019,23 @@ impl Store {
         let _ = self.try_save();
     }
 
+    /// v0.21.2 soak 保留上限：Inbox/Feed 是通知流不是檔案庫，
+    /// 長期運行只留最近（Inbox 未讀全留、已讀補滿至 1000；Feed 300）。
+    pub fn enforce_retention(&mut self) {
+        if self.db.inbox.len() > 1000 {
+            let unread = self.db.inbox.iter().filter(|i| !i.read).count();
+            let mut read_budget = 1000usize.saturating_sub(unread);
+            self.db.inbox.retain(|i| {
+                if !i.read { return true; }
+                if read_budget > 0 { read_budget -= 1; true } else { false }
+            });
+        }
+        self.db.feed.truncate(300);
+        for s in &mut self.db.schedules {
+            s.run_history.truncate(30);
+        }
+    }
+
     /// save 的誠實版：落盤失敗（磁碟滿/權限/journal append 失敗）回 Err，
     /// 且 baseline 不更新，下次 save 會重試同一批變更。
     /// compaction 失敗但 journal 已落盤時回 Ok（資料安全），
@@ -2358,6 +2375,11 @@ impl ChatIndex {
             for id in old {
                 if self.docs[id as usize].alive {
                     self.docs[id as usize].alive = false;
+                    // v0.21.2 soak：tombstone 立即釋放內文，增刪/改訊息不累積
+                    self.docs[id as usize].text.clear();
+                    self.docs[id as usize].text.shrink_to_fit();
+                    self.docs[id as usize].text_lower.clear();
+                    self.docs[id as usize].text_lower.shrink_to_fit();
                     self.dead += 1;
                 }
             }
@@ -2426,7 +2448,7 @@ impl ChatIndex {
 
     fn maybe_rebuild(&mut self) {
         let alive = self.docs.len() - self.dead;
-        if self.dead > alive && self.dead > 512 {
+        if self.dead > alive && self.dead > 128 {
             let old_docs = std::mem::take(&mut self.docs);
             self.postings.clear();
             self.chat_docs.clear();
@@ -2506,6 +2528,9 @@ impl MemIndex {
             for id in old {
                 if self.docs[id as usize].alive {
                     self.docs[id as usize].alive = false;
+                    // v0.21.2 soak：tombstone 立即釋放內文，增刪/改訊息不累積
+                    self.docs[id as usize].text.clear();
+                    self.docs[id as usize].text.shrink_to_fit();
                     self.dead += 1;
                 }
             }
@@ -2573,7 +2598,7 @@ impl MemIndex {
             self.tombstone_file(&p);
         }
         let alive = self.docs.len() - self.dead;
-        if self.dead > alive && self.dead > 512 {
+        if self.dead > alive && self.dead > 128 {
             // 重建：只保留 alive 文件與其 postings（重新分詞）
             let old = std::mem::take(&mut self.docs);
             self.postings.clear();

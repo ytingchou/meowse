@@ -1258,6 +1258,11 @@ pub fn workflow_ready_steps(def: &WorkflowDef, run: &WorkflowRun) -> (Vec<String
         if status_of(&step.id) != "pending" {
             continue;
         }
+        // v0.21.2 soak：依賴 failed 的下游標 skipped，否則永遠 pending 卡死執行緒
+        if step.depends_on.iter().any(|d| status_of(d) == "failed") {
+            skipped.push(step.id.clone());
+            continue;
+        }
         let deps_done = step.depends_on.iter().all(|d| matches!(status_of(d).as_str(), "done" | "skipped"));
         if !deps_done {
             continue;

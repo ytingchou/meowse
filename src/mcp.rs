@@ -672,7 +672,8 @@ impl StdioConn {
                             let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
                             t.push_str(&line);
                             if t.len() > 4000 {
-                                let cut = t.len() - 4000;
+                                let mut cut = t.len() - 4000;
+                                while cut < t.len() && !t.is_char_boundary(cut) { cut += 1; }
                                 *t = t[cut..].to_string();
                             }
                         }
@@ -690,7 +691,7 @@ impl StdioConn {
                 loop {
                     let mut raw: Vec<u8> = Vec::new();
                     use std::io::BufRead as _;
-                    match reader.read_until(b'\n', &mut raw) {
+                    match reader.by_ref().take(16 * 1024 * 1024).read_until(b'\n', &mut raw) {
                         Ok(0) | Err(_) => break,
                         Ok(_) => {}
                     }

@@ -68,7 +68,7 @@ pub struct App {
     session_sigs: Mutex<HashMap<String, String>>,
     streams: Mutex<HashMap<String, StreamBuf>>,
     /// (chatId 或 "*", sender, 是否本機 loopback 訂閱)；token 輪替只送本機
-    subs: Mutex<Vec<(String, SyncSender<String>, bool)>>,
+    subs: Mutex<Vec<(String, SyncSender<String>, bool, std::sync::Arc<std::sync::atomic::AtomicBool>)>>,
     /// v0.20.1 agent 範圍受限短期 token：token -> 到期 ms（只准 agent/tools 等端點）
     agent_tokens: Mutex<HashMap<String, i64>>,
     /// v0.20.1 Space 受限開啟連結：token -> (path, 到期 ms)
@@ -268,6 +268,8 @@ impl App {
             let key = format!("toast|{}", message);
             let duplicate = {
                 let mut seen = self.notify_seen.lock().unwrap_or_else(|e| e.into_inner());
+                // v0.21.2 soak：去重表只留合併窗內（最長 5 分鐘），unique 標題不再無界累積
+                seen.retain(|_, (first, _)| now - *first < 5 * 60_000);
                 match seen.get_mut(&key) {
                     Some((first, count)) if now - *first < window => {
                         *count += 1;
@@ -308,7 +310,10 @@ impl App {
         // loopback 訂閱，絕不送 LAN 裝置。佇列滿（慢訂閱）即斷開該訂閱。
         let local_only = v["type"].as_str() == Some("token-rotated");
         let mut subs = self.subs.lock().unwrap_or_else(|e| e.into_inner());
-        subs.retain(|(cid, tx, local)| {
+        subs.retain(|(cid, tx, local, alive)| {
+            if !alive.load(std::sync::atomic::Ordering::SeqCst) {
+                return false;
+            }
             if local_only && !local {
                 return true;
             }
@@ -492,6 +497,9 @@ impl App {
             "schedulesRunning": schedules_running,
             "patrolRunning": patrol_running,
             "unreadInbox": unread,
+            "sseSubscribers": self.subs.lock().unwrap_or_else(|e| e.into_inner()).iter()
+                .filter(|(_, _, _, a)| a.load(std::sync::atomic::Ordering::SeqCst)).count(),
+            "streamBuffers": self.streams.lock().unwrap_or_else(|e| e.into_inner()).len(),
             "saveError": save_error.clone().unwrap_or_default(),
             "degraded": degraded,
             "headline": match &save_error {
@@ -829,6 +837,7 @@ impl App {
         let key = format!("{}|{}", source, title);
         let coalesced_count = {
             let mut seen = self.notify_seen.lock().unwrap_or_else(|e| e.into_inner());
+            seen.retain(|_, (first, _)| now - *first < 5 * 60_000);
             match seen.get_mut(&key) {
                 Some((first, count)) if now - *first < window => {
                     *count += 1;
@@ -3483,6 +3492,9 @@ impl App {
             "home": self.home.display().to_string(),
             "usage": {"todayTokens": day["tokens"], "todayCost": day["cost"], "costKnown": day["costKnown"]},
             "unreadInbox": unread,
+            "sseSubscribers": self.subs.lock().unwrap_or_else(|e| e.into_inner()).iter()
+                .filter(|(_, _, _, a)| a.load(std::sync::atomic::Ordering::SeqCst)).count(),
+            "streamBuffers": self.streams.lock().unwrap_or_else(|e| e.into_inner()).len(),
             "identity": self.store.lock().unwrap_or_else(|e| e.into_inner()).identity_json(),
             "pendingApprovals": self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).len(),
             // v0.14 服務聚合（supervisor/健康/更新/核准/子代理/排程/headline）
@@ -3554,20 +3566,16 @@ impl App {
     fn auth_rate_limited(&self, peer: &str) -> bool {
         let now = util::now_ms();
         let mut map = self.auth_failures.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, (_, start)| now - *start <= 60_000);
         let entry = map.entry(peer.to_string()).or_insert((0, now));
-        if now - entry.1 > 60_000 {
-            *entry = (0, now);
-        }
         entry.0 >= 20
     }
 
     fn record_auth_failure(&self, peer: &str) {
         let now = util::now_ms();
         let mut map = self.auth_failures.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, (_, start)| now - *start <= 60_000);
         let entry = map.entry(peer.to_string()).or_insert((0, now));
-        if now - entry.1 > 60_000 {
-            *entry = (0, now);
-        }
         entry.0 += 1;
     }
 
@@ -3957,8 +3965,8 @@ impl App {
         {
             let now = util::now_ms();
             let mut map = self.hello_attempts.lock().unwrap_or_else(|e| e.into_inner());
+            map.retain(|_, (_, start)| now - *start <= 60_000);
             let entry = map.entry(peer_ip.to_string()).or_insert((0, now));
-            if now - entry.1 > 60_000 { *entry = (0, now); }
             entry.0 += 1;
             if entry.0 > 10 {
                 return Response::json(429, &json!({"ok": false,
@@ -4357,13 +4365,19 @@ impl App {
             ("GET", []) => Response::html(include_str!("../assets/index.html")),
             ("GET", ["api", "status"]) => Response::json(200, &self.status_json()),
             ("GET", ["api", "events"]) => {
-                let (tx, rx) = crate::http::sse_channel();
+                let (tx, rx, alive) = crate::http::sse_channel();
                 let chat = req.query.get("chat").cloned().unwrap_or_else(|| "*".into());
                 let local = matches!(req.peer.as_str(), "127.0.0.1" | "::1" | "localhost");
                 // v0.14 連上先推一次目前狀態給這個訂閱者（狀態列不必等變化）
                 let _ = tx.try_send(json!({"type": "status",
                     "service": self.service_status_json()}).to_string());
-                self.subs.lock().unwrap_or_else(|e| e.into_inner()).push((chat, tx, local));
+                {
+                    let mut subs = self.subs.lock().unwrap_or_else(|e| e.into_inner());
+                    subs.retain(|(_, _, _, a)| a.load(std::sync::atomic::Ordering::SeqCst));
+                    // 安全上限：本機 UI 正常 <20 條；異常重連風暴不無界累積
+                    if subs.len() >= 512 { let n = subs.len() - 511; subs.drain(..n); }
+                    subs.push((chat, tx, local, alive));
+                }
                 Response::Sse(rx)
             }
             _ => {
@@ -4539,6 +4553,9 @@ impl App {
                     s.kill();
                 }
                 self.session_sigs.lock().unwrap_or_else(|e| e.into_inner()).remove(*id);
+                // v0.21.2 soak：刪對話一併清 stream buffer/citations，增刪循環不累積
+                self.streams.lock().unwrap_or_else(|e| e.into_inner()).remove(*id);
+                self.pending_citations.lock().unwrap_or_else(|e| e.into_inner()).remove(*id);
                 let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 store.db.chats.retain(|c| &c.id != id);
                 store.save();
@@ -4891,6 +4908,9 @@ impl App {
                     "approvalExtensionInstalled": ext.exists(),
                     "approvalExtensionPath": ext.display().to_string(),
                     "unreadInbox": unread,
+            "sseSubscribers": self.subs.lock().unwrap_or_else(|e| e.into_inner()).iter()
+                .filter(|(_, _, _, a)| a.load(std::sync::atomic::Ordering::SeqCst)).count(),
+            "streamBuffers": self.streams.lock().unwrap_or_else(|e| e.into_inner()).len(),
                     "pendingApprovals": self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).len(),
                     "pendingHelps": self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect::<Vec<_>>(),
                     "mcp": self.mcp.doctor_json(false),
@@ -6485,6 +6505,7 @@ impl App {
                             let vdir=self.home.join("workspace/.versions").join(rel.replace(['/', '\\'],"_"));
                             let _=fs::create_dir_all(&vdir);
                             let _=fs::copy(&p,vdir.join(format!("{}",util::now_ms())));
+                            Self::prune_versions(&vdir);
                         }
                         let store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                         let p=match store.safe_path(&rel){ Some(p)=>p, None=>return err("路徑不合法") };
@@ -11179,6 +11200,33 @@ impl App {
 
     // ---------- 週期工作（scheduler tick 呼叫） ----------
     fn v12_periodic(self: &Arc<Self>, now: i64) {
+        // v0.21.2 soak：通知流保留上限（Inbox/Feed/run_history）
+        {
+            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let before = (store.db.inbox.len(), store.db.feed.len());
+            store.enforce_retention();
+            if before != (store.db.inbox.len(), store.db.feed.len()) {
+                store.save();
+            }
+        }
+        // v0.21.2 soak：Network share imports 配額（最近 50 檔）
+        {
+            let dir = self.home.join("workspace/library/imports");
+            if let Ok(rd) = fs::read_dir(&dir) {
+                let mut files: Vec<(i64, std::path::PathBuf)> = rd.flatten()
+                    .filter(|e| e.path().is_file())
+                    .map(|e| (e.metadata().and_then(|m| m.modified()).ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_millis() as i64).unwrap_or(0), e.path()))
+                    .collect();
+                files.sort();
+                if files.len() > 50 {
+                    for (_, path) in &files[..files.len() - 50] {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+            }
+        }
         let settings = crate::v12::load_v12_settings(&self.home);
         // 回收桶自動清理（預設 30 天）
         if settings.trash_retention_days > 0 {
@@ -11306,6 +11354,7 @@ impl App {
                             "ts": now, "status": "unblocked",
                             "summary": "暫時性 blocked 冷卻期滿，自動解除（下次排程照常執行）",
                         }));
+                        sched.run_history.truncate(30);
                         if sched.next_run.is_none() && sched.enabled && sched.kind != "once" {
                             let zone = sched.timezone.clone();
                             let zone = if zone.is_empty() { config_zone.clone() } else { zone };
@@ -12382,6 +12431,28 @@ impl App {
         }
     }
 
+    /// v0.21.2 soak：版本快照保留最近 20 組（html+db+manifest），
+    /// 高頻覆寫不再無界吃磁碟。
+    fn prune_versions(vdir: &std::path::Path) {
+        let mut versions: Vec<String> = Vec::new();
+        if let Ok(rd) = fs::read_dir(vdir) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                if n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty() {
+                    versions.push(n);
+                }
+            }
+        }
+        versions.sort();
+        if versions.len() > 20 {
+            for old in &versions[..versions.len() - 20] {
+                let _ = fs::remove_file(vdir.join(old));
+                let _ = fs::remove_file(vdir.join(format!("{}.data.db", old)));
+                let _ = fs::remove_file(vdir.join(format!("{}.space.json", old)));
+            }
+        }
+    }
+
     /// 版本快照：space HTML + manifest + data.db（checkpoint 後複製）一致快照
     fn snapshot_space(&self, rel: &str) -> Result<Value, String> {
         crate::v13::validate_space_path(rel)?;
@@ -12414,6 +12485,7 @@ impl App {
                 has_manifest = true;
             }
         }
+        Self::prune_versions(&vdir);
         Ok(json!({"ok": true, "version": version, "hasDb": has_db, "hasManifest": has_manifest}))
     }
 
@@ -13311,6 +13383,9 @@ impl App {
             "sqlite": crate::v13::doctor_json(&self.home),
             "schedules": {"count": sched_count, "missedTotal": sched_missed},
             "unreadInbox": unread,
+            "sseSubscribers": self.subs.lock().unwrap_or_else(|e| e.into_inner()).iter()
+                .filter(|(_, _, _, a)| a.load(std::sync::atomic::Ordering::SeqCst)).count(),
+            "streamBuffers": self.streams.lock().unwrap_or_else(|e| e.into_inner()).len(),
             "pendingApprovals": self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).len(),
             "recentErrorKinds": activity_kinds,
             "vault": {"exists": crate::v12::vault_exists(&self.home),

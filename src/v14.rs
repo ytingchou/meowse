@@ -259,9 +259,14 @@ pub fn take_service_events(home: &Path) -> Vec<Value> {
     }
     let text = fs::read_to_string(&processing).unwrap_or_default();
     let _ = fs::remove_file(&processing);
-    text.lines()
+    let mut events: Vec<Value> = text.lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .collect()
+        .collect();
+    // v0.21.2 soak：事件佇列只消費最近 50 筆，不灌爆 Inbox
+    if events.len() > 50 {
+        events.drain(..events.len() - 50);
+    }
+    events
 }
 
 // ============================================================ stop / restart 請求檔
@@ -433,6 +438,7 @@ pub fn run_supervisor(
     state.started_at = util::now_ms();
     state.version = env!("CARGO_PKG_VERSION").to_string();
     let mut crash_times: Vec<i64> = Vec::new();
+    let mut restart_times: Vec<i64> = Vec::new();
     let mut first_spawn = true;
 
     loop {
@@ -554,6 +560,16 @@ pub fn run_supervisor(
             append_service_event(home, "service-restart", "Meowse 已重啟",
                 "收到重啟請求（CLI restart），supervisor 已重新啟動服務。狀態回復沿用既有排程 missed/中斷 run/草稿機制。");
             println!("[supervisor] 收到重啟請求，重新啟動子程序");
+            // v0.21.2 soak：快速反覆重啟比照崩潰退避/熔斷
+            if ran_ms < cfg.healthy_ms {
+                restart_times.push(now);
+                if circuit_open(&restart_times, now, &cfg) {
+                    return circuit_break(home, &mut state, "短時間內反覆重啟");
+                }
+                std::thread::sleep(Duration::from_millis(cfg.backoff_for(restart_times.len() - 1)));
+            } else {
+                restart_times.clear();
+            }
             continue;
         }
 
@@ -579,6 +595,15 @@ pub fn run_supervisor(
                 append_service_event(home, "service-restart", "Meowse 已重啟",
                     "服務主動請求重啟（更新套用或 API restart），supervisor 已以目前 binary 重新啟動。狀態回復沿用既有排程 missed/中斷 run/草稿機制。");
                 println!("[supervisor] 子程序請求重啟（退出碼 {}），重新啟動", RESTART_EXIT_CODE);
+                if ran_ms < cfg.healthy_ms {
+                    restart_times.push(now);
+                    if circuit_open(&restart_times, now, &cfg) {
+                        return circuit_break(home, &mut state, "短時間內反覆請求重啟（exit 75）");
+                    }
+                    std::thread::sleep(Duration::from_millis(cfg.backoff_for(restart_times.len() - 1)));
+                } else {
+                    restart_times.clear();
+                }
                 continue;
             }
             ExitKind::AlreadyRunning => {

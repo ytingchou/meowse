@@ -519,6 +519,11 @@ if let Some(mut stderr) = child.stderr.take() {
 std::thread::spawn(move || {
 let mut s = String::new();
 let _ = stderr.by_ref().take(64 * 1024).read_to_string(&mut s);
+// v0.21.2 soak：持續 drain 丟棄，pipe 不塞滿假死 Pi
+let mut sink = [0u8; 8192];
+loop {
+    match stderr.read(&mut sink) { Ok(0) | Err(_) => break, Ok(_) => {} }
+}
 if!s.trim().is_empty() {
 eprintln!("[pi stderr] {}", s.trim().chars().take(2000).collect::<String>());
 }

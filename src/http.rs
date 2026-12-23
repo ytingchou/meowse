@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -28,6 +28,21 @@ impl Request {
     }
 }
 
+/// v0.21.2 soak：SSE 接收端 drop 時標記 alive=false，broadcast/訂閱
+/// 立即清掉斷線 entry，不再等下一次對應事件才 retain。
+pub struct SseReceiver {
+    rx: Receiver<String>,
+    alive: Arc<AtomicBool>,
+}
+impl Drop for SseReceiver {
+    fn drop(&mut self) { self.alive.store(false, Ordering::SeqCst); }
+}
+impl SseReceiver {
+    pub fn recv_timeout(&self, d: Duration) -> Result<String, std::sync::mpsc::RecvTimeoutError> {
+        self.rx.recv_timeout(d)
+    }
+}
+
 pub enum Response {
     Bytes {
         status: u16,
@@ -35,7 +50,7 @@ pub enum Response {
         body: Vec<u8>,
         extra_headers: Vec<(String, String)>,
     },
-    Sse(Receiver<String>),
+    Sse(SseReceiver),
 }
 
 impl Response {
@@ -179,8 +194,12 @@ fn parse_request<S: Read>(reader: &mut BufReader<S>) -> ParseResult {
         // v0.8：明確 413，不再靜默截斷讓 JSON 變空物件
         return ParseResult::TooLarge;
     }
-    let mut body = vec![0u8; len];
-    if !body.is_empty() && reader.read_exact(&mut body).is_err() {
+    // v0.21.2 soak：依實際到達量增量配置，不依 Content-Length 預配置
+    let mut body = Vec::with_capacity(len.min(64 * 1024));
+    if len > 0 && reader.by_ref().take(len as u64).read_to_end(&mut body).is_err() {
+        return ParseResult::Closed;
+    }
+    if body.len() != len {
         return ParseResult::Closed;
     }
     ParseResult::Req(Request {
@@ -373,6 +392,8 @@ pub fn serve_bind(
                     let _ = s.set_nodelay(true);
                     // 握手/讀取逾時：慢速連線不佔執行緒太久
                     let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
+                    // v0.21.2 soak：慢讀者（含 SSE）寫入不永久佔執行緒
+                    let _ = s.set_write_timeout(Some(Duration::from_secs(30)));
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         match tls {
                             Some(cfg) => match crate::v11::TlsStream::accept(s, &cfg) {
@@ -551,6 +572,8 @@ fn handle_conn<S: Read + Write>(stream: S, handler: Handler, peer: String) {
 
 /// v0.20.1：有界佇列（256）——慢訂閱者不再無界累積記憶體；
 /// broadcast 端 try_send，滿了就斷開該訂閱（前端 EventSource 自動重連）。
-pub fn sse_channel() -> (SyncSender<String>, Receiver<String>) {
-    sync_channel(256)
+pub fn sse_channel() -> (SyncSender<String>, SseReceiver, Arc<AtomicBool>) {
+    let (tx, rx) = sync_channel(256);
+    let alive = Arc::new(AtomicBool::new(true));
+    (tx, SseReceiver { rx, alive: alive.clone() }, alive)
 }
