@@ -448,6 +448,15 @@ impl App {
         for name in self.mcp.degraded_servers() {
             degraded.push(format!("MCP {} 連線錯誤", name));
         }
+        {
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let pending_plain = store.db.connections.iter()
+                .filter(|c| c["secret"].as_str().map(|s| !s.is_empty()).unwrap_or(false)).count();
+            if pending_plain > 0 {
+                degraded.push(format!(
+                    "{} 條 Network 連線密鑰仍為明文（建立/解鎖憑證庫後自動遷移加密）", pending_plain));
+            }
+        }
         let pending_approvals = self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).len();
         let inputs = crate::v14::StatusInputs {
             pending_approvals,
@@ -3654,6 +3663,176 @@ impl App {
     // 本地優先：同區網/VPN 直連，無雲端 relay；雙方需有可達位址（區網模式
     // 或自架反向代理）。邀請碼一次性（只存 hash、24h 過期）；連線後訊息以
     // 共享密鑰 HMAC-SHA256 簽章（ts+nonce 防重放）；分享規則預設 ask（先問主人）。
+    // v0.21：共享密鑰移入加密憑證庫（條目 network-<connId>-<hash>，kind=network），
+    // 連線只留 secretRef + secretStorage；vault 未建立/未解鎖時無法加密，
+    // 明文暫留並標 plaintext-pending-vault，解鎖/建立 vault 時自動遷移；
+    // 遷移成功才清 data.json 明文並強制 compaction 截斷 journal（舊明文
+    // 不殘留在 journal 歷史行），失敗保留明文並誠實標示。
+
+    /// 連線密鑰在 vault 的條目名（確定性；hash 後綴防 sanitized 碰撞）
+    fn network_vault_entry_name(conn_id: &str) -> String {
+        let clean: String = conn_id.chars()
+            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' })
+            .take(40).collect();
+        let hash = crate::v09::sha256_hex(conn_id.as_bytes());
+        format!("network-{}-{}", clean.trim_matches('-'), &hash[..8])
+    }
+
+    /// 把一筆連線密鑰寫入 vault（需已解鎖）。先寫克隆再落盤，落盤成功
+    /// 才換記憶體——失敗時記憶體與磁碟都不變，呼叫端可安全保留明文。
+    fn vault_store_network_secret(&self, conn_id: &str, value: &str) -> Result<String, String> {
+        let name = Self::network_vault_entry_name(conn_id);
+        let mut vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+        let (pass, data) = vault.as_mut().ok_or_else(|| {
+            if crate::v12::vault_exists(&self.home) {
+                "憑證庫未解鎖".to_string()
+            } else {
+                "憑證庫尚未建立".to_string()
+            }
+        })?;
+        let mut next = data.clone();
+        next.upsert(&name, "network", value, "allow")?;
+        crate::v12::vault_save(&self.home, pass, &next)?;
+        *data = next;
+        Ok(format!("vault:{}", name))
+    }
+
+    /// 移除連線在 vault 的密鑰條目（斷線/被新連線取代時）。
+    /// 回傳是否已移除（vault 未解鎖時回 false，條目留待解鎖後手動清）。
+    fn vault_remove_network_secret(&self, conn_id: &str) -> bool {
+        let name = Self::network_vault_entry_name(conn_id);
+        let mut vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((pass, data)) = vault.as_mut() else { return false };
+        if data.get(&name).is_none() { return true; }
+        let mut next = data.clone();
+        next.remove(&name);
+        match crate::v12::vault_save(&self.home, pass, &next) {
+            Ok(()) => { *data = next; true }
+            Err(_) => false,
+        }
+    }
+
+    /// 新連線落盤前決定密鑰存放：vault 可用→只留 secretRef；
+    /// 不可用→明文暫留 + 誠實標示（不假裝已加密）。
+    fn apply_network_secret_storage(&self, conn: &mut Value, value: &str) {
+        let conn_id = conn["id"].as_str().unwrap_or("").to_string();
+        match self.vault_store_network_secret(&conn_id, value) {
+            Ok(reference) => {
+                if let Some(obj) = conn.as_object_mut() { obj.remove("secret"); }
+                conn["secretRef"] = json!(reference);
+                conn["secretStorage"] = json!("vault");
+                if let Some(obj) = conn.as_object_mut() { obj.remove("secretStorageNote"); }
+            }
+            Err(e) => {
+                conn["secret"] = json!(value);
+                conn["secretStorage"] = json!("plaintext-pending-vault");
+                conn["secretStorageNote"] = json!(format!(
+                    "共享密鑰暫以明文存於本機 data.json（{}）；建立/解鎖憑證庫後自動遷移加密。請保護資料目錄權限。", e));
+            }
+        }
+    }
+
+    /// 簽章/驗證讀密鑰：優先 vault secretRef；舊資料明文 secret 相容；
+    /// 兩者皆無或 vault 未解鎖/條目遺失→誠實 Err（不以空字串簽章）。
+    fn network_secret_for(&self, conn: &Value) -> Result<String, String> {
+        if let Some(reference) = conn["secretRef"].as_str().filter(|s| !s.is_empty()) {
+            let name = reference.strip_prefix("vault:").unwrap_or(reference);
+            let vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+            return match vault.as_ref() {
+                Some((_, data)) => data.get(name).map(|e| e.value.clone())
+                    .ok_or_else(|| format!(
+                        "憑證庫缺少此連線的密鑰條目「{}」（可能已刪除或還原自其他機器），請刪除連線重新配對", name)),
+                None => Err(if crate::v12::vault_exists(&self.home) {
+                    "憑證庫未解鎖，無法使用連線密鑰（Settings > Data > 憑證庫解鎖後重試）".into()
+                } else {
+                    "憑證庫不存在但連線引用了 vault 密鑰，請刪除連線重新配對".into()
+                }),
+            };
+        }
+        match conn["secret"].as_str().filter(|s| !s.is_empty()) {
+            Some(v) => Ok(v.to_string()),
+            None => Err("此連線沒有可用密鑰（備份還原不含密鑰），請刪除連線重新配對".into()),
+        }
+    }
+
+    /// 舊明文密鑰遷移：啟動（keychain 自動解鎖後）、vault 建立/解鎖、
+    /// 備份還原後呼叫。vault 不可用→只標 pending 不動明文；
+    /// 可用→整批寫 vault 成功後才清明文 + compaction 截斷 journal。
+    fn migrate_network_secrets(&self) -> Value {
+        let pending: Vec<(String, String)> = {
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            store.db.connections.iter().filter_map(|c| {
+                let v = c["secret"].as_str().filter(|s| !s.is_empty())?;
+                Some((c["id"].as_str().unwrap_or("").to_string(), v.to_string()))
+            }).collect()
+        };
+        if pending.is_empty() {
+            return json!({"migrated": 0, "pending": 0, "journalPurged": true});
+        }
+        // 整批寫入 vault（克隆→落盤→換記憶體；任一步失敗整批不遷移）
+        let batch: Result<Vec<(String, String)>, String> = (|| {
+            let mut vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+            let (pass, data) = vault.as_mut().ok_or_else(|| {
+                if crate::v12::vault_exists(&self.home) {
+                    "憑證庫未解鎖".to_string()
+                } else {
+                    "憑證庫尚未建立".to_string()
+                }
+            })?;
+            let mut next = data.clone();
+            let mut refs = Vec::new();
+            for (conn_id, value) in &pending {
+                let name = Self::network_vault_entry_name(conn_id);
+                next.upsert(&name, "network", value, "allow")?;
+                refs.push((conn_id.clone(), format!("vault:{}", name)));
+            }
+            crate::v12::vault_save(&self.home, pass, &next)?;
+            *data = next;
+            Ok(refs)
+        })();
+        match batch {
+            Ok(refs) => {
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                for (conn_id, reference) in &refs {
+                    if let Some(c) = store.db.connections.iter_mut()
+                        .find(|c| c["id"].as_str() == Some(conn_id.as_str())) {
+                        if let Some(obj) = c.as_object_mut() {
+                            obj.remove("secret");
+                            obj.remove("secretStorageNote");
+                        }
+                        c["secretRef"] = json!(reference);
+                        c["secretStorage"] = json!("vault");
+                    }
+                }
+                store.log_activity("network", &format!(
+                    "已把 {} 條連線共享密鑰遷移進加密憑證庫，data.json 明文已清除", refs.len()));
+                let save_ok = store.try_save().is_ok();
+                // 強制 compaction：截斷含舊明文的 journal 歷史行
+                let purged = save_ok && store.try_compact().is_ok();
+                json!({"migrated": refs.len(), "pending": 0, "journalPurged": purged,
+                       "note": if purged { "明文已清除（含 journal 歷史行）" }
+                               else { "密鑰已進憑證庫、data.json 明文已清除，但 journal 截斷失敗，舊明文可能殘留在 data.journal.jsonl，請檢查磁碟後重啟再試" }})
+            }
+            Err(e) => {
+                // 失敗保留明文並誠實標示（只補標記，不動密鑰本身）
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                let mut changed = false;
+                for c in store.db.connections.iter_mut() {
+                    if c["secret"].as_str().map(|s| !s.is_empty()).unwrap_or(false)
+                        && c["secretStorage"].as_str() != Some("plaintext-pending-vault") {
+                        c["secretStorage"] = json!("plaintext-pending-vault");
+                        c["secretStorageNote"] = json!(format!(
+                            "共享密鑰暫以明文存於本機 data.json（{}）；建立/解鎖憑證庫後自動遷移加密。請保護資料目錄權限。", e));
+                        changed = true;
+                    }
+                }
+                if changed { store.save(); }
+                json!({"migrated": 0, "pending": pending.len(), "journalPurged": false,
+                       "note": format!("密鑰遷移未執行（{}），明文保留並已標示", e)})
+            }
+        }
+    }
+
     fn network_identity(&self) -> (String, String, String) {
         let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         if store.db.config.network_peer_id.is_empty() {
@@ -3667,16 +3846,34 @@ impl App {
 
     fn network_public(&self) -> Value {
         let (peer_id, owner, assistant) = self.network_identity();
+        // 先取 vault 狀態再握 store 鎖，避免與遷移路徑鎖順序相反
+        let vault_unlocked = self.vault.lock().unwrap_or_else(|e| e.into_inner()).is_some();
         let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let conns: Vec<Value> = store.db.connections.iter().map(|c| json!({
             "id": c["id"], "peerId": c["peerId"], "ownerName": c["ownerName"],
             "assistantName": c["assistantName"], "endpoint": c["endpoint"],
             "rule": c["rule"], "blocked": c["blocked"], "createdAt": c["createdAt"],
             "lastSeenAt": c["lastSeenAt"], "chatId": c["chatId"],
+            "secretStorage": c["secretStorage"].as_str().unwrap_or(
+                if c["secretRef"].as_str().map(|s| !s.is_empty()).unwrap_or(false) { "vault" }
+                else if c["secret"].as_str().map(|s| !s.is_empty()).unwrap_or(false) { "plaintext-pending-vault" }
+                else { "none" }),
+            "secretRef": c["secretRef"],
         })).collect();
+        let pending_plain = conns.iter()
+            .filter(|c| c["secretStorage"].as_str() == Some("plaintext-pending-vault")).count();
+        let secret_note = if pending_plain > 0 {
+            format!("注意：{} 條連線的共享密鑰暫以明文存於本機 data.json（憑證庫未建立/未解鎖），建立/解鎖憑證庫後會自動遷移加密；請保護資料目錄權限，疑似外洩請封鎖並重新連線換密鑰。", pending_plain)
+        } else if conns.is_empty() {
+            "連線共享密鑰會存入加密憑證庫（需先建立/解鎖憑證庫；未解鎖時暫以明文保存並標示，解鎖後自動遷移）。".to_string()
+        } else {
+            "連線共享密鑰已存入加密憑證庫，data.json 只留引用；憑證庫未解鎖時無法簽章/驗證訊息。疑似外洩請封鎖並重新連線換密鑰。".to_string()
+        };
         json!({"peerId": peer_id, "ownerName": owner, "assistantName": assistant,
                "endpoint": store.db.config.network_endpoint, "connections": conns,
-               "note": "本地優先直連（同區網/VPN 或可達位址），無雲端 relay；雙方離線或位址不可達時訊息送不到，不假裝跟雲端相同。注意：連線共享密鑰目前以明文存於本機 data.json（不在加密憑證庫內），請保護資料目錄權限；疑似外洩請封鎖並重新連線換密鑰。"})
+               "vaultExists": crate::v12::vault_exists(&self.home),
+               "vaultUnlocked": vault_unlocked,
+               "note": format!("本地優先直連（同區網/VPN 或可達位址），無雲端 relay；雙方離線或位址不可達時訊息送不到，不假裝跟雲端相同。{}", secret_note)})
     }
 
     fn network_create_invite(&self, endpoint: &str) -> Result<Value, String> {
@@ -3716,29 +3913,42 @@ impl App {
         let secret = crate::v11::random_hex(32)?;
         let hello = json!({"code": code, "peerId": peer_id, "ownerName": owner,
             "assistantName": assistant, "endpoint": my_endpoint, "secret": secret});
+        // 逾時 60s：對方 hello 處理含 vault 加密落盤（PBKDF2），慢機器需時間
         let (status, _h, body) = crate::v12::http_request_raw("POST",
             &format!("{}/api/network/hello", endpoint),
             &[("Content-Type".into(), "application/json".into())],
-            hello.to_string().as_bytes(), 10)
+            hello.to_string().as_bytes(), 60)
             .map_err(|e| format!("連不到對方助理（{}）：{}。確認雙方在同一區網/VPN、區網模式已開、位址正確。", endpoint, e))?;
         let resp: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
         if status != 200 || resp["ok"].as_bool() != Some(true) {
             return Err(resp["error"].as_str().unwrap_or("對方拒絕或邀請碼已失效").to_string());
         }
-        let conn = json!({
+        let mut conn = json!({
             "id": util::new_id("conn"), "peerId": invite["peerId"],
             "ownerName": invite["ownerName"], "assistantName": invite["assistantName"],
-            "endpoint": endpoint, "secret": secret, "rule": "ask", "blocked": false,
+            "endpoint": endpoint, "rule": "ask", "blocked": false,
             "createdAt": util::now_ms(), "lastSeenAt": util::now_ms(), "chatId": "",
         });
+        // v0.21：密鑰先進 vault 再落盤（vault 不可用才明文暫留+標示）
+        self.apply_network_secret_storage(&mut conn, &secret);
+        let replaced_ids: Vec<String> = {
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            store.db.connections.iter()
+                .filter(|c| c["peerId"] == conn["peerId"])
+                .filter_map(|c| c["id"].as_str().map(|s| s.to_string())).collect()
+        };
         let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         store.db.config.network_endpoint = my_endpoint;
         store.db.connections.retain(|c| c["peerId"] != conn["peerId"]);
         store.db.connections.push(conn.clone());
         store.log_activity("network", &format!("已與 {} 的助理連線", conn["ownerName"].as_str().unwrap_or("對方")));
         store.save();
+        drop(store);
+        // 被取代的舊連線密鑰條目一併清掉（vault 未解鎖時留待手動清）
+        for old_id in &replaced_ids { self.vault_remove_network_secret(old_id); }
         Ok(json!({"ok": true, "connection": {"id": conn["id"], "ownerName": conn["ownerName"],
-            "assistantName": conn["assistantName"], "rule": "ask"}}))
+            "assistantName": conn["assistantName"], "rule": "ask",
+            "secretStorage": conn["secretStorage"]}}))
     }
 
     /// 對方助理打來的 hello（免 token，靠一次性邀請碼驗證）
@@ -3772,26 +3982,43 @@ impl App {
             return Response::json(400, &json!({"ok": false, "error": "hello 欄位不合法"}));
         }
         let hash = crate::v09::sha256_hex(code.as_bytes());
-        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        if store.db.connections.iter().any(|c| c["peerId"].as_str() == Some(peer_id)) {
-            return Response::json(409, &json!({"ok": false,
-                "error": "此 peerId 已有連線；如需重新連線，請先在設定＞連線刪除舊連線"}));
-        }
+        // v0.21 兩階段：先唯讀驗證邀請碼（未授權者不能往 vault 塞條目），
+        // 密鑰進 vault 後再握鎖重新驗證+消耗邀請碼+落盤；第二階段失敗
+        // 清掉剛寫的 vault 條目，不留孤兒。
         let now = util::now_ms();
+        {
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            if store.db.connections.iter().any(|c| c["peerId"].as_str() == Some(peer_id)) {
+                return Response::json(409, &json!({"ok": false,
+                    "error": "此 peerId 已有連線；如需重新連線，請先在設定＞連線刪除舊連線"}));
+            }
+            let valid = store.db.network_invites.iter().any(|i|
+                i["codeHash"].as_str() == Some(hash.as_str())
+                && i["used"].as_bool() != Some(true)
+                && i["expiresAt"].as_i64().unwrap_or(0) > now);
+            if !valid {
+                return Response::json(403, &json!({"ok": false, "error": "邀請碼無效、已使用或已過期"}));
+            }
+        }
+        let mut conn = json!({
+            "id": util::new_id("conn"), "peerId": peer_id,
+            "ownerName": owner, "assistantName": assistant,
+            "endpoint": endpoint.trim_end_matches('/'),
+            "rule": "ask", "blocked": false, "createdAt": now, "lastSeenAt": now, "chatId": "",
+        });
+        self.apply_network_secret_storage(&mut conn, secret);
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let idx = store.db.network_invites.iter().position(|i|
             i["codeHash"].as_str() == Some(hash.as_str())
             && i["used"].as_bool() != Some(true)
             && i["expiresAt"].as_i64().unwrap_or(0) > now);
-        let Some(idx) = idx else {
+        if idx.is_none()
+            || store.db.connections.iter().any(|c| c["peerId"].as_str() == Some(peer_id)) {
+            drop(store);
+            self.vault_remove_network_secret(conn["id"].as_str().unwrap_or(""));
             return Response::json(403, &json!({"ok": false, "error": "邀請碼無效、已使用或已過期"}));
-        };
-        store.db.network_invites[idx]["used"] = json!(true);
-        let conn = json!({
-            "id": util::new_id("conn"), "peerId": peer_id,
-            "ownerName": owner, "assistantName": assistant,
-            "endpoint": endpoint.trim_end_matches('/'), "secret": secret,
-            "rule": "ask", "blocked": false, "createdAt": now, "lastSeenAt": now, "chatId": "",
-        });
+        }
+        store.db.network_invites[idx.unwrap()]["used"] = json!(true);
         store.db.connections.push(conn.clone());
         store.db.inbox.push(crate::store::InboxItem {
             id: util::new_id("inbox"),
@@ -3824,14 +4051,15 @@ impl App {
         let (peer_id, _o, _a) = self.network_identity();
         let ts = util::now_ms();
         let nonce = crate::v11::random_hex(8)?;
-        let sig = Self::network_sign(conn["secret"].as_str().unwrap_or(""), &peer_id, kind, ts, &nonce, text);
+        let signing_value = self.network_secret_for(&conn)?;
+        let sig = Self::network_sign(&signing_value, &peer_id, kind, ts, &nonce, text);
         let payload = json!({"fromPeerId": peer_id, "kind": kind, "text": text,
                              "ts": ts, "nonce": nonce, "sig": sig});
         let endpoint = conn["endpoint"].as_str().unwrap_or("").trim_end_matches('/');
         let (status, _h, body) = crate::v12::http_request_raw("POST",
             &format!("{}/api/network/message", endpoint),
             &[("Content-Type".into(), "application/json".into())],
-            payload.to_string().as_bytes(), 10)
+            payload.to_string().as_bytes(), 30)
             .map_err(|e| format!("送不到對方助理：{}（對方可能離線或位址不可達）", e))?;
         let resp: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
         if status != 200 || resp["ok"].as_bool() != Some(true) {
@@ -3860,16 +4088,29 @@ impl App {
         if (util::now_ms() - ts).abs() > 5 * 60 * 1000 {
             return Response::json(403, &json!({"ok": false, "error": "訊息時間戳過期（防重放）"}));
         }
-        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(conn) = store.db.connections.iter().find(|c| c["peerId"].as_str() == Some(from)).cloned() else {
-            return Response::json(403, &json!({"ok": false, "error": "未連線的助理"}));
+        // 先克隆連線、放掉 store 鎖再讀 vault 密鑰（鎖順序一致），
+        // 驗證通過後重新握鎖並確認連線仍存在。
+        let conn = {
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            match store.db.connections.iter().find(|c| c["peerId"].as_str() == Some(from)).cloned() {
+                Some(c) => c,
+                None => return Response::json(403, &json!({"ok": false, "error": "未連線的助理"})),
+            }
         };
         if conn["blocked"].as_bool() == Some(true) {
             return Response::json(403, &json!({"ok": false, "error": "已被封鎖"}));
         }
-        let expect = Self::network_sign(conn["secret"].as_str().unwrap_or(""), from, kind, ts, nonce, text);
+        let verify_value = match self.network_secret_for(&conn) {
+            Ok(v) => v,
+            Err(e) => return Response::json(503, &json!({"ok": false, "error": e})),
+        };
+        let expect = Self::network_sign(&verify_value, from, kind, ts, nonce, text);
         if !crate::v11::ct_eq(expect.as_bytes(), sig.as_bytes()) {
             return Response::json(403, &json!({"ok": false, "error": "簽章驗證失敗"}));
+        }
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        if !store.db.connections.iter().any(|c| c["peerId"].as_str() == Some(from)) {
+            return Response::json(403, &json!({"ok": false, "error": "未連線的助理"}));
         }
         // v0.20.1 nonce 已用集合（窗內持久化於連線）＋per-peer 速率限制
         let now = util::now_ms();
@@ -4572,12 +4813,21 @@ impl App {
                 } else { err("找不到連線") }
             }
             ("POST", ["api", "network", "disconnect"]) => {
-                let conn_id = body["connectionId"].as_str().unwrap_or("");
-                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
-                let before = store.db.connections.len();
-                store.db.connections.retain(|c| c["id"].as_str() != Some(conn_id));
-                store.save();
-                if store.db.connections.len() < before { ok(json!({"ok": true})) } else { err("找不到連線") }
+                let conn_id = body["connectionId"].as_str().unwrap_or("").to_string();
+                let removed = {
+                    let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                    let before = store.db.connections.len();
+                    store.db.connections.retain(|c| c["id"].as_str() != Some(conn_id.as_str()));
+                    store.save();
+                    store.db.connections.len() < before
+                };
+                if removed {
+                    // v0.21：同步清 vault 密鑰條目；vault 未解鎖時誠實標示未清
+                    let vault_removed = self.vault_remove_network_secret(&conn_id);
+                    ok(json!({"ok": true, "vaultEntryRemoved": vault_removed,
+                        "message": if vault_removed { "連線已刪除，憑證庫密鑰條目已清除" }
+                            else { "連線已刪除；憑證庫未解鎖，密鑰條目尚未清除，解鎖後請在憑證庫手動刪除 network- 開頭條目" }}))
+                } else { err("找不到連線") }
             }
             ("POST", ["api", "network", "identity"]) => {
                 let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
@@ -5726,6 +5976,22 @@ impl App {
                 let content = body["content"].as_str().unwrap_or("");
                 let pass = body["passphrase"].as_str().unwrap_or("");
                 match self.import_any(content, pass) {
+                    Ok(v) => ok(v),
+                    Err(e) => err(&e),
+                }
+            }
+            // v0.21 備份還原引導：狀態總覽 / 預覽 / 演練（後兩者不修改資料）
+            ("GET", ["api", "backup", "status"]) => ok(self.backup_status()),
+            ("POST", ["api", "backup", "preview"]) => {
+                match self.backup_preview(body["content"].as_str().unwrap_or(""),
+                                          body["passphrase"].as_str().unwrap_or("")) {
+                    Ok(v) => ok(v),
+                    Err(e) => err(&e),
+                }
+            }
+            ("POST", ["api", "backup", "dry-run"]) => {
+                match self.backup_dry_run(body["content"].as_str().unwrap_or(""),
+                                          body["passphrase"].as_str().unwrap_or("")) {
                     Ok(v) => ok(v),
                     Err(e) => err(&e),
                 }
@@ -8315,6 +8581,27 @@ impl App {
         if let Some(conns) = db_value.get_mut("connectors") {
             *conns = mask_value(conns);
         }
+        // v0.21：備份不含 Network 共享密鑰明文（加密備份也一樣剝除，
+        // 避免備份檔成為密鑰外洩面）。只留 secretRef/secretStorage：
+        // 同機還原且 vault 條目還在→連線可續用；換機/條目遺失→需重新配對。
+        let mut stripped_network = 0usize;
+        if let Some(list) = db_value.get_mut("connections").and_then(|v| v.as_array_mut()) {
+            for c in list.iter_mut() {
+                if let Some(obj) = c.as_object_mut() {
+                    if obj.remove("secret").is_some() {
+                        stripped_network += 1;
+                        // 剝除後若無 vault 引用，還原端誠實標 none（需重新配對）
+                        if !obj.get("secretRef").and_then(|v| v.as_str())
+                            .map(|x| !x.is_empty()).unwrap_or(false) {
+                            obj.insert("secretStorage".into(), json!("none"));
+                        }
+                    }
+                    obj.remove("secretStorageNote");
+                    obj.remove("usedNonces");
+                    obj.remove("recentMsgTs");
+                }
+            }
+        }
         drop(store);
         // v0.13 備份前 checkpoint 所有 .db（databases + space data.db），單檔一致
         crate::v13::checkpoint_all(&self.home);
@@ -8348,6 +8635,7 @@ impl App {
                     .unwrap_or(json!({})),
                 "note": "desktop 設定匯入會寫回 desktop.json，但不會自動同步 OS 開機啟動註冊；換機後請在 設定＞一般 重新切換開機啟動。",
             },
+            "networkNote": format!("Network 連線共享密鑰不入備份（本次剝除 {} 筆明文欄位；vault 條目本身也不在備份內）。同機還原且憑證庫條目還在時連線可續用；換機或條目遺失需刪除連線重新配對。", stripped_network),
             "mcp": self.mcp.list_json(),
             "mcpNote": "MCP 設定為遮罩版，密鑰未匯出；匯入不會還原 mcp.json，請在新機器重新填寫或用 $VAR 引用。",
             "browser": {
@@ -8365,20 +8653,167 @@ impl App {
     /// db/記憶/browser/desktop/workspace 檔案。回傳還原摘要。
     /// 匯入入口：加密備份先解密驗證（錯密碼整包拒絕、不動現況），明文走原路徑
     pub fn import_any(&self, content: &str, passphrase: &str) -> Result<Value, String> {
+        let (plain, encrypted) = Self::decrypt_backup_if_needed(content, passphrase)?;
+        let mut v = self.import_json(&plain)?;
+        if encrypted { v["decrypted"] = json!(true); }
+        Ok(v)
+    }
+
+    fn decrypt_backup_if_needed(content: &str, passphrase: &str)
+        -> Result<(String, bool), String> {
         if crate::v11::is_encrypted_backup(content) {
             if passphrase.is_empty() {
                 return Err("這是加密備份，還原需要輸入建立時密碼".into());
             }
-            let plain = crate::v11::decrypt_backup(content, passphrase)?;
-            let mut v = self.import_json(&plain)?;
-            v["decrypted"] = json!(true);
-            Ok(v)
+            Ok((crate::v11::decrypt_backup(content, passphrase)?, true))
         } else {
-            self.import_json(content)
+            Ok((content.to_string(), false))
         }
     }
 
-    pub fn import_json(&self, content: &str) -> Result<Value, String> {
+    /// v0.21 還原預覽：解密（若加密）+ 完整性驗證 + 內容摘要，
+    /// 不修改任何現況。供 UI 引導流程第一步（看清要還原什麼）。
+    pub fn backup_preview(&self, content: &str, passphrase: &str) -> Result<Value, String> {
+        let (plain, encrypted) = Self::decrypt_backup_if_needed(content, passphrase)?;
+        let checked = Self::validate_backup(&plain)?;
+        Ok(self.backup_summary(&checked, encrypted, false))
+    }
+
+    /// v0.21 還原演練（dry-run）：完整驗證 + 模擬還原計畫
+    /// （會覆寫哪些檔、本機獨有保留多少、警告清單），不寫入任何資料。
+    /// 引導流程：preview → dry-run → 使用者確認 → /api/import。
+    pub fn backup_dry_run(&self, content: &str, passphrase: &str) -> Result<Value, String> {
+        let (plain, encrypted) = Self::decrypt_backup_if_needed(content, passphrase)?;
+        let checked = Self::validate_backup(&plain)?;
+        Ok(self.backup_summary(&checked, encrypted, true))
+    }
+
+    fn backup_summary(&self, checked: &ValidatedBackup, encrypted: bool, dry_run: bool) -> Value {
+        let v = &checked.value;
+        let count = |key: &str| v["db"][key].as_array().map(|a| a.len()).unwrap_or(0);
+        let conns = v["db"]["connections"].as_array().cloned().unwrap_or_default();
+        let legacy_plain = conns.iter()
+            .filter(|c| c["secret"].as_str().map(|s| !s.is_empty()).unwrap_or(false)).count();
+        let with_ref = conns.iter()
+            .filter(|c| c["secretRef"].as_str().map(|s| !s.is_empty()).unwrap_or(false)).count();
+        let mut warnings: Vec<String> = Vec::new();
+        if !checked.has_workspace {
+            warnings.push("舊版備份不含 workspace：只還原 db/記憶/設定，交付物檔案未還原".into());
+        }
+        if legacy_plain > 0 {
+            warnings.push(format!(
+                "備份含 {} 筆舊版 Network 明文密鑰：還原後會嘗試遷移進憑證庫（未解鎖時標示待遷移）；此備份檔本身請妥善保管或刪除", legacy_plain));
+        }
+        if with_ref > 0 {
+            warnings.push(format!(
+                "{} 筆 Network 連線只帶 vault 引用：同機且憑證庫條目還在可續用，換機需重新配對", with_ref));
+        }
+        warnings.push("MCP/connector 密鑰為遮罩版，不還原；換機需重新填寫或用 $VAR/vault 引用".into());
+        warnings.push("desktop 開機啟動註冊不自動同步，還原後請在設定＞一般重新切換".into());
+        // 模擬覆寫計畫（dry-run 與 preview 共用；只 stat 不寫入）
+        let mut overwrite: Vec<String> = Vec::new();
+        let mut fresh = 0usize;
+        for (rel, _) in &checked.files {
+            if self.home.join(rel).exists() { overwrite.push(rel.clone()); } else { fresh += 1; }
+        }
+        let local_only = collect_backup_files(&self.home).iter()
+            .filter(|rel| !checked.files.iter().any(|(r, _)| r == *rel)).count();
+        json!({
+            "ok": true, "dryRun": dry_run, "willModify": false,
+            "encrypted": encrypted,
+            "appVersion": v["version"], "exportedAt": v["exportedAt"],
+            "hasWorkspace": checked.has_workspace,
+            "counts": {
+                "chats": count("chats"), "goals": count("goals"),
+                "tracking": count("tracking"), "schedules": count("schedules"),
+                "feed": count("feed"), "ideas": count("ideas"),
+                "inbox": count("inbox"), "connections": conns.len(),
+                "memoryFiles": v["memory"].as_object().map(|o| o.len()).unwrap_or(0),
+            },
+            "workspace": {
+                "fileCount": checked.files.len(),
+                "totalBytes": checked.files.iter().map(|(_, d)| d.len()).sum::<usize>(),
+                "wouldOverwrite": overwrite.len(),
+                "wouldCreate": fresh,
+                "localOnlyKept": local_only,
+                "overwriteSample": overwrite.iter().take(20).collect::<Vec<_>>(),
+            },
+            "network": {"connections": conns.len(), "withVaultRef": with_ref,
+                        "legacyPlaintext": legacy_plain},
+            "checks": [
+                {"name": "格式", "ok": true, "detail": "Meowse 備份格式正確"},
+                {"name": "完整性", "ok": true,
+                 "detail": if checked.has_workspace {
+                     "workspace 逐檔 size/checksum 與整體 checksum 驗證通過"
+                 } else { "無 workspace 段，跳過檔案完整性驗證（舊版備份）" }},
+                {"name": "db 可解析", "ok": true, "detail": "db 結構可還原"},
+                {"name": "密鑰", "ok": legacy_plain == 0,
+                 "detail": if legacy_plain == 0 { "備份不含 Network 明文密鑰" }
+                           else { "備份含舊版明文密鑰，見警告" }},
+            ],
+            "warnings": warnings,
+            "nextStep": if dry_run {
+                "演練通過且未修改任何資料；確認後呼叫 POST /api/import 正式還原（還原前會自動備份現況）"
+            } else {
+                "預覽完成且未修改任何資料；建議先 POST /api/backup/dry-run 演練，再正式還原"
+            },
+        })
+    }
+
+    /// v0.21 備份狀態總覽（引導 UI 用）：自動備份設定/上次結果、
+    /// backups/ 現有備份清單、vault 與 Network 密鑰存放狀態。
+    pub fn backup_status(&self) -> Value {
+        let settings = crate::v11::load_v11_settings(&self.home);
+        let mut files: Vec<Value> = Vec::new();
+        if let Ok(rd) = fs::read_dir(self.home.join("backups")) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if name.ends_with(".json") {
+                    let meta = e.metadata().ok();
+                    files.push(json!({"name": name,
+                        "bytes": meta.as_ref().map(|m| m.len()).unwrap_or(0)}));
+                }
+            }
+        }
+        files.sort_by(|a, b| b["name"].as_str().cmp(&a["name"].as_str()));
+        let (conn_total, conn_vault, conn_plain) = {
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let total = store.db.connections.len();
+            let plain = store.db.connections.iter()
+                .filter(|c| c["secret"].as_str().map(|s| !s.is_empty()).unwrap_or(false)).count();
+            let vaulted = store.db.connections.iter()
+                .filter(|c| c["secretRef"].as_str().map(|s| !s.is_empty()).unwrap_or(false)).count();
+            (total, vaulted, plain)
+        };
+        json!({
+            "ok": true,
+            "autoBackup": {
+                "enabled": settings.backup.auto_enabled,
+                "intervalHours": settings.backup.interval_hours,
+                "keep": settings.backup.keep,
+                "lastAutoAt": settings.backup.last_auto_at,
+                "lastStatus": settings.backup.last_status,
+                "passphraseSet": self.backup_passphrase.lock()
+                    .unwrap_or_else(|e| e.into_inner()).is_some(),
+                "note": "自動備份密碼只存記憶體，重啟後需重新輸入；備份寫入 backups/ 且為加密格式",
+            },
+            "backupFiles": files,
+            "vault": {"exists": crate::v12::vault_exists(&self.home),
+                      "unlocked": self.vault.lock().unwrap_or_else(|e| e.into_inner()).is_some()},
+            "networkSecrets": {"connections": conn_total, "inVault": conn_vault,
+                               "plaintextPending": conn_plain},
+            "guide": [
+                "匯出：POST /api/export（帶 passphrase=加密備份；不含 Network/MCP 明文密鑰）",
+                "還原預覽：POST /api/backup/preview（只看摘要，不修改）",
+                "還原演練：POST /api/backup/dry-run（完整驗證+覆寫計畫，不修改）",
+                "正式還原：POST /api/import（還原前自動備份現況為 backup-before-import-*.json）",
+            ],
+        })
+    }
+
+    /// 備份完整驗證（preview/dry-run/import 共用）：格式、workspace
+    /// 逐檔 size/checksum、整體 checksum、db 可解析。不合格整包拒絕。
+    fn validate_backup(content: &str) -> Result<ValidatedBackup, String> {
         let v: Value = serde_json::from_str(content).map_err(|e| format!("備份檔解析失敗：{}", e))?;
         if v["app"].as_str() != Some("meowse") {
             return Err("這不是 Meowse 備份檔".into());
@@ -8416,6 +8851,17 @@ impl App {
                 return Err("備份完整性驗證失敗：整體 checksum 不符，未還原".into());
             }
         }
+        // db 必須可解析才算驗證通過（preview/dry-run 也擋壞 db）
+        let _: Db = serde_json::from_value(v["db"].clone())
+            .map_err(|e| format!("備份 db 結構損壞，未還原：{}", e))?;
+        Ok(ValidatedBackup { value: v, files: verified, has_workspace })
+    }
+
+    pub fn import_json(&self, content: &str) -> Result<Value, String> {
+        let checked = Self::validate_backup(content)?;
+        let v = checked.value;
+        let verified = checked.files;
+        let has_workspace = checked.has_workspace;
         let db: Db = serde_json::from_value(v["db"].clone()).map_err(|e| e.to_string())?;
         // ---- 覆蓋前備份現況（衝突策略：同路徑覆蓋、本機多餘檔案保留）----
         let backup = self.export_json()?;
@@ -8482,15 +8928,60 @@ impl App {
                 "匯入還原完成：workspace 檔案 {} 個（現況已備份 {}）", restored, backup_name));
             store.save();
         }
+        // v0.21 還原後 Network 密鑰狀態：舊備份明文→嘗試遷移進 vault；
+        // secretRef 指向不存在條目（vault 已解鎖可查）→標 vault-entry-missing
+        let migration = self.migrate_network_secrets();
+        {
+            // 先收引用（store 鎖）再查 vault，避免鎖順序相反
+            let refs: Vec<(String, String)> = {
+                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                store.db.connections.iter().filter_map(|c| {
+                    let reference = c["secretRef"].as_str().filter(|x| !x.is_empty())?;
+                    if c["secret"].as_str().map(|x| !x.is_empty()).unwrap_or(false) {
+                        return None;
+                    }
+                    Some((c["id"].as_str().unwrap_or("").to_string(),
+                          reference.strip_prefix("vault:").unwrap_or(reference).to_string()))
+                }).collect()
+            };
+            let missing: Vec<String> = {
+                let vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+                match vault.as_ref() {
+                    Some((_, data)) => refs.into_iter()
+                        .filter(|(_, name)| data.get(name).is_none())
+                        .map(|(id, _)| id).collect(),
+                    None => Vec::new(),
+                }
+            };
+            if !missing.is_empty() {
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                for c in store.db.connections.iter_mut() {
+                    if missing.iter().any(|id| c["id"].as_str() == Some(id.as_str())) {
+                        c["secretStorage"] = json!("vault-entry-missing");
+                        c["secretStorageNote"] = json!(
+                            "還原後憑證庫缺少此連線密鑰條目（換機或條目已刪），請刪除連線重新配對");
+                    }
+                }
+                store.save();
+            }
+        }
         Ok(json!({"ok": true, "restoredFiles": restored,
                   "hasWorkspace": has_workspace,
                   "backupBeforeImport": backup_name,
+                  "networkSecretMigration": migration,
                   "note": if has_workspace {
                       "已還原 db/記憶/workspace/skills/desktop 設定；同路徑已覆蓋、本機多餘檔案保留；MCP 密鑰未還原（遮罩版），開機啟動需在 Settings 重新切換。"
                   } else {
                       "舊版備份不含 workspace：只還原 db/記憶/設定，交付物檔案未還原。"
                   }}))
     }
+}
+
+/// 已通過完整驗證的備份（preview/dry-run/import 共用）
+struct ValidatedBackup {
+    value: Value,
+    files: Vec<(String, Vec<u8>)>,
+    has_workspace: bool,
 }
 
 /// 備份收集根目錄（相對 home）；memory/ 全檔、skills 全檔、workspace 五區
@@ -10397,6 +10888,9 @@ impl App {
                 }
             }
         }
+        // v0.21：啟動遷移舊明文 Network 密鑰（keychain 自動解鎖成功才
+        // 真遷移；否則只標 pending，解鎖 vault 時再遷移）
+        let _ = self.migrate_network_secrets();
         self.telegram_ensure_thread();
     }
 
@@ -10445,13 +10939,20 @@ impl App {
             out
         };
         for name in &names {
-            let permission = {
+            // v0.21：Network 連線密鑰（kind=network）只供內部簽章，
+            // 禁止經 vault: 引用展開給 MCP/agent（即使知道條目名）
+            let (permission, is_network) = {
                 let vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
                 match vault.as_ref() {
-                    Some((_, data)) => data.get(name).map(|e| e.permission.clone()),
-                    None => None,
+                    Some((_, data)) => (data.get(name).map(|e| e.permission.clone()),
+                        data.get(name).map(|e| e.kind.as_str()) == Some("network")),
+                    None => (None, false),
                 }
             };
+            if is_network {
+                return Err(format!(
+                    "條目「{}」是 Network 連線密鑰，只供內部簽章，不可引用展開", name));
+            }
             match permission.as_deref() {
                 Some("ask") => {
                     let scope = format!("vault:{}", name);
@@ -11096,7 +11597,9 @@ impl App {
                 match crate::v12::vault_create(&self.home, pass) {
                     Ok(data) => {
                         *self.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some((pass.to_string(), data));
-                        ok(json!({"ok": true, "message": "憑證庫已建立並解鎖。主密碼遺失無法還原，請妥善保管。"}))
+                        let migration = self.migrate_network_secrets();
+                        ok(json!({"ok": true, "networkSecretMigration": migration,
+                            "message": "憑證庫已建立並解鎖。主密碼遺失無法還原，請妥善保管。"}))
                     }
                     Err(e) => err(&e),
                 }
@@ -11107,7 +11610,9 @@ impl App {
                     Ok(data) => {
                         *self.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some((pass.to_string(), data));
                         *self.idle_locked.lock().unwrap_or_else(|e| e.into_inner()) = false;
-                        ok(json!({"ok": true, "message": "憑證庫已解鎖"}))
+                        let migration = self.migrate_network_secrets();
+                        ok(json!({"ok": true, "networkSecretMigration": migration,
+                            "message": "憑證庫已解鎖"}))
                     }
                     Err(e) => err(&e),
                 }
@@ -11145,6 +11650,12 @@ impl App {
             }
             ("DELETE", ["api", "v12", "vault", "entries", name]) => {
                 let mut vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+                // v0.21：Network 連線密鑰條目不可在此單獨刪（會讓連線失效
+                // 且對方不知情）；請到設定＞連線刪除連線，條目會同步清。
+                if vault.as_ref().and_then(|(_, d)| d.get(name))
+                    .map(|e| e.kind.as_str()) == Some("network") {
+                    return Some(err("這是 Network 連線密鑰條目，請到設定＞連線刪除該連線（條目會同步清除）"));
+                }
                 match vault.as_mut() {
                     Some((pass, data)) => {
                         if data.remove(name) {
@@ -11212,7 +11723,9 @@ impl App {
                         *self.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some((pass.to_string(), data));
                         *self.idle_locked.lock().unwrap_or_else(|e| e.into_inner()) = false;
                         *self.last_activity_at.lock().unwrap_or_else(|e| e.into_inner()) = util::now_ms();
-                        ok(json!({"ok": true, "message": "已解鎖"}))
+                        let migration = self.migrate_network_secrets();
+                        ok(json!({"ok": true, "networkSecretMigration": migration,
+                            "message": "已解鎖"}))
                     }
                     Err(e) => err(&e),
                 }
@@ -12828,7 +13341,12 @@ impl App {
             "message": "設定同步包已產生（外觀/身分/Feed/主動性/通知/瀏覽器權限/模型等；不含憑證、token、Network 身分與機器專屬路徑）"}))
     }
 
-    fn settings_import(&self, package: &Value, sections: &[String]) -> Result<Value, String> {
+    /// v0.21 設定匯入逐區段：sections=None（請求未帶欄位）= 全部套用
+    /// （舊版相容）；Some([]) = 明確不套用任何段（UI 全不勾選時不再
+    /// 誤變成全部匯入）；Some([...]) = 只套用所列段，未知段名直接 Err
+    /// 不靜默忽略。回傳 applied/skipped 供 UI 逐段呈現結果。
+    fn settings_import(&self, package: &Value, sections: Option<&[String]>)
+        -> Result<Value, String> {
         if package["kind"].as_str() != Some("meowse-settings") {
             return Err("不是 Meowse 設定同步包（kind 應為 meowse-settings）".into());
         }
@@ -12836,8 +13354,21 @@ impl App {
         // v0.20.1 段名統一：canonical = 匯出段名
         // appearance/identity/feed/proactive/notifications/models/locale/permissions；
         // 舊包 browser/model 視為 permissions/models+locale 的別名相容。
-        let want = |names: &[&str]| sections.is_empty()
-            || sections.iter().any(|s| names.contains(&s.as_str()));
+        const KNOWN: [&str; 10] = ["appearance", "identity", "feed", "proactive",
+            "notifications", "models", "locale", "permissions", "browser", "model"];
+        if let Some(list) = sections {
+            let unknown: Vec<&str> = list.iter().map(|s| s.as_str())
+                .filter(|s| !KNOWN.contains(s)).collect();
+            if !unknown.is_empty() {
+                return Err(format!("未知設定區段「{}」（可用：{}）",
+                    unknown.join("、"),
+                    "appearance/identity/feed/proactive/notifications/models/locale/permissions"));
+            }
+        }
+        let want = |names: &[&str]| match sections {
+            None => true,
+            Some(list) => list.iter().any(|s| names.contains(&s.as_str())),
+        };
         let secs = &package["sections"];
         let has = |name: &str| secs[name].is_object();
         let mut applied: Vec<String> = Vec::new();
@@ -12928,12 +13459,23 @@ impl App {
             if let Some(v) = s["localApproval"].as_bool() { cfg.local_approval = v; }
             applied.push("permissions".into());
         }
-        store.log_activity("settings", &format!("匯入設定同步包（{}）", applied.join("、")));
+        // 逐區段結果：請求了但包內沒有/未請求的段都列 skipped，UI 可逐段呈現
+        let canonical = ["appearance", "identity", "feed", "proactive",
+            "notifications", "models", "locale", "permissions"];
+        let skipped: Vec<&str> = canonical.iter().copied()
+            .filter(|name| !applied.iter().any(|a| a == name)).collect();
+        store.log_activity("settings", &format!("匯入設定同步包（{}）",
+            if applied.is_empty() { "未套用任何區段".to_string() } else { applied.join("、") }));
         store.save();
         drop(store);
         self.broadcast("*", json!({"type": "config"}));
-        Ok(json!({"ok": true, "appliedSections": applied,
-            "message": "設定已匯入並即時生效（模型/時區於下一回合對話套用）"}))
+        Ok(json!({"ok": true, "appliedSections": applied, "skippedSections": skipped,
+            "requestedSections": sections.map(|l| json!(l)).unwrap_or(json!(null)),
+            "message": if applied.is_empty() {
+                "未套用任何設定區段（sections 為空或包內無對應區段），現有設定未變更"
+            } else {
+                "設定已匯入並即時生效（模型/時區於下一回合對話套用）"
+            }}))
     }
 
     fn share_package_network(&self, conn_id: &str, package: &Value, label: &str)
@@ -13060,17 +13602,42 @@ impl App {
                 let pkg = &body["package"];
                 if pkg["kind"].as_str() != Some("meowse-settings") {
                     err("不是 Meowse 設定同步包")
+                } else if let Err(e) = crate::v20::package_scan_gate(pkg) {
+                    // 預覽也不回顯疑似密鑰內容
+                    err(&e)
                 } else {
+                    // v0.21 逐區段預覽：canonical 順序 + 標籤 + 欄位數，
+                    // UI 可逐段勾選後把 sections 陣列送 import；
+                    // sections/detail 維持舊形狀相容。
+                    let labels = [("appearance", "外觀"), ("identity", "身分"),
+                        ("feed", "Feed"), ("proactive", "主動性"),
+                        ("notifications", "通知"), ("models", "模型"),
+                        ("locale", "時區"), ("permissions", "權限")];
+                    let available: Vec<Value> = labels.iter().map(|(name, label)| {
+                        let present = pkg["sections"][name].is_object()
+                            || (*name == "models" && pkg["sections"]["model"].is_object())
+                            || (*name == "locale" && pkg["sections"]["model"].is_object())
+                            || (*name == "permissions" && (pkg["sections"]["browser"].is_object()
+                                || pkg["sections"]["model"].is_object()));
+                        json!({"name": name, "label": label, "present": present,
+                            "fieldCount": pkg["sections"][name].as_object()
+                                .map(|o| o.len()).unwrap_or(0)})
+                    }).collect();
                     let sections: Vec<String> = pkg["sections"].as_object()
                         .map(|o| o.keys().cloned().collect()).unwrap_or_default();
-                    ok(json!({"ok": true, "sections": sections, "detail": pkg["sections"]}))
+                    ok(json!({"ok": true, "sections": sections,
+                        "availableSections": available, "detail": pkg["sections"],
+                        "note": "匯入時 sections 帶所選區段陣列；空陣列=不套用任何段，不帶欄位=全部套用"}))
                 }
             }
             ("POST", ["api", "v20", "settings", "import"]) => {
-                let sections: Vec<String> = body["sections"].as_array()
-                    .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
-                    .unwrap_or_default();
-                wrap(self.settings_import(&body["package"], &sections))
+                // v0.21：區分「未帶 sections」（全部）與「sections: []」（不套用）
+                let sections: Option<Vec<String>> = body.get("sections").map(|v| {
+                    v.as_array().map(|a| a.iter()
+                        .filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                        .unwrap_or_default()
+                });
+                wrap(self.settings_import(&body["package"], sections.as_deref()))
             }
             ("POST", ["api", "v20", "share", "network"]) => wrap(
                 self.share_package_network(body["connectionId"].as_str().unwrap_or(""),

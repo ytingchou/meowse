@@ -1,32 +1,50 @@
 # Meowse（喵斯）
 
-**Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本地個人助理**：單一執行檔、Linux + Windows、免安裝、local-first、資料只存本機。名字 = Muse + meow。
+**企業內網 AI 助理：跑在你自己電腦上的個人助理，資料不出公司、模型可換、好用的範本可以分享給同事。**
 
-Meowse 把 Muse bot 的體驗（串流對話、結果優先 Steps、記憶、目標、排程、子代理、Feed/Ideas、成果庫、核准卡、精巧通知）搬到你自己的電腦上跑：UI、記憶、排程與權限由 Meowse 負責，模型推理與工具執行交給 Pi 正式 RPC 模式（`pi --mode rpc`）。不用雲端帳號、不用把資料交給第三方；公司內網、離線環境也能用（模型走你 Pi 既有設定，例如公司 LiteLLM）。
+Meowse 是單一執行檔（Linux + Windows、免安裝），把串流對話、記憶、目標、排程、子代理、Feed/Ideas、成果庫與核准卡搬到你自己的電腦上跑。底層 agent 是 [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 正式 RPC 模式（`pi --mode rpc`）：UI、記憶、排程與權限由 Meowse 負責，模型推理與工具執行交給 Pi。名字 = Muse + meow。目前版本：**v0.21.0**，更新重點見 [CHANGELOG.md](CHANGELOG.md)，詳細文件見 [README.zh-TW.md](README.zh-TW.md)。
 
-目前版本：**v0.20.1**。詳細版本紀錄與功能對照見 [README.zh-TW.md](README.zh-TW.md)。
+- **本地優先、資料不出公司**：對話、記憶、檔案與資料庫預設只存本機資料目錄，只綁 `127.0.0.1`；對外連線只有你自己設定開啟的項目（Pi 模型 provider、公司內 MCP、你開啟的瀏覽器頁面等，完整清單見下方常見問題）。公司內網、離線環境也能用。
+- **模型可換**：Meowse 不綁模型供應商，讀你 Pi 既有設定（例如公司 LiteLLM）的模型清單做 deep/fast 路由；換 provider 或模型不用換助理，記憶與排程都在。
+- **範本分享**：Space、Bot、排程與公司內連接器都能打包分享給同事——分享包不含認證與個人資料，匯出前自動掃描攔截密鑰，對方匯入先預覽、填自己的認證即可用。
+- **結果優先**：工具步驟摺疊成一行進度，完成直接給結果；只有真正需要你決策／核准時才跳「🙋 需要你幫忙」卡。
+
+> **誠實限制**：沒有雲端 relay，助理連線是本地直連（同區網／VPN 或彼此可達的位址），對方離線或不可達時訊息送不到；電腦關機時排程不會跑，開機後依規則補跑並提示。沒有平台推播與多裝置雲端同步（可用區網 PWA、ntfy、Telegram 等本地替代，見下方誠實標示）。
+
+## 同事試用包（第一次用從這裡開始）
+
+| 文件 | 給誰 | 內容 |
+|---|---|---|
+| [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) | 試用同事 | 一頁安裝說明：取得、第一次啟動、常見卡點白話排解 |
+| [docs/pilot-tasks.zh-TW.md](docs/pilot-tasks.zh-TW.md) | 試用同事 | 15 分鐘任務卡：照順序體驗對話、範本、排程與分享 |
+| [docs/pilot-feedback.zh-TW.md](docs/pilot-feedback.zh-TW.md) | 試用同事 | 試用回饋表：可用性評分與卡點記錄 |
+| [docs/pilot-host-guide.zh-TW.md](docs/pilot-host-guide.zh-TW.md) | 主持人 | 招募話術、陪跑流程與回饋彙整 |
 
 ## 截圖
 
-桌面對話：串流回覆、工具步驟摺疊、頭像下即時狀態列（截圖為示範資料）
+專案看板範本（Space 範本一鍵建立，示範資料）：拖曳卡片、負責人／標籤篩選、進度一目了然
 
-![桌面對話](docs/screenshots/v0.16-desktop-chat.svg)
+![專案看板範本](docs/screenshots/v0.20-template-project-board.svg)
 
-狀態面板：服務狀態、排程、Activity / Approvals / Identity
+分享與範本藝廊：6 個 Space 範本一鍵建立；分享包匯出前自動掃描攔截密鑰、匯入先預覽確認
 
-![狀態面板](docs/screenshots/v0.16-status-panel.svg)
+![分享與範本](docs/screenshots/v0.20-share-templates.svg)
 
-設定：外觀、用量與模型路由、主動與通知
+Bot／助理範本：晨報主編、會議祕書、專案推進者、研究助理一鍵套用，也可匯出自己的 Bot 範本給同事
 
-![設定](docs/screenshots/v0.16-settings.svg)
+![Bot 範本](docs/screenshots/v0.20-bot-schedule-templates.svg)
 
-Library 成果庫：Spaces、Documents、Databases
+Feed：依你的需求在背景寫的短帖，新帖靜靜出現、不打擾聊天
 
-![Library](docs/screenshots/v0.16-library.svg)
+![Feed](docs/screenshots/v0.19-feed.svg)
 
-手機版 Feed（底部五分頁）
+助理連線：本地直連（同區網／VPN）、無雲端 relay，分享規則預設「先問我」
 
-<img src="docs/screenshots/v0.16-mobile-feed.svg" width="360" alt="手機 Feed">
+![助理連線](docs/screenshots/v0.19-network.svg)
+
+手機版 Library（底部五分頁）：Space 記帳範例，資料存在該 Space 專屬的本地資料庫
+
+<img src="docs/screenshots/v0.19.2-library-mobile.svg" width="360" alt="手機版 Library">
 
 ## 功能亮點
 
@@ -184,7 +202,9 @@ Meowse 有單例鎖，同資料目錄只跑一個；第二個實例會提示既�
 
 ## 文件索引
 
+- [CHANGELOG.md](CHANGELOG.md) — 使用者版更新紀錄（v0.16 → v0.21.0 重點與升級注意）
 - [README.zh-TW.md](README.zh-TW.md) — 詳細文件：逐版功能紀錄、功能對照表、架構、資料目錄、誠實未驗證清單
+- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 同事試用一頁安裝說明（另有[任務卡](docs/pilot-tasks.zh-TW.md)、[回饋表](docs/pilot-feedback.zh-TW.md)、[主持人手冊](docs/pilot-host-guide.zh-TW.md)）
 - [docs/parity.zh-TW.md](docs/parity.zh-TW.md) — 與 Muse 功能對照盤點
 - [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) — UI/UX 對齊盤點
 - [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md) — 公司內 MCP 設定與權限模型

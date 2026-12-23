@@ -13,8 +13,8 @@
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="icon" type="image/png" href="/icon-192.png">
 <style>
-:root{--bg:#fff;--surface:#fff;--muted-bg:#f7f7f5;--hover:#f0f0ee;--text:#1a1a18;--muted:#6f6f6a;--border:#e6e6e1;--accent:#2563eb;--accent-soft:#eef3fe;--user-bubble:#f0f0ee;--danger:#c0392b;--ok:#1e7d46;--warn:#9a6a00;--radius:16px;--shadow:0 8px 32px rgba(0,0,0,.10)}
-html[data-theme="dark"]{--bg:#1c1c1a;--surface:#242422;--muted-bg:#232320;--hover:#2e2e2a;--text:#f2f2ee;--muted:#a3a39c;--border:#383833;--accent-soft:#26324d;--user-bubble:#33332f;--shadow:0 8px 32px rgba(0,0,0,.45)}
+:root{--bg:#fff;--surface:#fff;--muted-bg:#f7f7f5;--hover:#f0f0ee;--text:#1a1a18;--muted:#5c5c57;--border:#dcdcd4;--accent:#2563eb;--accent-text:#1d4ed8;--accent-soft:#eef3fe;--user-bubble:#f0f0ee;--danger:#c0392b;--ok:#1e7d46;--warn:#9a6a00;--radius:16px;--shadow:0 8px 32px rgba(0,0,0,.10)}
+html[data-theme="dark"]{--bg:#1c1c1a;--surface:#242422;--muted-bg:#232320;--hover:#2e2e2a;--text:#f2f2ee;--muted:#b5b5ad;--border:#45453f;--accent-text:#8ab4f8;--warn:#e0a800;--ok:#4caf7d;--danger:#e5736a;--accent-soft:#26324d;--user-bubble:#33332f;--shadow:0 8px 32px rgba(0,0,0,.45)}
 *{box-sizing:border-box}html,body{height:100%}
 body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--text);font-size:15px;line-height:1.55}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border-radius:10px}
@@ -30,9 +30,10 @@ button:hover{background:var(--hover)}button:focus-visible,input:focus-visible,te
 .letter-card h3{font-size:16px;margin:18px 0 6px}
 .widget-frame{width:100%;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
 .map-svg{width:100%;height:220px;border:1px solid var(--border);border-radius:12px;background:var(--muted-bg)}
-.doc-icon{width:44px;height:44px;flex:0 0 44px;border:1px solid var(--border);border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:var(--accent);background:var(--accent-soft)}
+.doc-icon{width:44px;height:44px;flex:0 0 44px;border:1px solid var(--border);border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:var(--accent-text);background:var(--accent-soft)}
 input,textarea,select{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:8px 11px}
-a{color:var(--accent)} .muted{color:var(--muted);font-size:13px}.small{font-size:13px}
+input,select{min-height:40px}
+a{color:var(--accent-text)} .muted{color:var(--muted);font-size:13px}.small{font-size:13px}
 #app{display:flex;height:100dvh;overflow:hidden}
 /* ---- left icon rail ---- */
 #rail{width:60px;flex:0 0 60px;border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:2px;background:var(--bg);z-index:30}
@@ -55,11 +56,11 @@ a{color:var(--accent)} .muted{color:var(--muted);font-size:13px}.small{font-size
 .panel-search input{width:100%;border-radius:999px;background:var(--surface)}
 .panel-head{display:flex;align-items:center;justify-content:space-between;padding:2px 14px 6px;color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.04em}
 #chatList{flex:1;overflow-y:auto;padding:0 8px 12px}
-.chat-item{display:flex;align-items:center;gap:8px;padding:8px 9px;border-radius:10px;cursor:pointer;position:relative}
+.chat-item{display:flex;align-items:center;gap:8px;padding:8px 9px;min-height:42px;border-radius:10px;cursor:pointer;position:relative}
 .chat-item:hover{background:var(--hover)} .chat-item.active{background:var(--hover)}
 .chat-item .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
 .chat-item .dot{width:7px;height:7px;border-radius:50%;background:var(--accent);flex:0 0 7px}
-.chat-item .menu-btn{opacity:0;padding:2px 6px;color:var(--muted)} .chat-item:hover .menu-btn{opacity:1}
+.chat-item .menu-btn{opacity:0;padding:2px 6px;color:var(--muted);min-width:36px;min-height:36px} .chat-item:hover .menu-btn{opacity:1}
 /* ---- main ---- */
 #main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
 .view{display:none;flex:1;min-height:0;flex-direction:column}
@@ -68,17 +69,17 @@ a{color:var(--accent)} .muted{color:var(--muted);font-size:13px}.small{font-size
 .page-inner{max-width:760px;margin:0 auto}
 .page h1{font-size:26px;margin:0 0 4px;font-weight:650}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px;margin:12px 0}
-.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);background:var(--surface);padding:7px 14px;border-radius:999px;font-size:14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--border);background:var(--surface);padding:7px 14px;border-radius:999px;font-size:14px;min-height:40px}
 .btn:hover{background:var(--hover)} .btn.primary{background:var(--text);color:var(--bg);border-color:var(--text)}
 .btn.primary:hover{opacity:.88;background:var(--text)} .btn.danger{color:var(--danger)}
 .btn:disabled{opacity:.5;cursor:default}
-.chip{display:inline-flex;align-items:center;gap:6px;border:1.5px dotted var(--muted);border-radius:999px;padding:6px 14px;margin:4px 6px 4px 0;background:var(--surface)}
-.chip:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1.5px dotted var(--muted);border-radius:999px;padding:6px 14px;min-height:40px;margin:4px 6px 4px 0;background:var(--surface)}
+.chip:hover{border-color:var(--accent);color:var(--accent-text);background:var(--accent-soft)}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1;min-width:0}
 .seg{display:inline-flex;background:var(--muted-bg);border:1px solid var(--border);border-radius:999px;padding:3px}
-.seg button{padding:4px 14px;border-radius:999px;color:var(--muted);font-size:13.5px}
+.seg button{padding:6px 14px;min-height:38px;border-radius:999px;color:var(--muted);font-size:13.5px}
 .seg button.active{background:var(--surface);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.08)}
-.pill{font-size:11.5px;border:1px solid var(--border);border-radius:999px;padding:1px 8px;color:var(--muted)}
+.pill{font-size:11.5px;border:1px solid var(--border);border-radius:999px;padding:1px 8px;color:var(--muted);white-space:nowrap}
 .pill.ok{color:var(--ok);border-color:var(--ok)} .pill.warn{color:var(--warn);border-color:var(--warn)} .pill.bad{color:var(--danger);border-color:var(--danger)}
 .empty,.lib-empty{border:1.5px dashed var(--border);border-radius:16px;padding:40px 20px;text-align:center;color:var(--muted);margin-top:16px}
 .empty strong,.lib-empty strong{display:block;color:var(--text);font-size:15.5px;margin-bottom:6px}
@@ -126,7 +127,7 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 #messages{flex:1;overflow-y:auto;padding:14px 18px 10px}
 .msg-wrap{max-width:760px;margin:0 auto}
 .msg{display:flex;gap:10px;margin:16px 0;position:relative;content-visibility:auto;contain-intrinsic-size:auto 120px}
-.cite{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 4px;margin:0 1px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:11px;font-weight:650;vertical-align:super;line-height:1}
+.cite{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 4px;margin:0 1px;border-radius:999px;background:var(--accent-soft);color:var(--accent-text);font-size:11px;font-weight:650;vertical-align:super;line-height:1}
 .cite:hover{background:var(--accent);color:#fff}
 .sources{margin-top:8px}
 .sources-panel{border:1px solid var(--border);border-radius:12px;padding:10px 13px;margin-top:8px;background:var(--muted-bg)}
@@ -155,7 +156,7 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 .code-head button:hover{background:var(--hover);color:var(--text)}
 .long-msg{position:relative}
 .long-msg.collapsed .body{max-height:300px;overflow:hidden;-webkit-mask-image:linear-gradient(#000 72%,transparent);mask-image:linear-gradient(#000 72%,transparent)}
-.long-toggle{color:var(--accent);font-size:13px;padding:4px 2px}
+.long-toggle{color:var(--accent-text);font-size:13px;padding:4px 2px}
 .date-sep{text-align:center;color:var(--muted);font-size:12px;margin:18px 0 6px}
 .date-sep span{background:var(--muted-bg);border-radius:999px;padding:3px 12px}
 #jumpBottom{position:sticky;bottom:12px;left:50%;transform:translateX(-50%);z-index:5;display:none;
@@ -171,7 +172,7 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 .msg-meta{color:var(--muted);font-size:11.5px;margin-top:4px}
 .msg-actions{display:flex;gap:2px;opacity:0;transition:opacity .15s;margin-top:2px}
 .msg:hover .msg-actions,.msg:focus-within .msg-actions{opacity:1}
-.msg-actions button{padding:3px 8px;color:var(--muted);font-size:12.5px;border-radius:8px}
+.msg-actions button{padding:6px 10px;min-height:36px;color:var(--muted);font-size:12.5px;border-radius:8px}
 .reactions{display:flex;gap:4px;margin-top:4px}
 .reactions span{border:1px solid var(--border);border-radius:999px;padding:0 8px;font-size:13px;background:var(--surface)}
 /* v0.18 結果優先：不呈現工具步驟/thinking，只顯示處理中活動指示 */
@@ -200,7 +201,7 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 #composer:focus-within{border-color:var(--muted)}
 #input{flex:1;border:0;resize:none;max-height:180px;padding:7px 2px;background:transparent;line-height:1.5}
 #input:focus{outline:none}
-.icon-btn{width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--muted);flex:0 0 36px}
+.icon-btn{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--muted);flex:0 0 40px}
 .icon-btn svg{width:19px;height:19px}
 #sendBtn{background:var(--text);color:var(--bg)} #sendBtn:hover{opacity:.88;background:var(--text)}
 #sendBtn:disabled{opacity:.35}
@@ -212,7 +213,7 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 #statusPanel.open{display:flex}
 .sp-head{display:flex;align-items:center;gap:10px;padding:14px 16px 8px}
 .sp-tabs{display:flex;gap:4px;padding:0 12px;border-bottom:1px solid var(--border)}
-.sp-tabs button{padding:8px 12px;color:var(--muted);border-radius:10px 10px 0 0;font-size:14px}
+.sp-tabs button{padding:8px 12px;min-height:40px;color:var(--muted);border-radius:10px 10px 0 0;font-size:14px}
 .sp-tabs button.active{color:var(--text);box-shadow:inset 0 -2px 0 var(--text)}
 .sp-body{flex:1;overflow-y:auto;padding:14px 16px 30px}
 .sp-body h4{margin:16px 0 8px;font-size:13px;color:var(--muted);letter-spacing:.03em}
@@ -226,27 +227,28 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 #settingsDialog{max-width:920px;height:min(720px,90dvh);padding:0;display:flex;overflow:hidden}
 #setNav{width:208px;flex:0 0 208px;border-right:1px solid var(--border);padding:18px 10px;background:var(--muted-bg);overflow-y:auto}
 #setNav h2{font-size:17px;margin:2px 10px 14px}
-#setNav button{display:flex;width:100%;text-align:left;padding:8px 11px;border-radius:10px;color:var(--muted);align-items:center;gap:9px}
+#setNav button{display:flex;width:100%;text-align:left;padding:8px 11px;min-height:40px;border-radius:10px;color:var(--muted);align-items:center;gap:9px}
 #setNav button.active{background:var(--hover);color:var(--text);font-weight:600}
 #setBody{flex:1;overflow-y:auto;padding:24px 28px 40px;min-width:0}
 #setBody h3{margin:0 0 4px;font-size:19px}#setBody h4{margin:22px 0 8px;font-size:14px}
 .set-row{display:flex;align-items:center;gap:12px;padding:11px 2px;border-bottom:1px solid var(--border)}
 .set-row .grow{min-width:0}.set-row label{font-size:14.5px}
-.switch{position:relative;width:46px;height:27px;flex:0 0 46px}
+.switch{position:relative;width:52px;height:40px;flex:0 0 52px}
 .switch input{opacity:0;width:100%;height:100%;position:absolute;margin:0;cursor:pointer;z-index:2}
-.switch i{position:absolute;inset:0;background:var(--border);border-radius:999px;transition:.15s}
-.switch i::after{content:"";position:absolute;width:21px;height:21px;border-radius:50%;background:#fff;top:3px;left:3px;transition:.15s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
-.switch input:checked+i{background:var(--accent)} .switch input:checked+i::after{left:22px}
+.switch input:focus-visible+i{outline:2.5px solid var(--accent);outline-offset:2px}
+.switch i{position:absolute;inset:7px 3px;background:var(--border);border-radius:999px;transition:.15s}
+.switch i::after{content:"";position:absolute;width:21px;height:21px;border-radius:50%;background:#fff;top:2.5px;left:3px;transition:.15s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.switch input:checked+i{background:var(--accent)} .switch input:checked+i::after{left:calc(100% - 24px)}
 #palette{align-items:flex-start;padding-top:12dvh}
 #paletteBox{background:var(--surface);border-radius:18px;box-shadow:var(--shadow);width:100%;max-width:620px;overflow:hidden}
 #paletteInput{width:100%;border:0;border-bottom:1px solid var(--border);border-radius:0;padding:16px 18px;font-size:16.5px}
 #paletteInput:focus{outline:none}
 #paletteResults{max-height:52dvh;overflow-y:auto;padding:8px}
-.pal-item{display:flex;gap:11px;align-items:center;width:100%;text-align:left;padding:10px 12px;border-radius:11px}
+.pal-item{display:flex;gap:11px;align-items:center;width:100%;text-align:left;padding:10px 12px;border-radius:11px;min-height:44px}
 .pal-group{color:var(--muted);font-size:12px;font-weight:650;letter-spacing:.04em;padding:10px 12px 3px}
-.pal-item.sel{background:var(--hover)} .pal-item:focus-visible{outline:2px solid var(--accent);outline-offset:-2px} .pal-item .sub{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pal-item.sel{background:var(--hover)} .pal-item:focus-visible{outline:2px solid var(--accent);outline-offset:-2px} .pal-item .sub{display:block;color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .menu{position:fixed;background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow);padding:6px;z-index:80;min-width:190px}
-.menu button{display:flex;width:100%;text-align:left;padding:8px 12px;border-radius:9px;gap:9px;align-items:center}
+.menu button{display:flex;width:100%;text-align:left;padding:8px 12px;min-height:40px;align-items:center;border-radius:9px;gap:9px;align-items:center}
 .menu button.danger{color:var(--danger)}
 #toasts{position:fixed;bottom:calc(110px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:100;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
 .toast{pointer-events:auto;background:var(--text);color:var(--bg);border-radius:999px;padding:9px 18px;font-size:14px;box-shadow:var(--shadow);max-width:88vw}
@@ -254,7 +256,7 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 .reaction-tray{display:flex;gap:2px;padding:4px}
 .reaction-tray button{font-size:20px;padding:5px 8px;border-radius:50%}
 /* feed / ideas / goals / library */
-.kicker{color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.kicker{color:var(--accent-text);font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
 .feed-card h2{font-size:20px;margin:4px 0 8px;line-height:1.35}
 .card-actions{display:flex;flex-wrap:wrap;gap:4px;margin-top:12px;border-top:1px solid var(--border);padding-top:10px}
 .card-actions button{padding:5px 12px;color:var(--muted);border-radius:999px;font-size:13.5px;display:inline-flex;gap:6px;align-items:center}
@@ -403,6 +405,7 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
   #settingsDialog{flex-direction:column;height:92dvh}
   #setNav{width:100%;flex:0 0 auto;display:flex;overflow-x:auto;padding:12px;gap:4px}
   #setNav h2{display:none} #setNav button{width:auto;white-space:nowrap}
+  #setNav .set-nav-group{display:none}
   #mobileHead{display:flex!important}
   .goal-card .card-actions .goal-secondary{display:none}
   .goal-card .card-actions .goal-more{display:inline-flex!important}
@@ -430,6 +433,28 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
 .tpl-emoji{font-size:22px}.tpl-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto}
 .tpl-chips span{font-size:12px;background:var(--muted-bg);border-radius:999px;padding:3px 9px;color:var(--muted)}
 .tpl-card .btn{align-self:flex-start}.tpl-expr{flex:1;min-width:110px}
+/* v0.21 UX 收斂：常用層 / 情境推薦 / 逐段匯入 / 新手 */
+.common-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:10px 0 4px}
+.common-card{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;border:1px solid var(--border);border-radius:14px;padding:12px 14px;background:var(--surface);min-height:64px}
+.common-card:hover{background:var(--hover)}
+.common-card strong{font-size:15px}
+.common-card span{color:var(--muted);font-size:12.5px}
+.scn-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin:10px 0}
+.scn-card{display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;border:1.5px solid var(--border);border-radius:16px;padding:14px 16px;background:var(--surface);min-height:76px}
+.scn-card:hover{background:var(--hover)}
+.scn-card[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft)}
+.scn-card strong{font-size:16px}
+.scn-card span{color:var(--muted);font-size:13px}
+.scn-rec{border:1px solid var(--border);border-radius:16px;padding:6px 16px 12px;margin:4px 0 18px;background:var(--surface)}
+.sec-check{display:flex;gap:12px;align-items:flex-start;padding:11px 4px;border-bottom:1px solid var(--border);cursor:pointer;min-height:48px}
+.sec-check:last-of-type{border-bottom:0}
+.sec-check input{width:20px;height:20px;min-height:20px;margin-top:2px;flex:0 0 20px;accent-color:var(--accent)}
+.ob-starters{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:14px 0 4px}
+.ob-starters .chip{margin:0}
+.pal-foot{border-top:1px solid var(--border);padding:8px 14px;color:var(--muted);font-size:12.5px}
+.set-nav-group{color:var(--muted);font-size:12px;font-weight:650;letter-spacing:.04em;margin:14px 10px 4px}
+.fix-cmd{display:flex;gap:8px;align-items:center;background:var(--muted-bg);border:1px solid var(--border);border-radius:12px;padding:8px 8px 8px 14px;margin:8px 0}
+.fix-cmd code{flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px}
 </style>
 </head>
 <body>
@@ -439,7 +464,7 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
   <div id="drawerScrim"></div>
   <aside id="chatPanel" aria-label="對話列表">
     <div class="panel-search"><input id="chatTitleSearch" type="search" placeholder="搜尋對話" aria-label="搜尋對話標題"></div>
-    <div class="panel-head"><span>對話</span><button id="newChatBtn" aria-label="新對話" style="padding:3px 9px">＋ 新對話</button></div>
+    <div class="panel-head"><span>對話</span><button id="newChatBtn" aria-label="新對話" style="padding:6px 10px;min-height:40px">＋ 新對話</button></div>
     <div id="chatList"></div>
   </aside>
   <main id="main">
@@ -498,8 +523,9 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
   <nav id="setNav"></nav><div id="setBody"></div>
 </div></div>
 <div class="overlay" id="palette"><div id="paletteBox" role="dialog" aria-label="快速搜尋">
-  <input id="paletteInput" placeholder="搜尋對話、成果、檔案、目標…" aria-label="快速搜尋">
-  <div id="paletteResults"></div>
+  <input id="paletteInput" placeholder="搜尋對話、檔案、記憶、目標…" aria-label="全域搜尋：對話、檔案、記憶、目標">
+  <div id="paletteResults" role="listbox" aria-label="搜尋結果"></div>
+  <div class="pal-foot">一次搜：對話 · 檔案 · 記憶 · 目標（↑↓ 選擇，Enter 開啟）</div>
 </div></div>
 <div class="overlay" id="modalOverlay"><div class="dialog" id="modalBox" role="dialog"></div></div>
 <div id="toasts"></div>
@@ -695,7 +721,7 @@ const I18N={
   appearance:"外觀",mode:"模式",light:"淺色",dark:"深色",system:"系統",accent:"主題色",
   language:"語言",languageNote:"介面語言（主要介面字串即時切換；回覆語言由 SOUL.md 決定）",
   usage:"用量",proactive:"主動與通知",desktop:"桌面常駐（系統匣／快捷鍵／原生通知）",
-  engine:"Meowse 引擎（Pi）",update:"軟體更新",checkUpdate:"檢查更新",applyUpdate:"下載並更新",
+  engine:"AI 引擎（進階）",update:"軟體更新",checkUpdate:"檢查更新",applyUpdate:"下載並更新",
   skills:"技能",skillsNote:"已安裝技能（Meowse + Pi 技能目錄）。停用後不注入系統提示（system prompt），下一則訊息起生效。",
   preview:"預覽",exportSkill:"匯出",importSkill:"匯入技能",enabled:"啟用",disabled:"停用",
   saved:"已儲存",download:"下載",openInLibrary:"在收藏庫查看",docCheck:"自檢通過",
@@ -950,38 +976,38 @@ function bindRetry(container,fn){
 }
 /* Doctor 結構化呈現：結果優先白話狀態，原始資料摺疊在技術細節 */
 function doctorHtml(d){
-  if(!d)return errorCard("Doctor 無回應");
+  if(!d)return errorCard("檢查無回應，請稍後再試");
   const yn=(v,yes,no)=>v?(yes||"正常"):(no||"未就緒");
   const rows=[];
   const add=(k,v,pill)=>rows.push(`<div class="doctor-row"><span class="k">${esc(k)}</span>
     <span class="v">${esc(v)}${pill?` <span class="pill ${pill[1]}">${esc(pill[0])}</span>`:""}</span></div>`);
   add("版本","v"+(d.version||"?")+(d.demo?"（DEMO 模式）":""),d.demo?["DEMO","warn"]:["正常","ok"]);
   const pi=d.pi||{};
-  add("引擎（Pi）",pi.found?((pi.path||"已找到")+(pi.version?" · "+pi.version:"")):"找不到 Pi，正在用 DEMO 模式",
+  add("AI 引擎",pi.found?"已接上，可以真的幫你做事":"還沒接上，目前是示範模式（回覆只是示範）",
     pi.found?["正常","ok"]:["未就緒","bad"]);
   add("可用模型",(d.modelsCount??0)+" 個"+(d.modelsError?"（"+d.modelsError+"）":""),
     d.modelsCount?["正常","ok"]:["無模型","warn"]);
   const rt=d.routing||{};
-  add("模型路由","深度："+((rt.deep&&(rt.deep.name||rt.deep.id))||"未配對")+
-    " · 快速："+((rt.fast&&(rt.fast.name||rt.fast.id))||"未配對"),
+  add("模型分工","深入思考用："+((rt.deep&&(rt.deep.name||rt.deep.id))||"未配對")+
+    " · 快速回覆用："+((rt.fast&&(rt.fast.name||rt.fast.id))||"未配對"),
     rt.deep&&rt.fast?["正常","ok"]:["未配對","warn"]);
   const extLines=(Array.isArray(d.extensions)?d.extensions:[]).filter(x=>String(x).includes("："));
   if(extLines.length){
     const okN=extLines.filter(x=>String(x).includes("已安裝")&&!String(x).includes("⚠️")).length;
-    add("Extension",okN+" / "+extLines.length+" 個就緒",okN===extLines.length?["正常","ok"]:["需處理","warn"]);
-  }else add("核准 Extension",yn(d.approvalExtensionInstalled,"已安裝","未安裝"),
+    add("助理工具包",okN+" / "+extLines.length+" 個就緒（排程、記憶、瀏覽器等工具）",okN===extLines.length?["正常","ok"]:["需處理","warn"]);
+  }else add("核准工具包",yn(d.approvalExtensionInstalled,"已安裝","未安裝"),
     d.approvalExtensionInstalled?["正常","ok"]:["未安裝","warn"]);
   const mcp=d.mcp||{};
   const mcpN=Array.isArray(mcp.servers)?mcp.servers.length:(mcp.count??null);
-  if(mcpN!==null)add("連接器（MCP）",mcpN+" 個 server");
+  if(mcpN!==null)add("連接器",mcpN+" 個已連接的外部服務");
   const br=d.browser||{};
   add("瀏覽器",br.browserFound===false?"找不到 Chrome/Edge":(br.state==="running"?"運行中":"可用（未啟動）"),
     br.browserFound===false?["未就緒","warn"]:["正常","ok"]);
   const sq=d.sqlite||{};
-  if(sq.available!==undefined||sq.version)add("本地資料庫",
+  if(sq.available!==undefined||sq.version)add("本機資料",
     sq.available===false?("不可用"+(sq.hint?"（"+sq.hint+"）":"")):("可用"+(sq.version?" · SQLite "+sq.version:"")),
     sq.available===false?["不可用","bad"]:["正常","ok"]);
-  add("資料目錄",(d.home||"")+(d.homeExists===false?"（不存在）":""),
+  add("資料存放位置",(d.home||"")+(d.homeExists===false?"（不存在）":""),
     d.homeExists===false?["異常","bad"]:null);
   add("待處理","待核准 "+(d.pendingApprovals||0)+" 件 · 未讀通知 "+(d.unreadInbox||0)+" 則");
   const bad=rows.some(r=>r.includes('pill bad')),warn=rows.some(r=>r.includes('pill warn'));
@@ -991,6 +1017,51 @@ function doctorHtml(d){
     <div style="margin-top:8px">${rows.join("")}</div>
     <details style="margin-top:10px"><summary class="muted small" style="cursor:pointer">技術細節（原始資料）</summary>
     <pre style="white-space:pre-wrap;font-size:12px;background:var(--muted-bg);padding:12px;border-radius:12px;max-height:320px;overflow:auto">${esc(JSON.stringify(d,null,2).slice(0,6000))}</pre></details></div>`;
+}
+/* v0.21 卡點一鍵修復：白話下一步 + 可複製指令。
+   後端尚無重裝工具包的 HTTP API（只有 CLI install-extension），
+   所以這裡給一鍵複製指令，不假裝能直接修好。 */
+function fixStepsHtml(d){
+  if(!d)return "";
+  const steps=[];
+  const pi=d.pi||{};
+  if(d.demo||!pi.found)steps.push(["AI 引擎還沒接上",
+    "先確認引擎程式已安裝，再重啟 Meowse；還是不行就跑下面這行檢查，把結果貼給管理員或回報問題。",
+    "meowse doctor"]);
+  const extLines=(Array.isArray(d.extensions)?d.extensions:[]).filter(x=>String(x).includes("："));
+  const extBad=extLines.length?extLines.some(x=>!String(x).includes("已安裝")||String(x).includes("⚠️"))
+    :d.approvalExtensionInstalled===false;
+  if(extBad)steps.push(["助理工具包未就緒",
+    "跑下面這行重裝工具包（排程、記憶、瀏覽器、核准），裝完重開對話生效。",
+    "meowse install-extension"]);
+  if(!d.modelsCount)steps.push(["還沒有可用模型",
+    "引擎裡還沒設定模型；設定好後按「重新檢查」。檢查指令：","meowse doctor"]);
+  const br=d.browser||{};
+  if(br.browserFound===false)steps.push(["找不到瀏覽器",
+    "需要 Chrome 或 Edge 才能幫你開網頁；裝好後到設定＞瀏覽器確認路徑。",null]);
+  if(!steps.length)return `<p class="muted small" style="margin-top:10px">沒有卡點，可以直接開始聊天。</p>`;
+  return `<h4 style="margin:16px 0 4px">下一步這樣修</h4>`+steps.map(([t,desc,cmd])=>
+    `<p style="margin:10px 0 2px"><strong>${esc(t)}</strong></p>
+     <p class="muted small" style="margin:0">${esc(desc)}</p>
+     ${cmd?`<div class="fix-cmd"><code>${esc(cmd)}</code>
+       <button class="btn" data-copy-cmd="${esc(cmd)}" aria-label="複製指令 ${esc(cmd)}">複製指令</button></div>`:""}`).join("");
+}
+function bindFixButtons(root){
+  [...root.querySelectorAll("[data-copy-cmd]")].forEach(b=>b.onclick=async()=>{
+    try{await navigator.clipboard.writeText(b.dataset.copyCmd);toast("已複製："+b.dataset.copyCmd)}
+    catch(e){toast("複製失敗，請手動選取指令","error")}});
+}
+function openFixDialog(){
+  modal(`<h2>一鍵檢查</h2><p class="muted small">檢查 AI 引擎、模型與工具包是否就緒；有卡點會直接告訴你下一步。</p>
+    <div id="fixOut">${skeleton()}</div>
+    <div class="row" style="justify-content:flex-end;margin-top:16px">
+      <button class="btn" id="fixAgain">重新檢查</button>
+      <button class="btn primary" onclick="closeModal()">關閉</button></div>`);
+  const run=async()=>{
+    const out=$("#fixOut");if(!out)return;out.innerHTML=skeleton();
+    try{const d=await get("/api/doctor");out.innerHTML=doctorHtml(d)+fixStepsHtml(d);bindFixButtons(out)}
+    catch(e){out.innerHTML=errorCard(e.message);bindRetry(out,run)}};
+  $("#fixAgain").onclick=run;guard(run());
 }
 const skeleton=()=>'<div class="skel" style="width:55%"></div><div class="skel"></div><div class="skel" style="width:80%"></div>';
 /* ============ navigation (rail / bottom bar) ============ */
@@ -1029,7 +1100,7 @@ function renderNav(){
     tabs.filter(t=>t[0]!=="chat").map(t=>`<button class="rail-btn ${state.view===t[0]?"active":""}" data-nav="${t[0]}" title="${t[1]}" aria-label="${t[1]}" ${state.view===t[0]?'aria-current="page"':""}>${icon(t[2])}<span>${t[1]}</span></button>`).join("")+
     `<div class="rail-sep"></div><div class="rail-spaces">
        <button class="rail-btn ${state.view==="browser"?"active":""}" data-nav="browser" title="${t("browser")}（Space）" aria-label="${t("browser")}" ${state.view==="browser"?'aria-current="page"':""}>${icon("globe")}<span>${t("browser")}</span></button>`+
-       pinned.map(f=>`<button class="rail-btn" data-space="${esc(f.path)}" title="${esc(f.name)}">${icon("pin")}<span>${esc(f.name.slice(0,4))}</span></button>`).join("")+
+       pinned.map(f=>`<button class="rail-btn" data-space="${esc(f.path)}" title="${esc(f.name)}" aria-label="開啟空間 ${esc(f.name)}">${icon("pin")}<span>${esc(f.name.slice(0,4))}</span></button>`).join("")+
     `</div><div class="rail-spacer"></div>
      <button class="rail-btn" id="railMenu" title="${t("menu")}" aria-label="${t("menu")}" aria-haspopup="menu">${icon("menu")}</button>`;
   $$("#rail [data-nav]").forEach(b=>b.onclick=()=>switchView(b.dataset.nav));
@@ -1046,7 +1117,7 @@ function renderNav(){
     ])};
   $("#bottomBar").innerHTML=tabs.slice(0,5).map(t=>
     `<button class="rail-btn ${state.view===t[0]?"active":""}" data-nav="${t[0]}">${icon(t[2])}<span>${t[1]}</span>${t[0]==="chat"?unreadBadge():""}</button>`).join("")+
-    `<button class="rail-btn" id="moreBtn">${icon("more")}<span>更多</span></button>`;
+    `<button class="rail-btn" id="moreBtn" aria-label="更多分頁與設定">${icon("more")}<span>更多</span></button>`;
   $$("#bottomBar [data-nav]").forEach(b=>b.onclick=()=>switchView(b.dataset.nav));
   $("#moreBtn").onclick=showMoreSheet;
 }
@@ -1732,7 +1803,10 @@ function renderStatusLine(){
   const h=svc&&svc.headline;
   const el=$("#statusLine");if(!el)return;
   if(!h){$("#statusLineText").textContent="閒置";el.className="";return}
-  $("#statusLineText").textContent=h.label||"閒置";
+  /* v0.21 白話對映：後端 headline 術語在前端轉白話（誠實標示不變） */
+  $("#statusLineText").textContent=(h.label||"閒置")
+    .replace("DEMO 模式（非真 Pi）","示範模式（未接 AI 引擎）")
+    .replace("DEMO 模式","示範模式");
   el.className=h.level||"";
   el.title=h.detail||"";
   state.statusTab=h.tab||"activity";
@@ -1851,7 +1925,7 @@ $("#attachBtn").onclick=e=>{e.stopPropagation();
       catch(e){toast(e.message,"error");
         input.value="產生圖片："+promptText;input.focus();autoGrow()}
       if(false){input.value="產生圖片：";input.focus();autoGrow();
-      toast("圖片生成取決於 Pi provider 是否提供圖片模型")}}},
+      toast("圖片生成取決於你的模型服務是否提供圖片模型")}}},
     {label:"派子代理做這件事",icon:"chat",fn:async()=>{
       const t=input.value.trim();if(!t)return toast("先輸入任務","error");
       await post("/api/subagents",{task:t,chatId:state.chatId});input.value="";autoGrow();
@@ -2152,7 +2226,7 @@ function renderFeed(){
         <div class="muted small">${fmtTime(f.ts)}${f.why?" · "+esc(f.why):""}</div>
         ${f.citationNote?`<div class="muted small">${t("citationNote")}：${esc(f.citationNote)}</div>`:""}
         <div class="card-actions">
-          ${f.ideaId?`<button data-fact="runidea" style="color:var(--accent);font-weight:600">${t("runIdea")}</button>`:""}
+          ${f.ideaId?`<button data-fact="runidea" style="color:var(--accent-text);font-weight:600">${t("runIdea")}</button>`:""}
           <button data-fact="love" class="${f.loved?"loved":""}">${icon("heart",16)} 喜歡</button>
           <button data-fact="discuss">${icon("chat",16)} ${t("discuss")}</button>
           <button data-fact="why">為什麼</button>
@@ -2215,7 +2289,7 @@ function renderIdeas(){
         ${(i.sources&&i.sources.length)?`<p class="muted small">來源：${i.sources.map(x=>esc(x.title||x.url||"")).join("、")}</p>`:""}
         ${i.runSubagentId?`<p class="muted small" data-subprogress="${esc(i.runSubagentId)}">執行中…</p>`:""}
         <div class="card-actions">
-          <button data-iact="run" style="color:var(--accent);font-weight:600">執行</button>
+          <button data-iact="run" style="color:var(--accent-text);font-weight:600">執行</button>
           <button data-iact="goal">變成目標</button>
           <span class="grow"></span>
           <button data-iact="skip">略過</button>
@@ -3341,7 +3415,7 @@ async function renderActivity(body,upcomingOnly,seq){
       ${s.blocked?`<button class="btn primary" data-sact="unblock-run">解除並執行</button>
       <button class="btn" data-sact="unblock">解除</button>`:""}
       <button class="btn" data-sact="run">立即執行</button>
-      <button class="btn" data-sact="menu">${icon("more",15)}</button></div>`;
+      <button class="btn" data-sact="menu" aria-label="排程選單">${icon("more",15)}</button></div>`;
   const inboxHtml=`
     <h4 id="inboxSection">收件匣${inboxUnreadCount()?`（${inboxUnreadCount()} 則未讀）`:""}</h4>
     ${(act.inbox&&act.inbox.length)?act.inbox.slice(0,10).map(i=>`
@@ -3756,9 +3830,16 @@ function openSettings(pane){
 function closeSettings(){$("#settingsOverlay").classList.remove("open")}
 $("#settingsOverlay").addEventListener("click",e=>{if(e.target.id==="settingsOverlay")closeSettings()});
 function renderSetNav(){
-  $("#setNav").innerHTML="<h2>"+t("settings")+"</h2>"+SET_PANES.map(([v,l,ic])=>
-    `<button data-setpane="${v}" class="${state.setPane===v?"active":""}">${icon(ic,17)}${t(l)}</button>`).join("")+
-    `<div style="margin-top:16px"><button id="setClose">${icon("x",17)}${t("close")}</button></div>`;
+  /* v0.21 常用層：常用分頁置頂，其餘收在「全部設定」 */
+  const common=["general","connectors","network","share"];
+  const btn=([v,l,ic])=>`<button data-setpane="${v}" class="${state.setPane===v?"active":""}"
+    ${state.setPane===v?'aria-current="page"':""}>${icon(ic,17)}${t(l)}</button>`;
+  $("#setNav").innerHTML="<h2>"+t("settings")+"</h2>"
+    +`<div class="set-nav-group">常用</div>`
+    +SET_PANES.filter(([v])=>common.includes(v)).map(btn).join("")
+    +`<div class="set-nav-group">全部設定</div>`
+    +SET_PANES.filter(([v])=>!common.includes(v)).map(btn).join("")
+    +`<div style="margin-top:16px"><button id="setClose">${icon("x",17)}${t("close")}</button></div>`;
   $$("#setNav [data-setpane]").forEach(b=>b.onclick=()=>{state.setPane=b.dataset.setpane;renderSetNav();guard(renderSetPane())});
   $("#setClose").onclick=closeSettings;
 }
@@ -3813,6 +3894,50 @@ async function pickPackageFile(){
 }
 const SHARE_SECTION_LABEL={appearance:"外觀",identity:"助理身分",feed:"Feed",proactive:"主動性",
   notifications:"通知",models:"模型",locale:"時區",permissions:"權限",browser:"瀏覽器權限（舊）",model:"模型與時區（舊）"};
+const SHARE_SECTION_DESC={appearance:"主題、主題色",identity:"助理名字、個性、頭像",
+  feed:"Feed 需求與偏好",proactive:"主動訊息開關與頻率",notifications:"通知分類與免打擾",
+  models:"模型分工（深入/快速）",locale:"時區與語言",permissions:"權限與核准設定",
+  browser:"舊版瀏覽器權限",model:"舊版模型與時區"};
+/* v0.21 設定匯入逐區段勾選：回傳選取的 section 名稱陣列，取消回 null。
+   注意後端 sections=[] 代表全部匯入，所以 0 選時按鈕停用、永不送出空陣列。 */
+function sectionPickDialog(sections,detail){
+  return new Promise(res=>{
+    modalPending={res,fallback:null,trigger:lastTrigger};
+    const summary=name=>{
+      const d=detail&&detail[name];
+      if(!d||typeof d!=="object")return "";
+      const n=Object.keys(d).length;
+      return n?`（${n} 個設定值）`:""};
+    modal(`<h2>匯入設定同步包</h2>
+      <p class="muted small">勾選要匯入的區段，沒勾的維持你目前的設定。不含任何憑證。</p>
+      <div class="row" style="margin:6px 0">
+        <button class="btn" id="secAll">全選</button>
+        <button class="btn" id="secNone">全不選</button>
+        <span class="muted small" id="secCount" role="status" aria-live="polite"></span></div>
+      <div>${sections.map(name=>`
+        <label class="sec-check"><input type="checkbox" data-sec="${esc(name)}" checked
+          aria-label="匯入${esc(SHARE_SECTION_LABEL[name]||name)}">
+          <span class="grow"><strong>${esc(SHARE_SECTION_LABEL[name]||name)}</strong>${esc(summary(name))}<br>
+          <span class="muted small">${esc(SHARE_SECTION_DESC[name]||"")}</span></span></label>`).join("")}
+      </div>
+      <div class="row" style="justify-content:flex-end;margin-top:18px">
+        <button class="btn" id="secNo">取消</button>
+        <button class="btn primary" id="secYes">匯入所選</button></div>`);
+    const boxes=$$("#modalBox [data-sec]");
+    const sync=()=>{
+      const n=boxes.filter(b=>b.checked).length;
+      $("#secCount").textContent=`已選 ${n} / ${boxes.length} 段`;
+      $("#secYes").disabled=n===0;
+      $("#secYes").textContent=n?`匯入所選（${n} 段）`:"匯入所選"};
+    boxes.forEach(b=>b.onchange=sync);
+    $("#secAll").onclick=()=>{boxes.forEach(b=>b.checked=true);sync()};
+    $("#secNone").onclick=()=>{boxes.forEach(b=>b.checked=false);sync()};
+    $("#secNo").onclick=()=>settleModal(null);
+    $("#secYes").onclick=()=>settleModal(boxes.filter(b=>b.checked).map(b=>b.dataset.sec));
+    sync();
+    const first=boxes[0];if(first)first.focus();
+  });
+}
 async function setShare(body,seq){
   const [tpl,pending,net,mcp]=await Promise.all([
     get("/api/v20/templates"),
@@ -3836,6 +3961,16 @@ async function setShare(body,seq){
       <button class="btn primary" data-pending-import="${esc(p.id)}">預覽匯入</button>
       <button class="btn" data-pending-del="${esc(p.id)}">丟棄</button></div>`).join("")}
       <p class="muted small">對方助理傳來的分享包不會自動安裝，預覽確認後才匯入。</p></div>`:""}
+    <h4>依情境選（推薦組合）</h4>
+    <p class="muted small">先選你是哪一種使用者，下面直接給一組配好的範本，不用自己在列表裡拼。</p>
+    <div class="scn-grid" role="group" aria-label="依情境選範本">
+      ${[["manager","我是主管","會議、簡報與專案進度一次顧好"],
+         ["engineer","我是工程師","待辦、專案與閱讀整理"],
+         ["newbie","我是新手","先從每日簡報與習慣開始"]]
+        .map(([k,l,d])=>`<button class="scn-card" data-scn="${k}" aria-pressed="false">
+          <strong>${l}</strong><span>${d}</span></button>`).join("")}
+    </div>
+    <div id="scnRec"></div>
     <h4>Space 範本藝廊</h4>
     <p class="muted small">每個範本都是完整可用的小工具，含示範資料（可一鍵清空）。建立後也能在對話裡請喵斯改標題、顏色或內容。</p>
     <div class="tpl-grid">${tpl.spaces.map(s=>`
@@ -3907,11 +4042,68 @@ async function setShare(body,seq){
       <button class="btn" id="shareSettingsExport">匯出設定</button>
       <button class="btn" id="shareSettingsImport">匯入設定</button></div>
       <div class="set-row"><span class="grow"><strong>去敏診斷包</strong><br>
-      <span class="muted small">版本、doctor 摘要、最近錯誤類別；不含密鑰、對話原文與個人資料。回報問題時附上這個。</span></span>
+      <span class="muted small">版本、檢查摘要、最近錯誤類別；不含密鑰、對話原文與個人資料。回報問題時附上這個。</span></span>
       <button class="btn" id="shareDiagnostic">產生診斷包</button></div>
       <div id="shareMiscResult"></div>
     </div>`;
   const result=(id,html)=>{const el=$(id);if(el)el.innerHTML=html};
+  /* v0.21 情境推薦組合：以範本 key 對應，後端清單沒有的自動略過不假裝 */
+  const SCENARIOS={
+    manager:{label:"主管組合",spaces:["meeting-notes","daily-brief","project-board"],
+      bots:["meeting-secretary"],schedules:["meeting-reminder","daily-wrap"]},
+    engineer:{label:"工程師組合",spaces:["todo-focus","project-board","reading-shelf"],
+      bots:["project-driver"],schedules:["focus-plan","overdue-patrol"]},
+    newbie:{label:"新手組合",spaces:["daily-brief","habit-garden","todo-focus"],
+      bots:["morning-editor"],schedules:["daily-wrap"]}};
+  const scnItems=sc=>{
+    const items=[];
+    for(const k of sc.spaces){const t=tpl.spaces.find(x=>x.key===k);
+      if(t)items.push({kind:"space",key:k,name:t.name,desc:t.tagline,act:"建立"})}
+    for(const k of sc.bots){const t=tpl.bots.find(x=>x.key===k);
+      if(t)items.push({kind:"bot",key:k,name:t.name+"（助理範本）",desc:t.tagline,act:"套用"})}
+    for(const k of sc.schedules){const t=tpl.schedules.find(x=>x.key===k);
+      if(t)items.push({kind:"schedule",key:k,name:t.name+"（排程）",desc:t.description,act:"套用",expr:t.expr})}
+    return items};
+  const scnApply=async(it)=>{
+    if(it.kind==="space")return post("/api/v20/spaces/create",{template:it.key});
+    if(it.kind==="bot")return post("/api/v20/bot/apply-template",{key:it.key,applyPersona:true});
+    return post("/api/v20/schedule-templates/apply",{key:it.key,expr:it.expr})};
+  $$("#setBody [data-scn]").forEach(b=>b.onclick=()=>{
+    $$("#setBody [data-scn]").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));
+    const sc=SCENARIOS[b.dataset.scn],items=scnItems(sc),box=$("#scnRec");
+    box.innerHTML=`<div class="scn-rec"><div class="set-row" style="border:0">
+      <span class="grow"><strong>${esc(sc.label)}</strong><br>
+      <span class="muted small">逐項建立，或一次全部建立；助理範本會套用人設，同名技能/排程跳過不覆寫。</span></span>
+      <button class="btn primary" id="scnAll">一次建立全部（${items.length}）</button></div>
+      ${items.map((it,i)=>`<div class="set-row"><span class="grow"><strong>${esc(it.name)}</strong><br>
+        <span class="muted small">${esc(it.desc||"")}</span></span>
+        <span class="muted small" data-scn-state="${i}"></span>
+        <button class="btn" data-scn-item="${i}">${it.act}</button></div>`).join("")}</div>`;
+    const mark=(i,txt)=>{const el=box.querySelector(`[data-scn-state="${i}"]`);
+      if(el)el.textContent=txt;
+      const btn=box.querySelector(`[data-scn-item="${i}"]`);
+      if(btn&&txt.startsWith("✓"))btn.disabled=true};
+    items.forEach((it,i)=>{
+      box.querySelector(`[data-scn-item="${i}"]`).onclick=()=>guard((async()=>{
+        if(it.kind==="bot"&&!await confirmDialog("套用這個助理範本？",
+          "會套用人設（名稱/個性/頭像）、匯入技能並建立排程；同名跳過不覆寫。","套用"))return;
+        mark(i,"處理中…");
+        try{const r=await scnApply(it);mark(i,"✓ 已完成");toast(r.message||"已完成")}
+        catch(e){mark(i,"✗ "+e.message)}
+      })())});
+    $("#scnAll").onclick=()=>guard((async()=>{
+      if(!await confirmDialog("一次建立全部推薦？",
+        `${sc.label}共 ${items.length} 項，含助理範本人設套用；失敗的項目會逐項標示，不會假裝成功。`,"全部建立"))return;
+      let ok=0;
+      for(let i=0;i<items.length;i++){
+        mark(i,"處理中…");
+        try{await scnApply(items[i]);mark(i,"✓ 已完成");ok++}
+        catch(e){mark(i,"✗ "+e.message)}
+      }
+      toast(`推薦組合完成 ${ok} / ${items.length} 項`,ok===items.length?"info":"error");
+    })());
+    box.scrollIntoView({behavior:"smooth",block:"nearest"});
+  });
   const errHtml=e=>`<p class="muted small" style="color:var(--danger)">${esc(e.message||e)}</p>`;
   $$("#setBody [data-tpl-space]").forEach(b=>b.onclick=()=>guard((async()=>{
     const r=await post("/api/v20/spaces/create",{template:b.dataset.tplSpace});
@@ -3969,9 +4161,9 @@ async function setShare(body,seq){
         result("#shareBotResult",`<p class="muted small">${esc(r.message)}技能匯入 ${(r.importedSkills||[]).length}、跳過 ${(r.skippedSkills||[]).length}；排程建立 ${(r.createdSchedules||[]).length}、跳過 ${(r.skippedSchedules||[]).length}。</p>`);
       }else if(pkg.kind==="meowse-settings"){
         const pv=await post("/api/v20/settings/preview",{package:pkg});
-        if(!await confirmDialog("匯入設定同步包？",
-          `包含：${pv.sections.map(s=>SHARE_SECTION_LABEL[s]||s).join("、")}。不含任何憑證。`,"全部匯入"))return;
-        const r=await post("/api/v20/settings/import",{package:pkg,sections:pv.sections});
+        const picked=await sectionPickDialog(pv.sections||[],pv.detail);
+        if(!picked||!picked.length)return false;
+        const r=await post("/api/v20/settings/import",{package:pkg,sections:picked});
         toast(r.message);
       }else{
         toast("不認識的分享包格式（kind："+(pkg.kind||"無")+"）","error");
@@ -4054,6 +4246,19 @@ async function setGeneral(body,seq){
   body.innerHTML=`
     <h3>一般</h3>
     <p class="muted small">設定即時儲存：開關、選單與欄位變更後自動儲存並顯示提示；區網存取、憑證與更新等動作需按按鈕套用。</p>
+    <h4 style="margin-top:14px">常用</h4>
+    <div class="common-grid">
+      <button class="common-card" data-common="genAppearance"><strong>外觀</strong>
+        <span>${{light:"淺色",dark:"深色",system:"跟隨系統"}[cfg.theme]||"淺色"} · 主題色與語言</span></button>
+      <button class="common-card" data-common="genModel"><strong>模型</strong>
+        <span>${status.demo?"示範模式（未接引擎）":"深入 "+esc(cfg.deepPattern||"自動")+" · 快速 "+esc(cfg.fastPattern||"自動")}</span></button>
+      <button class="common-card" data-common="genProactive"><strong>通知</strong>
+        <span>${cfg.notifications?"瀏覽器通知開":"瀏覽器通知關"} · 主動訊息${cfg.proactiveEnabled?"開":"關"}</span></button>
+      <button class="common-card" data-common-pane="network"><strong>連線</strong>
+        <span>與其他助理連線、區網存取</span></button>
+      <button class="common-card" data-common-pane="share"><strong>分享與範本</strong>
+        <span>範本、分享包、設定同步</span></button>
+    </div>
     <div class="set-nav">${[["genAvatar","頭像"],["genAppearance","外觀"],["genUsage","用量"],["genProactive","主動與通知"],["genAdvanced","進階"]]
       .map(([id,l])=>`<button class="chip" data-gennav="${id}">${l}</button>`).join("")}</div>
     <div class="card"><div class="row">${avatarHtml("sm","idle",cfg.avatar||{})}
@@ -4082,7 +4287,7 @@ async function setGeneral(body,seq){
         `<button data-theme="${v}" class="${cfg.theme===v?"active":""}">${l}</button>`).join("")}</div></div>
     <div class="set-row"><span class="grow"><label>${t("accent")}</label></span>
       ${["#2563eb","#7c3aed","#0e7490","#b45309","#be185d","#374151"].map(c=>
-        `<button data-accent="${c}" aria-label="主題色 ${c}" style="width:26px;height:26px;border-radius:50%;background:${c};border:2px solid ${cfg.accent===c?"var(--text)":"transparent"}"></button>`).join("")}
+        `<button data-accent="${c}" aria-label="主題色 ${c}" style="width:40px;height:40px;border-radius:50%;background:radial-gradient(circle,${c} 0 12px,transparent 13px);border:2px solid ${cfg.accent===c?"var(--text)":"transparent"}"></button>`).join("")}
     </div>
     <div class="set-row"><span class="grow"><label for="cfgLang">${t("language")}</label><br>
       <span class="muted small">${t("languageNote")}</span></span>
@@ -4093,7 +4298,7 @@ async function setGeneral(body,seq){
       <div class="row"><span class="grow">今日 tokens</span><strong>${fmtNum(status.usage.todayTokens)}</strong></div>
       <div class="row"><span class="grow">累計 tokens</span><strong>${fmtNum(usage.totalTokens)}</strong></div>
       <div class="row"><span class="grow">累計成本</span><strong>${usage.costKnown?"$"+Number(usage.totalCost).toFixed(4):"provider 未回報"}</strong></div>
-      <p class="muted small">本地版無訂閱額度；費用走你的 Pi provider 帳單。</p>
+      <p class="muted small">本地版無訂閱額度；費用走你自己的模型服務帳單。</p>
       ${(usage.routes||[]).slice(0,6).map(r=>`<div class="list-row"><span class="muted">${fmtTime(r.ts)}</span>
         <span class="grow">${esc(r.mode)} → ${esc(r.model)}<br><span class="muted small">${esc(r.reason||"")}</span></span></div>`).join("")}
     </div>
@@ -4148,17 +4353,17 @@ async function setGeneral(body,seq){
         ?`<p class="muted small">⚠️ 桌面降級：匣 ${esc(dst.tray||"")}；快捷鍵 ${esc(dst.hotkey||"")}（誠實標示，不假裝常駐）</p>`:""}
     </div>
     </details>
-    <details class="card set-group"><summary>${t("engine")}</summary>
+    <details class="card set-group" id="genModel"><summary>${t("engine")}</summary>
     <div class="card">
-      <p class="small">${status.pi&&status.pi.found?`Pi：${esc(status.pi.path||"")} ${esc(status.pi.version||"")}`:"找不到 Pi（DEMO echo 模式）"}</p>
-      <p class="muted small">模型路由：deep「${esc(cfg.deepPattern)}」/ fast「${esc(cfg.fastPattern)}」（模糊匹配 Pi 現有模型，不發明 ID）</p>
-      <div class="field"><label>Pi 路徑（留空自動偵測）</label><input id="cfgPiPath" value="${esc(cfg.piPath||"")}"></div>
+      <p class="small">${status.pi&&status.pi.found?`Pi：${esc(status.pi.path||"")} ${esc(status.pi.version||"")}` :"還沒接上 AI 引擎（示範模式）"}</p>
+      <p class="muted small">模型分工：深入「${esc(cfg.deepPattern)}」/ 快速「${esc(cfg.fastPattern)}」（自動配對引擎現有模型）</p>
+      <div class="field"><label>AI 引擎路徑（留空自動偵測）</label><input id="cfgPiPath" value="${esc(cfg.piPath||"")}"></div>
       <div class="field"><label>Deep pattern</label><input id="cfgDeep" value="${esc(cfg.deepPattern)}"></div>
       <div class="field"><label>Fast pattern</label><input id="cfgFast" value="${esc(cfg.fastPattern)}"></div>
       <div class="field"><label>Thinking</label><select id="cfgThinking">
         ${["off","minimal","low","medium","high","xhigh","max"].map(t=>
           `<option ${cfg.thinking===t?"selected":""}>${t}</option>`).join("")}</select></div>
-      <div class="row"><button class="btn" id="doctorBtn">Doctor 檢查</button></div>
+      <div class="row"><button class="btn" id="doctorBtn">一鍵檢查</button></div>
       <div id="doctorOut" style="margin-top:10px"></div>
     </div>
     </details>
@@ -4274,6 +4479,12 @@ async function setGeneral(body,seq){
   $$("#setBody [data-gennav]").forEach(b=>b.onclick=()=>{
     const el=document.getElementById(b.dataset.gennav);
     if(el)el.scrollIntoView({behavior:"smooth",block:"start"})});
+  $$("#setBody [data-common]").forEach(b=>b.onclick=()=>{
+    const el=document.getElementById(b.dataset.common);
+    if(el){if(el.tagName==="DETAILS")el.open=true;
+      el.scrollIntoView({behavior:"smooth",block:"start"})}});
+  $$("#setBody [data-common-pane]").forEach(b=>b.onclick=()=>{
+    state.setPane=b.dataset.commonPane;renderSetNav();guard(renderSetPane())});
   const avApply=async(spec)=>{const r=await post("/api/avatar/apply",{avatar:spec});
     state.identity.avatar=r.avatar;renderHeaderAvatar();guard(renderSetPane())};
   const avMerge=async(patch)=>{const cur={...(state.identity.avatar||{}),...patch};delete cur.image;await avApply(cur)};
@@ -4362,7 +4573,7 @@ async function setGeneral(body,seq){
   ["cfgPiPath","cfgDeep","cfgFast","cfgThinking"].forEach(id=>$("#"+id).onchange=saveEngine);
   $("#doctorBtn").onclick=async()=>{
     const out=$("#doctorOut");out.innerHTML=skeleton();
-    try{out.innerHTML=doctorHtml(await get("/api/doctor"))}
+    try{const d=await get("/api/doctor");out.innerHTML=doctorHtml(d)+fixStepsHtml(d);bindFixButtons(out)}
     catch(e){out.innerHTML=errorCard(e.message);bindRetry(out,()=>$("#doctorBtn").click())}};
   const saveV11=async(patch)=>{const r=await put("/api/v11/settings",patch);
     toast(r.message||t("saved"));return r};
@@ -4726,7 +4937,7 @@ async function setPermissions(body,seq){
     權限控管只針對「助理連線」：要分享給別人的助理的資訊，預設先問你。</p>
     <div class="card">
       <div class="set-row"><span class="grow"><label for="localApproval">本地危險指令核准</label><br>
-        <span class="muted small">預設關。開啟後，刪除類指令、寫入敏感檔案等才會跳核准卡（需重跑 install-extension 並重開對話生效）</span></span>
+        <span class="muted small">預設關。開啟後，刪除類指令、寫入敏感檔案等才會跳核准卡（需重裝工具包並重開對話生效，指令見設定＞說明與支援的一鍵檢查）</span></span>
         <label class="switch"><input type="checkbox" id="localApproval" ${cfg.localApproval?"checked":""} aria-label="本地危險指令核准"><i></i></label></div>
       <div class="set-row"><span class="grow"><label>瀏覽器密碼頁接管</label><br>
         <span class="muted small">永遠保留：遇到密碼/驗證碼/結帳頁，助理停下交給你自己填——這是操作安全，不是權限控管</span></span></div>
@@ -4887,10 +5098,14 @@ function setData(body,seq){
   $("#restoreBtn").onclick=()=>{
     const inp=document.createElement("input");inp.type="file";inp.accept=".json";
     inp.onchange=async()=>{const f=inp.files[0];if(!f)return;
-      if(await confirmDialog("匯入還原？","先驗證備份完整性（檔案數/checksum），通過才覆蓋同路徑檔案；覆蓋前現況另存 backup-before-import，本機多餘檔案保留。","還原")){
+      const content=await f.text();const passphrase=$("#backupPass").value;
+      let plan="";
+      try{const d=await post("/api/backup/dry-run",{content,passphrase});
+        plan=`演練檢查通過：將覆寫 ${(d.wouldOverwrite||[]).length} 個檔案、新增 ${(d.wouldCreate||[]).length} 個，本機獨有檔案保留。`;
+      }catch(e){toast("備份檢查未通過，未還原："+e.message,"error");return}
+      if(await confirmDialog("匯入還原？",plan+"覆蓋前現況另存 backup-before-import。","還原")){
         try{
-          const r=await post("/api/import",{content:await f.text(),
-            passphrase:$("#backupPass").value});
+          const r=await post("/api/import",{content,passphrase});
           toast("已還原 workspace 檔案 "+(r.restoredFiles||0)+" 個，重新載入中");
         }catch(e){toast("還原失敗："+e.message,"error");return}
         setTimeout(()=>location.reload(),900)}};
@@ -5165,10 +5380,10 @@ function setHelp(body){
     <h3>說明與支援</h3>
     <div class="card">
       <div class="list-row"><span class="grow"><strong>回報問題</strong><br>
-        <span class="muted small">把問題寫成訊息交給喵斯診斷（附 doctor 資訊）</span></span>
+        <span class="muted small">把問題寫成訊息交給喵斯診斷（會附上檢查結果）</span></span>
         <button class="btn" id="reportBtn">回報</button></div>
-      <div class="list-row"><span class="grow"><strong>Doctor 診斷</strong><br>
-        <span class="muted small">Pi、模型、MCP、瀏覽器、extension 狀態</span></span>
+      <div class="list-row"><span class="grow"><strong>一鍵檢查與修復</strong><br>
+        <span class="muted small">AI 引擎、模型、連接器、瀏覽器、工具包是否就緒；卡住時給你下一步</span></span>
         <button class="btn" id="helpDoctor">檢查</button></div>
       <div class="list-row"><span class="grow"><strong>鍵盤快捷鍵</strong></span>
         <button class="btn" onclick="closeSettings();showShortcuts()">查看</button></div>
@@ -5179,7 +5394,7 @@ function setHelp(body){
     input.value="我要回報一個問題：";input.focus()};
   $("#helpDoctor").onclick=async()=>{
     const out=$("#helpOut");out.innerHTML=skeleton();
-    try{out.innerHTML=doctorHtml(await get("/api/doctor"))}
+    try{const d=await get("/api/doctor");out.innerHTML=doctorHtml(d)+fixStepsHtml(d);bindFixButtons(out)}
     catch(e){out.innerHTML=errorCard(e.message);bindRetry(out,()=>$("#helpDoctor").click())}};
 }
 function setLegal(body){
@@ -5214,10 +5429,11 @@ async function updatePalette(q){
     items.push({group:"動作",icon:"inbox",label:`開啟收件匣（${inboxUnreadCount()} 則未讀）`,sub:"",fn:()=>openInbox()});
   if(q){
     /* v0.19.2 錯誤不吞：三路各自結算，失敗顯示可重試的錯誤列，其餘結果照常 */
-    const [sr,gr,fr]=await Promise.allSettled([
+    const [sr,gr,fr,mr]=await Promise.allSettled([
       get("/api/search?q="+encodeURIComponent(q)+"&limit=12"),
-      get("/api/goals"),get("/api/spaces")]);
-    const failed=[["對話搜尋",sr],["目標",gr],["檔案",fr]].filter(([,r])=>r.status==="rejected");
+      get("/api/goals"),get("/api/spaces"),
+      get("/api/memory/search?q="+encodeURIComponent(q))]);
+    const failed=[["對話搜尋",sr],["目標",gr],["檔案",fr],["記憶",mr]].filter(([,r])=>r.status==="rejected");
     if(sr.status==="fulfilled"){
       const search=sr.value;
       if(search.indexing)items.push({group:"對話",icon:"search",label:"正在建立搜尋索引…",
@@ -5234,6 +5450,17 @@ async function updatePalette(q){
     if(fr.status==="fulfilled")
       for(const f of fr.value.filter(f=>(f.name+" "+f.path).toLowerCase().includes(q.toLowerCase())).slice(0,8))
         items.push({group:"Library 檔案",icon:"file",label:f.name,sub:f.path,fn:()=>{switchView("library");guard(previewSpace(f.path))}});
+    if(mr.status==="fulfilled"){
+      const hits=Array.isArray(mr.value)?mr.value:(mr.value.results||[]);
+      if(mr.value.indexing)items.push({group:"記憶",icon:"search",label:"記憶索引建立中…",
+        sub:"稍後再搜一次，結果更完整",fn:()=>{}});
+      for(const h of hits.slice(0,6))
+        items.push({group:"記憶",icon:"ideas",label:h.snippet||h.path,
+          sub:(h.path||"")+(h.line?":"+h.line:""),
+          fn:async()=>{openStatusPanel("identity");
+            for(let i=0;i<20&&!$("#memEditor");i++)await new Promise(r=>setTimeout(r,150));
+            guard(openMemoryFile(h.path))}});
+    }
     for(const [name,r] of failed)
       items.push({group:"搜尋狀態",icon:"search",label:`${name}載入失敗，點此重試`,
         sub:String((r.reason&&r.reason.message)||r.reason||"未知錯誤"),
@@ -5251,7 +5478,7 @@ function renderPalette(){
   $("#paletteResults").innerHTML=palItems.slice(0,50).map((it,i)=>{
     const head=it.group&&it.group!==lastGroup?`<div class="pal-group">${esc(it.group)}</div>`:"";
     lastGroup=it.group||lastGroup;
-    return head+`<button class="pal-item ${i===palSel?"sel":""}" data-pal="${i}" aria-selected="${i===palSel}">${icon(it.icon,18)}
+    return head+`<button class="pal-item ${i===palSel?"sel":""}" data-pal="${i}" role="option" aria-selected="${i===palSel}">${icon(it.icon,18)}
      <span class="grow" style="min-width:0"><span style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.label)}</span>
      ${it.sub?`<span class="sub">${esc(it.sub)}</span>`:""}</span></button>`;
   }).join("");
@@ -5269,7 +5496,7 @@ $("#paletteInput").addEventListener("keydown",e=>{
   else if(e.key==="Escape")closePalette();
 });
 function showShortcuts(){
-  const rows=[["Cmd/Ctrl + K","快速搜尋（對話/成果/檔案/目標）"],["Cmd/Ctrl + J","回到 Chat"],
+  const rows=[["Cmd/Ctrl + K","全域搜尋（對話/檔案/記憶/目標）"],["Cmd/Ctrl + J","回到 Chat"],
     ["Cmd/Ctrl + Shift + K","對話內搜尋"],["Cmd/Ctrl + ,","設定"],
     ["Cmd/Ctrl + P","快速開啟檔案"],["Cmd/Ctrl + /","快捷鍵表"],
     ["Shift + Esc","聚焦訊息輸入框"],["Esc","停止串流 / 關閉對話框"],
@@ -5397,8 +5624,9 @@ async function loadStatus(){
   const banner=$("#demoBanner");
   if(state.status.demo){
     banner.style.display="block";
-    banner.innerHTML=`⚠️ DEMO 模式（echo agent，非真 Pi）：找不到 Pi 或指定 --demo。`+
-      `安裝 Pi 並在設定＞一般檢查路徑，或跑 <code>meowse doctor</code>。`;
+    banner.innerHTML=`⚠️ 示範模式：還沒接上 AI 引擎，下面的回覆只是示範、不是真的在做事。`+
+      ` <button class="btn" id="demoFixBtn" style="min-height:36px;padding:4px 12px">一鍵檢查哪裡卡住</button>`;
+    const fb=$("#demoFixBtn");if(fb)fb.onclick=()=>openFixDialog();
   }else banner.style.display="none";
   applyI18n();
   renderStatusLine();
@@ -5413,26 +5641,40 @@ async function loadStatus(){
   return state.status;
 }
 function showOnboarding(){
-  modal(`<div style="text-align:center"><div style="font-size:52px">🐱</div>
+  /* v0.21 新手 5 分鐘收斂：主路徑只要一下「開始聊天」，
+     或點一個範例問題直接送出；自訂名字/外觀摺疊成選填。
+     術語白話化：不出現 Pi / extension，卡點給一鍵檢查入口。 */
+  const demo=!!(state.status&&state.status.demo);
+  modal(`<div style="text-align:center"><div style="font-size:52px" aria-hidden="true">🐱</div>
     <h2>歡迎來到 Meowse</h2>
-    <p class="muted">本地個人助理：Chat / Feed / Ideas / Goals / Library，資料只存本機。</p></div>
-    <div class="field"><label>助理名字</label><input id="obName" value="${esc(state.identity.assistantName||"喵斯")}"></div>
-    <div class="field"><label>頭像 emoji</label><input id="obEmoji" value="${esc(state.identity.assistantEmoji||"🐱")}"></div>
-    <div class="field"><label>個性</label><input id="obPersonality" value="${esc(state.identity.personality||"直接實用、先給結論、繁體中文")}"></div>
-    <div class="field"><label>外觀</label><select id="obTheme">
-      <option value="light">淺色</option><option value="dark">深色</option><option value="system">系統</option></select></div>
-    <p class="muted small">${state.status&&state.status.demo?"目前找不到 Pi，將以 DEMO echo 模式啟動（明確標示）。":"已偵測到 Pi。"}</p>
-    <button class="btn primary" id="obDone" style="width:100%;justify-content:center">開始使用</button>`);
-  $("#obDone").onclick=async()=>{
+    <p class="muted">你的本地個人助理，資料只存這台電腦。<br>不用先設定，直接開始聊就可以。</p></div>
+    ${demo?`<div class="card" style="margin:12px 0"><strong>目前是示範模式</strong>
+      <p class="muted small" style="margin:4px 0 8px">還沒接上 AI 引擎，回覆只是示範。先逛逛介面沒問題；想真的用，按下面檢查卡在哪一步。</p>
+      <button class="btn" id="obFix">一鍵檢查哪裡卡住</button></div>`:""}
+    <button class="btn primary" id="obDone" style="width:100%;justify-content:center;min-height:48px;font-size:16px">開始聊天</button>
+    <p class="muted small" style="text-align:center;margin:14px 0 0">或點一個範例，直接問第一句：</p>
+    <div class="ob-starters">
+      ${["幫我整理今天的待辦","你能幫我做什麼？","幫我排一個每週回顧"].map(q=>
+        `<button class="chip" data-ob-ask="${esc(q)}">${esc(q)}</button>`).join("")}
+    </div>
+    <details style="margin-top:16px"><summary class="muted small" style="cursor:pointer;min-height:40px;display:flex;align-items:center">自訂名字與外觀（可略過，之後在設定改）</summary>
+      <div class="field"><label for="obName">助理名字</label><input id="obName" value="${esc(state.identity.assistantName||"喵斯")}"></div>
+      <div class="field"><label for="obEmoji">頭像 emoji</label><input id="obEmoji" value="${esc(state.identity.assistantEmoji||"🐱")}"></div>
+      <div class="field"><label for="obPersonality">個性</label><input id="obPersonality" value="${esc(state.identity.personality||"直接實用、先給結論、繁體中文")}"></div>
+      <div class="field"><label for="obTheme">外觀</label><select id="obTheme">
+        <option value="light">淺色</option><option value="dark">深色</option><option value="system">系統</option></select></div>
+    </details>`);
+  const finish=async(firstMsg)=>{
     await post("/api/onboarding",{assistantName:$("#obName").value,assistantEmoji:$("#obEmoji").value,
       personality:$("#obPersonality").value,theme:$("#obTheme").value});
-    await loadStatus();renderMessages();
-    /* v0.20.1 範本步（可略過）：不強迫建立任何東西 */
-    const choice=await choiceDialog("要從範本開始嗎？",
-      "Space 範本（專案看板、每日簡報、習慣花園…）一鍵建立，含示範資料可清空；之後也能在 Library 或設定＞分享與範本找到。",
-      [{label:"略過",value:"skip"},{label:"看範本藝廊",value:"gallery",primary:true}]);
-    if(choice==="gallery"){state.libSection="spaces";switchView("library")}
-    toast("設定完成，Feed 有入門帖可以看")};
+    closeModal();
+    await loadStatus();renderMessages();switchView("chat");
+    if(firstMsg){guard(sendText(firstMsg))}
+    else input.focus();
+    toast(demo?"示範模式中：接上 AI 引擎後就能真的幫你做事":"設定完成，直接打字就能聊")};
+  $("#obDone").onclick=()=>guard(finish(null));
+  $$("#modalBox [data-ob-ask]").forEach(b=>b.onclick=()=>guard(finish(b.dataset.obAsk)));
+  const fx=$("#obFix");if(fx)fx.onclick=()=>openFixDialog();
 }
 async function init(){
   try{

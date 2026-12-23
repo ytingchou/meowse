@@ -318,8 +318,10 @@ pub struct Db {
     /// status(active|superseded),supersedes,supersededBy}]
     pub claims: Vec<Value>,
     /// v0.19 Meowse Network 連線 [{id,peerId,ownerName,assistantName,endpoint,
-    /// secret,rule(ask|coordination|work),blocked,createdAt,lastSeenAt,chatId}]
-    /// secret 只存本機資料檔，不進 repo/日誌/UI
+    /// secretRef,secretStorage,rule(ask|coordination|work),blocked,createdAt,
+    /// lastSeenAt,chatId}]；v0.21 起共享密鑰存加密憑證庫（kind=network），
+    /// 這裡只留引用。舊資料 secret 明文欄位相容讀取，vault 解鎖後自動
+    /// 遷移清除；vault 不可用時明文暫留並標 plaintext-pending-vault。
     pub connections: Vec<Value>,
     /// v0.19 待接受邀請 [{codeHash,expiresAt,used}]
     pub network_invites: Vec<Value>,

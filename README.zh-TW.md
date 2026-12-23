@@ -1,12 +1,26 @@
-# Meowse（喵斯）v0.20.1
+# Meowse（喵斯）v0.21.0
 
-> 本檔是詳細文件（逐版紀錄/功能對照/架構）。GitHub 首頁與快速上手見 [README.md](README.md)。
+> 本檔是詳細文件（逐版紀錄／功能對照／架構）。GitHub 首頁與快速上手見 [README.md](README.md)，使用者版更新重點見 [CHANGELOG.md](CHANGELOG.md)。
 
-Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本地個人助理：單一執行檔、Linux + Windows、免安裝、local-first、資料只存本機。名字 = Muse + meow。
+**企業內網 AI 助理：跑在你自己電腦上的個人助理，資料不出公司、模型可換、好用的範本可以分享給同事。**
 
-底層 agent 是 Pi 正式 RPC 模式（`pi --mode rpc`，JSONL over stdin/stdout）。Meowse 負責 UI、記憶、目標、排程、子代理、成果庫、核准卡與模型路由；模型推理與工具執行由 Pi 負責。
+Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的單一執行檔（Linux + Windows、免安裝、local-first）。底層 agent 是 Pi 正式 RPC 模式（`pi --mode rpc`，JSONL over stdin/stdout）：Meowse 負責 UI、記憶、目標、排程、子代理、成果庫、核准卡與模型路由；模型推理與工具執行由 Pi 負責。名字 = Muse + meow。
 
-> 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
+- **本地優先、資料不出公司**：對話、記憶、檔案與資料庫預設只存本機資料目錄；對外連線只有你設定開啟的項目（Pi 模型 provider、公司內 MCP、你開啟的瀏覽器頁面、更新檢查、ntfy／Telegram、助理連線對方等）。公司內網、離線環境也能用。
+- **模型可換**：讀你 Pi 既有設定（例如公司 LiteLLM）的模型清單做 deep/fast 路由，不發明 provider model ID；換 provider 或模型，記憶、目標與排程都在。
+- **範本分享**：Space／Bot／排程／公司內連接器可打包分享，包內不含認證與個人資料，匯出前掃描攔截密鑰，對方匯入先預覽、填自己的認證熱載入生效。
+- **結果優先**：處理中只顯示簡潔狀態，完成直接給結果；只有需要你決策／核准時才跳「🙋 需要你幫忙」卡。
+
+> **誠實限制**：無雲端 relay，助理連線為本地直連（同區網／VPN 或可達位址），對方離線或不可達時送不到；電腦關機排程不跑，開機後依規則補跑並提示；無平台推播與多裝置雲端同步（區網 PWA／ntfy／Telegram 為本地替代）。未實機驗證清單見文末。
+
+## 同事試用包
+
+- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明（取得、第一次啟動、卡點排解）
+- [docs/pilot-tasks.zh-TW.md](docs/pilot-tasks.zh-TW.md) — 15 分鐘任務卡
+- [docs/pilot-feedback.zh-TW.md](docs/pilot-feedback.zh-TW.md) — 試用回饋表
+- [docs/pilot-host-guide.zh-TW.md](docs/pilot-host-guide.zh-TW.md) — 主持人手冊（招募、陪跑、彙整）
+
+> 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)；分享與範本見 [docs/sharing-templates.zh-TW.md](docs/sharing-templates.zh-TW.md)。
 
 ## v0.20.1 安全與場景修復
 
@@ -195,27 +209,31 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 - **Feed 品味＋記憶出處**：Love/討論/刪除累積 `memory/TASTE.md` 品味摘要（規則式彙整，非語意學習）注入生成 prompt；記憶 claim 出處鏈（來源對話/日期/claim id），`memory_explain` 可查、`memory_correct` 可糾正並保留取代鏈，Identity 可查可糾正。
 - 截圖：`docs/screenshots/v0.9-cards-approvals.png`。誠實未驗證：真 Pi extension 載入、Windows 實跑（含 Schannel）、真麥克風、公司 MCP 型態。
 
-## 截圖（v0.16.0）
+## 截圖
 
-桌面對話（截圖為示範資料）
+專案看板範本（Space 範本一鍵建立，示範資料）：拖曳卡片、負責人／標籤篩選、進度一目了然
 
-![桌面對話](docs/screenshots/v0.16-desktop-chat.svg)
+![專案看板範本](docs/screenshots/v0.20-template-project-board.svg)
 
-狀態面板（Activity/Approvals/Identity＋服務狀態）
+分享與範本藝廊：6 個 Space 範本一鍵建立；分享包匯出前自動掃描攔截密鑰、匯入先預覽確認
 
-![狀態面板](docs/screenshots/v0.16-status-panel.svg)
+![分享與範本](docs/screenshots/v0.20-share-templates.svg)
 
-Settings 對話框
+Bot／助理範本：晨報主編、會議祕書、專案推進者、研究助理一鍵套用，也可匯出自己的 Bot 範本給同事
 
-![Settings](docs/screenshots/v0.16-settings.svg)
+![Bot 範本](docs/screenshots/v0.20-bot-schedule-templates.svg)
 
-Library 成果庫（Spaces/Documents/Databases）
+Feed：依你的需求在背景寫的短帖，新帖靜靜出現、不打擾聊天
 
-![Library](docs/screenshots/v0.16-library.svg)
+![Feed](docs/screenshots/v0.19-feed.svg)
 
-手機：Feed（底部五分頁）
+助理連線：本地直連（同區網／VPN）、無雲端 relay，分享規則預設「先問我」
 
-<img src="docs/screenshots/v0.16-mobile-feed.svg" width="360" alt="手機 Feed">
+![助理連線](docs/screenshots/v0.19-network.svg)
+
+手機版 Library（底部五分頁）：Space 記帳範例，資料存在該 Space 專屬的本地資料庫
+
+<img src="docs/screenshots/v0.19.2-library-mobile.svg" width="360" alt="手機版 Library">
 
 ## 快速開始
 
