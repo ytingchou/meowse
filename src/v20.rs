@@ -1047,7 +1047,7 @@ pub fn connector_import_preview(package: &Value) -> Result<Value, String> {
             .count();
         if allow_count > 0 {
             warnings.push(format!(
-                "有 {} 個工具被設為 allow（不經核准直接執行）",
+                "有 {} 個工具在包內設為 allow，匯入時會降為 ask（由你重新決定）",
                 allow_count
             ));
         }
@@ -1230,6 +1230,8 @@ pub fn connector_apply_credentials(
             if let Some(perm) = perm.as_str() {
                 let perm = perm.to_ascii_lowercase();
                 if ["allow", "ask", "deny"].contains(&perm.as_str()) {
+                    // v0.20.1 包內 allow 一律降 ask（匯入端重新決定）
+                    let perm = if perm == "allow" { "ask".to_string() } else { perm };
                     clean.insert(tool.clone(), json!(perm));
                 }
             }

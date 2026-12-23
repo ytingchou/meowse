@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.20.0
+# Meowse（喵斯）v0.20.1
 
 > 本檔是詳細文件（逐版紀錄/功能對照/架構）。GitHub 首頁與快速上手見 [README.md](README.md)。
 
@@ -7,6 +7,19 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 底層 agent 是 Pi 正式 RPC 模式（`pi --mode rpc`，JSONL over stdin/stdout）。Meowse 負責 UI、記憶、目標、排程、子代理、成果庫、核准卡與模型路由；模型推理與工具執行由 Pi 負責。
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
+
+## v0.20.1 安全與場景修復
+
+五路掃描（安全/場景/UI/文件/效能）修復批次，六場景模擬見 [docs/scenario-review.zh-TW.md](docs/scenario-review.zh-TW.md)。
+
+- **Network 分享待匯入**：死按鈕修復（kind/名稱顯示、預覽匯入、失敗 toast、匯入後刪除）；簽章 v2 涵蓋 kind/from/ts/nonce（舊版 peer 不相容，雙方需更新）、nonce 重放拒絕、per-peer 速率、hello 限流與欄位驗證；連線資料補進 journal（重啟不遺失）。共享密鑰仍明文存本機 data.json（誠實標示，保護資料目錄）。
+- **SSE 路由**：全域事件送所有訂閱者；有界佇列斷慢訂閱；token 輪替只送本機。
+- **Token 安全**：Windows 走 BCryptGenRandom，失敗拒絕啟動；agent 改範圍受限短期 token（只准工具閘門端點）。
+- **Space/路徑**：HTML/SVG 加 CSP sandbox＋nosniff，開啟走受限連結；路徑穿越（C:/、UNC、symlink）全擋；trash 還原覆寫需確認、purge 限回收桶清單。
+- **資料保護**：data.json 損壞備份原檔＋唯讀，絕不空資料覆寫；draft autosave 改 sidecar 小檔（2.1MB 對話只寫 21B），compaction 門檻相對化。
+- **匯入安全**：connector 先驗證再寫 vault、權限預設 ask、預設停用；Bot 取消真取消、排程預設停用、avatar 驗證；設定段名統一；Space 匯出截斷明確警告。
+- **場景/UI**：onboarding 範本步（可略過）、首頁範本入口、排程簡易時間編輯、排程範本同名後綴、全域搜尋納入 Library、壞 skill 錯誤徽章、手機 Library 工具列兩列、modal focus trap、說明/法務繁中。
+- **文件**：權限模型同步 v0.18（本地預設放行、開關可開回、背景 ask/deny 不變），修正舊文件假宣稱。
 
 ## v0.20.0 分享與範本
 

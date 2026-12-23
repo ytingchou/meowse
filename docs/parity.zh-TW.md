@@ -232,7 +232,7 @@ Top 10 之外但同樣明顯：語音只有瀏覽器 STT/TTS（無即時語音�
 | 真連接執行：Gmail／Calendar／Drive／Spotify／GitHub 等讀寫指令 | **v0.3 公司內真連**：MCP client 支援 stdio／streamable HTTP，`protocolVersion 2025-03-26` 握手，tools/list+call 經 Pi extension `mcp_list`／`mcp_call` 注入 agent；範本為內網 GitLab／Jira Data Center／檔案系統／資料庫唯讀（只填形狀、預設停用） | HTTPS（TLS）transport 與 resources/prompts 已於 v0.8 支援；mTLS/OAuth/sampling 已於 v0.12 支援（自訂 CRL 檔/OCSP stapling 仍明確報錯） | 外部雲端服務授權刻意不做；公司環境離線、內網優先，doctor 檢查 MCP 連通 |
 | Per-action 權限：讀／寫分開 Allow/Ask/Deny、背景同步開關、recipient 許可管理 | **v0.3 已有**：逐工具 allow/ask/deny（唯讀預設 allow、可寫預設 ask 跳核准卡）、`allowBackground` 背景開關預設關、ask 在背景直接擋 | recipient 許可管理不適用（無寄送類雲端 connector）；維持逐工具權限 | — |
 | 重新授權流程（reauthorization_required 明確指引） | **v0.3 部分**：無 OAuth 重新授權；連線錯誤分類呈現（連不上／401／403／404／逾時／協定錯誤／程序死亡）並附修法，見 mcp.zh-TW.md 疑難排解表 | 維持錯誤分類與修法指引 | token 由使用者以 `$VAR` 環境變數自備，過期自行更新 |
-| Skills：技能包列表、啟用、依任務載入 | 部分：掃描 Pi skills＋`~/.meowse/skills` 列表，5 個內建範本（晨報、週報、檔案整理、網頁研究、記憶整理） | Skills 移入設定（對齊 Muse 無 Skills 分頁）；補啟用／停用、檢視內容、新增 skill 表單；範本擴充（Feed 產生、Ideas 策展、目標簡報） | Muse 系統 skills 目錄 ☁️；本地 skill 由使用者與 agent 共寫 |
+| Skills：技能包列表、啟用、依任務載入 | 部分：掃描 Pi skills＋`~/.meowse/skills` 列表，9 個內建範本（晨報、週報、檔案整理、網頁研究、記憶整理、文件建立、研究報告、會議紀錄、試算表分析） | Skills 移入設定（對齊 Muse 無 Skills 分頁）；補啟用／停用、檢視內容、新增 skill 表單；範本擴充（Feed 產生、Ideas 策展、目標簡報） | Muse 系統 skills 目錄 ☁️；本地 skill 由使用者與 agent 共寫 |
 | 自訂 connector：任意 API／MCP 服務接入、憑證安全存放 | **v0.3 已有**：自訂 MCP server 表單（stdio command/args/env、HTTP url/headers、timeout）、`mcp.json` 設定檔、密鑰 `$VAR` 引用＋遮罩顯示、不進匯出備份 | 維持；HTTPS 內網目前需 stdio 包裝 | 託管式 connect link ☁️；本地直接填 |
 | Muse Mail：agent 專屬信箱、收轉寄信、寄信需核准、可排程寄送 | 沒有（v0.3 亦不做） | 不做；公司內信箱若有 MCP server 可自行接入並走權限模型 | muse.ai 信箱 ☁️（需 Meta 服務）；不做假信箱 |
 | 公司／商家 agent：經瀏覽器與商家 agent 交涉前先核准 brief | 沒有 | 瀏覽器任務 brief 核准卡（商家、目標、可分享資訊、可同意範圍） | 依第 10 類本地瀏覽器能力 |

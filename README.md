@@ -4,7 +4,7 @@
 
 Meowse 把 Muse bot 的體驗（串流對話、結果優先 Steps、記憶、目標、排程、子代理、Feed/Ideas、成果庫、核准卡、精巧通知）搬到你自己的電腦上跑：UI、記憶、排程與權限由 Meowse 負責，模型推理與工具執行交給 Pi 正式 RPC 模式（`pi --mode rpc`）。不用雲端帳號、不用把資料交給第三方；公司內網、離線環境也能用（模型走你 Pi 既有設定，例如公司 LiteLLM）。
 
-目前版本：**v0.20.0**。詳細版本紀錄與功能對照見 [README.zh-TW.md](README.zh-TW.md)。
+目前版本：**v0.20.1**。詳細版本紀錄與功能對照見 [README.zh-TW.md](README.zh-TW.md)。
 
 ## 截圖
 
@@ -31,7 +31,7 @@ Library 成果庫：Spaces、Documents、Databases
 ## 功能亮點
 
 - **對話**：SSE 串流、多泡泡分段、處理中仍可切換對話/插話（steer）/排隊（follow-up）、side chats、全文搜尋、附件與圖片、反應與引用回覆。
-- **結果優先**：工具步驟摺疊成「已完成 N 個步驟」；需要你決策時跳「🙋 需要你幫忙」卡與核准卡（危險指令攔截、Always allow 可撤銷、核准歷史可查）。
+- **結果優先**：工具步驟摺疊成「已完成 N 個步驟」；只有真正需要你決策/核准時才跳「🙋 需要你幫忙」卡（本地權限預設放行不頻繁跳卡，設定＞權限可開回「本地危險指令核准」；背景 ask/deny 仍直接擋；分享給別人的助理一律先問）。
 - **記憶與目標**：SOUL/USER/MEMORY/AGENTS + 每日筆記 + people/groups，注入 system prompt；Goals、追蹤、每日自我整理。
 - **排程與主動**：晨報/巡視/週報範本、cron 與一次性排程、錯過補跑、Feed/Ideas、精巧通知（分級、合併去重、免打擾、逐類開關）。
 - **子代理與編排**：背景子代理平行執行、workflow 多步驟引擎、完成喚醒主對話彙整。
@@ -40,6 +40,8 @@ Library 成果庫：Spaces、Documents、Databases
 - **本機瀏覽器自動化**：CDP 直連你自己的 Chrome/Edge（獨立 profile、headed 接管、密碼/結帳停下跳卡）。
 - **穩定性**：supervisor watchdog 崩潰自動重啟、防殭屍、程序樹回收、寫入失敗誠實報錯、自動更新＋新版崩潰自動回退。
 - **桌面常駐**：系統匣、原生通知、開機啟動、Quick chat 快捷鍵（Windows + Linux）；PWA + 區網 TLS + ntfy 手機推送。
+- **助理連線（v0.19）**：Meowse Network 本地直連（同區網/VPN、邀請碼、HMAC 簽章、分享規則預設「先問我」），無雲端 relay；對話式 avatar 與動畫、全介面對齊。
+- **分享與範本（v0.20）**：connector 分享包（不含認證、對方 UI 填自己的進加密憑證庫、熱載入）、6 個 Space 範本藝廊、Bot/排程範本、技能熱重載（9 個內建技能）、去敏診斷包、設定同步包；分享包匯出前掃描攔截密鑰，匯入先預覽確認、不自動安裝。
 
 ## 前置需求（兩種上手方式都要）
 
@@ -75,7 +77,7 @@ cargo build --release
 
 啟動後終端機會印出帶隨機 token 的 localhost URL（`http://127.0.0.1:7788/?token=...`）並自動開瀏覽器；只綁 localhost，不對外網開放。第一次啟動會跑歡迎精靈（助理名字、個性、外觀）。
 
-建議接著安裝核准閘門 extension（危險指令跳核准卡、agent 排程/記憶/MCP/瀏覽器工具都靠它）：
+建議接著安裝 agent 工具 extension（agent 排程/記憶/MCP/瀏覽器工具都靠它；危險指令核准閘門預設關閉、本地放行，可在設定＞權限開回）：
 
 ```bash
 ./target/release/meowse install-extension
@@ -165,10 +167,10 @@ Meowse 有單例鎖，同資料目錄只跑一個；第二個實例會提示既�
 設定＞一般 關閉更新檢查即可；升級改手動下載 binary 覆蓋，或把更新來源指到內網鏡像（`update.json` 的 repo/apiBase）。
 
 **資料會不會上傳？**
-不會。Meowse 只綁 `127.0.0.1` + 隨機 token，資料存本機資料目錄；對外連線只有你設定的 Pi provider、公司內 MCP、你開啟的瀏覽器頁面與（可關的）更新檢查。不要把 port 轉發到外網。
+不會。Meowse 預設只綁 `127.0.0.1` + 隨機 token，資料存本機資料目錄。對外連線清單（全部需你設定/開啟）：Pi provider（模型）、公司內 MCP server、本機瀏覽器開啟的頁面、更新檢查（可關）、ntfy 推送（自備 topic）、Telegram bot（自備憑證）、Meowse Network 對方助理（邀請連線後直連）、區網模式（預設關、裝置 token）。不要把 port 轉發到外網。
 
 **agent 會不會亂刪檔案？**
-強烈建議裝核准閘門（`meowse install-extension`）：危險 bash/PowerShell/cmd 與敏感寫檔會跳核准卡，你按了才執行；核准歷史可查、Always allow 可撤銷。
+本地權限模型（v0.18 起）：前景本地動作預設放行、不跳核准卡（公司離線前提），核准歷史仍記錄；想要危險 bash/PowerShell/cmd 與敏感寫檔逐次核准，到設定＞權限開啟「本地危險指令核准」。背景任務的 ask/deny 不受影響（直接擋），憑證接管、workflow 人工核准點與 Network 分享永遠先問。
 
 ## Maintainer：怎麼發版（release）
 
@@ -190,6 +192,9 @@ Meowse 有單例鎖，同資料目錄只跑一個；第二個實例會提示既�
 - [docs/completion-100.zh-TW.md](docs/completion-100.zh-TW.md) — 176 項完成度檢查清單
 - [docs/gap-audit-fine.zh-TW.md](docs/gap-audit-fine.zh-TW.md) — 穩定性/可用性/UX 細落差盤整
 - [docs/audit-performance-proactive-memory.zh-TW.md](docs/audit-performance-proactive-memory.zh-TW.md) — 效能/主動/記憶盤點
+- [docs/sharing-templates.zh-TW.md](docs/sharing-templates.zh-TW.md) — 分享包與範本（connector/Space/Bot/設定同步）
+- [docs/ui-review-alignment.zh-TW.md](docs/ui-review-alignment.zh-TW.md) — 全介面 review 對齊紀錄
+- [docs/scenario-review.zh-TW.md](docs/scenario-review.zh-TW.md) — 六場景真實使用模擬與修復狀態
 
 ## 誠實標示
 
@@ -199,7 +204,8 @@ Meowse 有單例鎖，同資料目錄只跑一個；第二個實例會提示既�
 ## 安全須知
 
 - 只綁 `127.0.0.1` + 隨機 token；不要把 port 轉發到外網。區網模式預設關，開啟有強警告與裝置 token。
-- agent 能操作本機檔案與指令，核准閘門 extension 強烈建議安裝。
+- agent 能操作本機檔案與指令；本地預設放行，需要逐次核准請開設定＞權限的「本地危險指令核准」。agent 程序只拿到範圍受限短期 token（只准 agent 工具端點），拿不到主 token。
+- Meowse Network 連線共享密鑰目前明文存於本機 `data.json`（不在加密憑證庫），請保護資料目錄權限。
 - 密鑰不要寫進記憶檔；MCP 密鑰用 `$VAR` 引用或加密憑證庫，UI 遮罩顯示。
 
 ## 授權

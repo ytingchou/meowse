@@ -22,29 +22,16 @@ pub fn new_id(prefix: &str) -> String {
     format!("{}-{:x}-{:x}", prefix, t, n)
 }
 
+/// v0.20.1：OS 強亂數 token（Windows BCryptGenRandom / Unix /dev/urandom，
+/// 經 v11::random_hex）。失敗回 Err，絕不退回時間/pid 弱亂數。
+pub fn random_token_result() -> Result<String, String> {
+    crate::v11::random_hex(16)
+}
+
+/// 相容舊呼叫端：強亂數失敗時 panic 拒絕繼續（不產生可預測 token）。
+/// 啟動路徑請用 random_token_result 顯示錯誤後退出。
 pub fn random_token() -> String {
-    // 本機隨機 token：優先讀 OS 亂數，失敗時退回時間雜湊（僅 localhost 使用）
-    let mut buf = [0u8; 16];
-    let ok = fs::File::open("/dev/urandom")
-        .and_then(|mut f| {
-            use std::io::Read;
-            f.read_exact(&mut buf)
-        })
-        .is_ok();
-    if !ok {
-        let t = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let mut x = t ^ ((std::process::id() as u128) << 64);
-        for b in buf.iter_mut() {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            *b = (x & 0xff) as u8;
-        }
-    }
-    buf.iter().map(|b| format!("{:02x}", b)).collect()
+    random_token_result().expect("OS 強亂數不可用，拒絕產生弱 token")
 }
 
 /// 資料目錄：MEOWSE_HOME 覆寫；Windows %APPDATA%\Meowse；其他 ~/.meowse

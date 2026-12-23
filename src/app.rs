@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -67,7 +67,14 @@ pub struct App {
     /// v0.6：session 建立時的記憶簽名（mtime 變更 → 下一則訊息重啟 session）
     session_sigs: Mutex<HashMap<String, String>>,
     streams: Mutex<HashMap<String, StreamBuf>>,
-    subs: Mutex<Vec<(String, Sender<String>)>>, // (chatId 或 "*", sender)
+    /// (chatId 或 "*", sender, 是否本機 loopback 訂閱)；token 輪替只送本機
+    subs: Mutex<Vec<(String, SyncSender<String>, bool)>>,
+    /// v0.20.1 agent 範圍受限短期 token：token -> 到期 ms（只准 agent/tools 等端點）
+    agent_tokens: Mutex<HashMap<String, i64>>,
+    /// v0.20.1 Space 受限開啟連結：token -> (path, 到期 ms)
+    file_tokens: Mutex<HashMap<String, (String, i64)>>,
+    /// v0.20.1 Network hello 限流：peer IP -> (次數, 視窗起點)
+    hello_attempts: Mutex<HashMap<String, (u32, i64)>>,
     help_waiters: HelpWaiters,
     pub pi_info: Mutex<PiInfo>,
     models: Mutex<Vec<Value>>,
@@ -128,6 +135,19 @@ pub struct App {
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// v0.20.1 SSE 路由規則（可單測）：全域事件送全部；對話事件送該對話＋全域訂閱。
+pub fn sse_route_matches(subscriber_chat: &str, event_chat: &str) -> bool {
+    event_chat == "*" || subscriber_chat == "*" || subscriber_chat == event_chat
+}
+
+/// v0.20.1 agent 短期 token 只准這些端點（extension 實際呼叫面）。
+pub fn agent_token_allowed(method: &str, path: &str) -> bool {
+    method == "POST" && matches!(path,
+        "/api/agent/tools" | "/api/browser/action" | "/api/mcp/call"
+        | "/api/mcp/tools" | "/api/mcp/resources" | "/api/mcp/resource-read"
+        | "/api/mcp/prompts" | "/api/mcp/prompt-get")
+}
+
 impl App {
     pub fn new(home: PathBuf, token: String, force_demo: bool) -> Arc<App> {
         let mut store = Store::open(home.clone());
@@ -148,6 +168,9 @@ impl App {
             session_sigs: Mutex::new(HashMap::new()),
             streams: Mutex::new(HashMap::new()),
             subs: Mutex::new(Vec::new()),
+            agent_tokens: Mutex::new(HashMap::new()),
+            file_tokens: Mutex::new(HashMap::new()),
+            hello_attempts: Mutex::new(HashMap::new()),
             help_waiters: Arc::new(Mutex::new(HashMap::new())),
             pi_info: Mutex::new(pi_info),
             models: Mutex::new(Vec::new()),
@@ -186,11 +209,16 @@ impl App {
         // Activity/Inbox + 通知；確認待確認更新（新版版本吻合才算成功）
         app.recover_interrupted_work();
         app.consume_service_events();
-        // v0.16 背景預熱搜尋索引，首次搜尋不卡；完成前 /api/search 標 indexing
+        // v0.20.1 背景預熱對話＋記憶索引：只短暫借 store 取 Arc/home/對話
+        // 快照，建索引期間不握 store 鎖；完成前搜尋 API 標 indexing
         {
+            let (chat_idx, mem_idx, home, chats) = app.store
+                .lock().unwrap_or_else(|e| e.into_inner()).index_handles();
             let app2 = app.clone();
             std::thread::spawn(move || {
-                app2.store.lock().unwrap_or_else(|e| e.into_inner()).warm_search_index();
+                mem_idx.write().unwrap_or_else(|e| e.into_inner()).sync_home(&home);
+                chat_idx.write().unwrap_or_else(|e| e.into_inner())
+                    .sync_chats(&chats, true);
                 app2.search_warming.store(false, std::sync::atomic::Ordering::SeqCst);
             });
         }
@@ -275,10 +303,17 @@ impl App {
             }
         }
         let s = v.to_string();
+        // v0.20.1 路由：全域事件（chat_id="*"）送所有訂閱者；對話事件送
+        // 該對話訂閱者與全域訂閱者。token 輪替含新主 token，只送本機
+        // loopback 訂閱，絕不送 LAN 裝置。佇列滿（慢訂閱）即斷開該訂閱。
+        let local_only = v["type"].as_str() == Some("token-rotated");
         let mut subs = self.subs.lock().unwrap_or_else(|e| e.into_inner());
-        subs.retain(|(cid, tx)| {
-            if cid == "*" || cid == chat_id {
-                tx.send(s.clone()).is_ok()
+        subs.retain(|(cid, tx, local)| {
+            if local_only && !local {
+                return true;
+            }
+            if sse_route_matches(cid, chat_id) {
+                tx.try_send(s.clone()).is_ok()
             } else {
                 true
             }
@@ -838,9 +873,20 @@ impl App {
     }
 
     fn pi_envs(&self, chat_id: &str, background: bool) -> Vec<(String, String)> {
+        // v0.20.1：不再把主 token 給 agent 程序。每次 spawn 發範圍受限
+        // 短期 token（12 小時，只准 agent/tools、browser/action、mcp 呼叫面；
+        // 不能讀對話/設定/憑證庫、不能 reset）。主 token 輪替不影響它，
+        // 它也無法繞過那些端點內的權限閘門。
+        let agent_token = crate::v11::random_hex(24).unwrap_or_else(|_| util::random_token());
+        {
+            let now = util::now_ms();
+            let mut map = self.agent_tokens.lock().unwrap_or_else(|e| e.into_inner());
+            map.retain(|_, exp| *exp > now);
+            map.insert(agent_token.clone(), now + 12 * 3600 * 1000);
+        }
         vec![
             ("MEOWSE_API".into(), self.api_base.lock().unwrap_or_else(|e| e.into_inner()).clone()),
-            ("MEOWSE_TOKEN".into(), self.token.clone()),
+            ("MEOWSE_TOKEN".into(), agent_token),
             ("MEOWSE_CHAT_ID".into(), chat_id.to_string()),
             ("MEOWSE_BACKGROUND".into(), if background { "1".into() } else { "0".into() }),
             ("MEOWSE_LOCAL_APPROVAL".into(),
@@ -3450,12 +3496,39 @@ impl App {
             .or_else(|| req.header("x-meowse-token").map(|t| t.to_string()))
             .unwrap_or_default();
         if presented.is_empty() {
-            return false;
+            // 受限開啟連結不帶主 token，ftoken 檢查在下方仍須執行
+            if !(req.method == "GET" && req.path == "/api/spaces/file"
+                && req.query.contains_key("ftoken")) {
+                return false;
+            }
         }
         let current = self.token_override.lock().unwrap_or_else(|e| e.into_inner()).clone()
             .unwrap_or_else(|| self.token.clone());
         if crate::v11::ct_eq(presented.as_bytes(), current.as_bytes()) {
             return true;
+        }
+        // v0.20.1 agent 範圍受限短期 token：只准白名單端點
+        if agent_token_allowed(&req.method, &req.path) {
+            let now = util::now_ms();
+            let mut map = self.agent_tokens.lock().unwrap_or_else(|e| e.into_inner());
+            map.retain(|_, exp| *exp > now);
+            if map.contains_key(&presented) {
+                return true;
+            }
+        }
+        // v0.20.1 Space 受限開啟連結：只准該檔 GET（ftoken 參數）
+        if req.method == "GET" && req.path == "/api/spaces/file" {
+            if let Some(ft) = req.query.get("ftoken") {
+                let want = req.query.get("path").cloned().unwrap_or_default();
+                let now = util::now_ms();
+                let mut map = self.file_tokens.lock().unwrap_or_else(|e| e.into_inner());
+                map.retain(|_, (_, exp)| *exp > now);
+                if let Some((path, _)) = map.get(ft) {
+                    if *path == want {
+                        return true;
+                    }
+                }
+            }
         }
         // v0.11 區網裝置 token：只在區網模式開啟時生效，可撤銷
         let settings = crate::v11::load_v11_settings(&self.home);
@@ -3603,7 +3676,7 @@ impl App {
         })).collect();
         json!({"peerId": peer_id, "ownerName": owner, "assistantName": assistant,
                "endpoint": store.db.config.network_endpoint, "connections": conns,
-               "note": "本地優先直連（同區網/VPN 或可達位址），無雲端 relay；雙方離線或位址不可達時訊息送不到，不假裝跟雲端相同。"})
+               "note": "本地優先直連（同區網/VPN 或可達位址），無雲端 relay；雙方離線或位址不可達時訊息送不到，不假裝跟雲端相同。注意：連線共享密鑰目前以明文存於本機 data.json（不在加密憑證庫內），請保護資料目錄權限；疑似外洩請封鎖並重新連線換密鑰。"})
     }
 
     fn network_create_invite(&self, endpoint: &str) -> Result<Value, String> {
@@ -3669,10 +3742,41 @@ impl App {
     }
 
     /// 對方助理打來的 hello（免 token，靠一次性邀請碼驗證）
-    fn network_hello(&self, body: &Value) -> Response {
+    /// v0.20.1：per-IP 限流＋欄位驗證（secret 長度、peerId 格式/重複、endpoint scheme）
+    fn network_hello(&self, body: &Value, peer_ip: &str) -> Response {
+        {
+            let now = util::now_ms();
+            let mut map = self.hello_attempts.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = map.entry(peer_ip.to_string()).or_insert((0, now));
+            if now - entry.1 > 60_000 { *entry = (0, now); }
+            entry.0 += 1;
+            if entry.0 > 10 {
+                return Response::json(429, &json!({"ok": false,
+                    "error": "hello 嘗試太頻繁，請一分鐘後再試"}));
+            }
+        }
         let code = body["code"].as_str().unwrap_or("");
+        let peer_id = body["peerId"].as_str().unwrap_or("");
+        let secret = body["secret"].as_str().unwrap_or("");
+        let endpoint = body["endpoint"].as_str().unwrap_or("");
+        let owner = body["ownerName"].as_str().unwrap_or("");
+        let assistant = body["assistantName"].as_str().unwrap_or("");
+        let peer_ok = (8..=128).contains(&peer_id.len())
+            && peer_id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':'));
+        let secret_ok = secret.len() >= 32 && secret.len() <= 256
+            && secret.chars().all(|c| c.is_ascii_hexdigit());
+        let endpoint_ok = (endpoint.starts_with("http://") || endpoint.starts_with("https://"))
+            && endpoint.len() <= 300 && !endpoint.contains('@');
+        if code.is_empty() || code.len() > 128 || !peer_ok || !secret_ok || !endpoint_ok
+            || owner.chars().count() > 80 || assistant.chars().count() > 80 {
+            return Response::json(400, &json!({"ok": false, "error": "hello 欄位不合法"}));
+        }
         let hash = crate::v09::sha256_hex(code.as_bytes());
         let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        if store.db.connections.iter().any(|c| c["peerId"].as_str() == Some(peer_id)) {
+            return Response::json(409, &json!({"ok": false,
+                "error": "此 peerId 已有連線；如需重新連線，請先在設定＞連線刪除舊連線"}));
+        }
         let now = util::now_ms();
         let idx = store.db.network_invites.iter().position(|i|
             i["codeHash"].as_str() == Some(hash.as_str())
@@ -3683,12 +3787,11 @@ impl App {
         };
         store.db.network_invites[idx]["used"] = json!(true);
         let conn = json!({
-            "id": util::new_id("conn"), "peerId": body["peerId"],
-            "ownerName": body["ownerName"], "assistantName": body["assistantName"],
-            "endpoint": body["endpoint"], "secret": body["secret"],
+            "id": util::new_id("conn"), "peerId": peer_id,
+            "ownerName": owner, "assistantName": assistant,
+            "endpoint": endpoint.trim_end_matches('/'), "secret": secret,
             "rule": "ask", "blocked": false, "createdAt": now, "lastSeenAt": now, "chatId": "",
         });
-        store.db.connections.retain(|c| c["peerId"] != conn["peerId"]);
         store.db.connections.push(conn.clone());
         store.db.inbox.push(crate::store::InboxItem {
             id: util::new_id("inbox"),
@@ -3703,9 +3806,11 @@ impl App {
         Response::json(200, &json!({"ok": true}))
     }
 
-    fn network_sign(secret: &str, ts: i64, nonce: &str, text: &str) -> String {
+    /// v0.20.1 簽章 v2：涵蓋 fromPeerId＋kind，防竄改種類/冒名轉送
+    fn network_sign(secret: &str, from: &str, kind: &str, ts: i64, nonce: &str, text: &str) -> String {
         let mac = crate::v11::hmac_sha256(secret.as_bytes(),
-            &[ts.to_string().as_bytes(), nonce.as_bytes(), text.as_bytes()]);
+            &[b"meowse-network-v2", from.as_bytes(), kind.as_bytes(),
+              ts.to_string().as_bytes(), nonce.as_bytes(), text.as_bytes()]);
         mac.iter().map(|b| format!("{:02x}", b)).collect()
     }
 
@@ -3719,7 +3824,7 @@ impl App {
         let (peer_id, _o, _a) = self.network_identity();
         let ts = util::now_ms();
         let nonce = crate::v11::random_hex(8)?;
-        let sig = Self::network_sign(conn["secret"].as_str().unwrap_or(""), ts, &nonce, text);
+        let sig = Self::network_sign(conn["secret"].as_str().unwrap_or(""), &peer_id, kind, ts, &nonce, text);
         let payload = json!({"fromPeerId": peer_id, "kind": kind, "text": text,
                              "ts": ts, "nonce": nonce, "sig": sig});
         let endpoint = conn["endpoint"].as_str().unwrap_or("").trim_end_matches('/');
@@ -3762,17 +3867,37 @@ impl App {
         if conn["blocked"].as_bool() == Some(true) {
             return Response::json(403, &json!({"ok": false, "error": "已被封鎖"}));
         }
-        let expect = Self::network_sign(conn["secret"].as_str().unwrap_or(""), ts, nonce, text);
+        let expect = Self::network_sign(conn["secret"].as_str().unwrap_or(""), from, kind, ts, nonce, text);
         if !crate::v11::ct_eq(expect.as_bytes(), sig.as_bytes()) {
             return Response::json(403, &json!({"ok": false, "error": "簽章驗證失敗"}));
         }
-        // 速率限制：同一連線一分鐘最多 20 則（以 activity 計數近似）
+        // v0.20.1 nonce 已用集合（窗內持久化於連線）＋per-peer 速率限制
         let now = util::now_ms();
-        let recent = store.db.activity.iter()
-            .filter(|a| a["kind"].as_str() == Some("network-in")
-                && a["ts"].as_i64().unwrap_or(0) > now - 60_000).count();
-        if recent >= 20 {
-            return Response::json(429, &json!({"ok": false, "error": "訊息太頻繁，請稍後再試"}));
+        if nonce.is_empty() || nonce.len() > 64 {
+            return Response::json(400, &json!({"ok": false, "error": "nonce 不合法"}));
+        }
+        {
+            let conn_mut = store.db.connections.iter_mut()
+                .find(|c| c["peerId"].as_str() == Some(from)).unwrap();
+            let mut used: Vec<Value> = conn_mut["usedNonces"].as_array().cloned()
+                .unwrap_or_default().into_iter()
+                .filter(|u| u["ts"].as_i64().unwrap_or(0) > now - 10 * 60 * 1000).collect();
+            if used.iter().any(|u| u["nonce"].as_str() == Some(nonce)) {
+                return Response::json(403, &json!({"ok": false,
+                    "error": "nonce 已使用（疑似重放），已拒絕"}));
+            }
+            let mut recent: Vec<i64> = conn_mut["recentMsgTs"].as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_i64())
+                    .filter(|t| *t > now - 60_000).collect())
+                .unwrap_or_default();
+            if recent.len() >= 20 {
+                return Response::json(429, &json!({"ok": false,
+                    "error": "訊息太頻繁，請稍後再試"}));
+            }
+            used.push(json!({"nonce": nonce, "ts": now}));
+            recent.push(now);
+            conn_mut["usedNonces"] = json!(used);
+            conn_mut["recentMsgTs"] = json!(recent);
         }
         let owner = conn["ownerName"].as_str().unwrap_or("對方").to_string();
         let assistant = conn["assistantName"].as_str().unwrap_or("助理").to_string();
@@ -3801,18 +3926,55 @@ impl App {
         // v0.20 分享包：不自動安裝，存待匯入區等主人預覽確認
         let mut display_text = text.to_string();
         if kind == "share-package" {
-            if let Ok(wrapper) = serde_json::from_str::<Value>(text) {
-                let pkg_label = wrapper["label"].as_str().unwrap_or("分享包").to_string();
-                let dir = self.home.join("workspace/library/imports");
-                let _ = fs::create_dir_all(&dir);
-                let id = util::new_id("share");
-                let saved = json!({"label": pkg_label, "from": owner,
-                    "receivedAt": now, "package": wrapper["package"]});
-                let _ = util::atomic_write(&dir.join(format!("{}.json", id)),
-                    saved.to_string().as_bytes());
-                display_text = format!("傳來{}，已存入待匯入區。請到設定＞分享與範本預覽後再決定是否匯入（不會自動安裝）。", pkg_label);
-            } else {
-                display_text = "傳來一個格式不正確的分享包，已忽略。".to_string();
+            // v0.20.1 robust 解析：接受 {label,package} wrapper，也接受
+            // package 本體；package 缺失/無 kind 不存死包，誠實告知。
+            let parsed = serde_json::from_str::<Value>(text).ok();
+            let extracted = parsed.as_ref().and_then(|wrapper| {
+                let pkg = if wrapper["package"].is_object() {
+                    wrapper["package"].clone()
+                } else if wrapper["kind"].as_str()
+                    .map(|k| k.starts_with("meowse-") && k != "meowse-share")
+                    .unwrap_or(false) {
+                    wrapper.clone()
+                } else {
+                    return None;
+                };
+                let kind_ok = pkg["kind"].as_str()
+                    .map(|k| k.starts_with("meowse-")).unwrap_or(false);
+                if !kind_ok { return None; }
+                let label = wrapper["label"].as_str()
+                    .filter(|l| !l.trim().is_empty())
+                    .map(|l| l.to_string())
+                    .unwrap_or_else(|| format!("{} 分享包",
+                        pkg["name"].as_str()
+                            .or_else(|| pkg["persona"]["name"].as_str())
+                            .unwrap_or("未命名")));
+                Some((label, pkg))
+            });
+            match extracted {
+                Some((pkg_label, package)) => {
+                    let dir = self.home.join("workspace/library/imports");
+                    let id = util::new_id("share");
+                    let pkg_kind = package["kind"].as_str().unwrap_or("").to_string();
+                    let pkg_name = package["name"].as_str()
+                        .or_else(|| package["persona"]["name"].as_str())
+                        .or_else(|| package["title"].as_str())
+                        .unwrap_or("").to_string();
+                    let saved = json!({"label": pkg_label, "from": owner,
+                        "receivedAt": now, "packageKind": pkg_kind,
+                        "packageName": pkg_name, "package": package});
+                    let write = fs::create_dir_all(&dir).map_err(|e| e.to_string())
+                        .and_then(|_| util::atomic_write(
+                            &dir.join(format!("{}.json", id)),
+                            saved.to_string().as_bytes()).map_err(|e| e.to_string()));
+                    display_text = match write {
+                        Ok(()) => format!("傳來{}，已存入待匯入區。請到設定＞分享與範本預覽後再決定是否匯入（不會自動安裝）。", pkg_label),
+                        Err(e) => format!("傳來{}，但存入待匯入區失敗（{}），請對方重傳。", pkg_label, e),
+                    };
+                }
+                None => {
+                    display_text = "傳來一個格式不正確的分享包（缺少 package 或 kind），已忽略，未存入待匯入區。".to_string();
+                }
             }
         }
         if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
@@ -3877,7 +4039,7 @@ impl App {
         // message 靠 HMAC 簽章＋連線狀態，見 network_hello/network_message）
         if req.method == "POST" && req.path == "/api/network/hello" {
             let body: Value = serde_json::from_slice(&req.body).unwrap_or(json!({}));
-            return self.network_hello(&body);
+            return self.network_hello(&body, &req.peer);
         }
         if req.method == "POST" && req.path == "/api/network/message" {
             let body: Value = serde_json::from_slice(&req.body).unwrap_or(json!({}));
@@ -3956,10 +4118,11 @@ impl App {
             ("GET", ["api", "events"]) => {
                 let (tx, rx) = crate::http::sse_channel();
                 let chat = req.query.get("chat").cloned().unwrap_or_else(|| "*".into());
+                let local = matches!(req.peer.as_str(), "127.0.0.1" | "::1" | "localhost");
                 // v0.14 連上先推一次目前狀態給這個訂閱者（狀態列不必等變化）
-                let _ = tx.send(json!({"type": "status",
+                let _ = tx.try_send(json!({"type": "status",
                     "service": self.service_status_json()}).to_string());
-                self.subs.lock().unwrap_or_else(|e| e.into_inner()).push((chat, tx));
+                self.subs.lock().unwrap_or_else(|e| e.into_inner()).push((chat, tx, local));
                 Response::Sse(rx)
             }
             _ => {
@@ -4116,7 +4279,15 @@ impl App {
                             c.archived = false;
                         }
                     }
-                    store.save();
+                    let draft_only = body.get("draft").is_some()
+                        && ["title", "archived", "pinned", "isMain"].iter()
+                            .all(|k| body.get(k).is_none());
+                    if draft_only {
+                        let _ = store.save_drafts_sidecar();
+                    } else {
+                        store.save();
+                        let _ = store.save_drafts_sidecar();
+                    }
                     ok(json!({"ok":true}))
                 } else {
                     err("找不到對話")
@@ -4435,8 +4606,11 @@ impl App {
                 let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(c) = store.db.chats.iter_mut().find(|c| &c.id == id) {
                     c.draft = body["draft"].as_str().unwrap_or("").chars().take(20_000).collect();
-                    store.save();
-                    ok(json!({"ok": true}))
+                    // v0.20.1 只寫 drafts.json sidecar，不觸發全量 save/快照
+                    match store.save_drafts_sidecar() {
+                        Ok(bytes) => ok(json!({"ok": true, "sidecarBytes": bytes})),
+                        Err(e) => err(&e),
+                    }
                 } else { err("找不到對話") }
             }
             ("POST", ["api", "inbox", "read-all"]) => {
@@ -4988,6 +5162,32 @@ impl App {
             }
             // ---------- 成果庫 ----------
             ("GET", ["api", "spaces"]) => ok(json!(self.list_spaces())),
+            ("POST", ["api", "spaces", "open-link"]) => {
+                // v0.20.1 受限開啟連結：5 分鐘、只准該檔，避免主 token 進
+                // HTML/SVG 的 location 被腳本讀走
+                let rel = body["path"].as_str().unwrap_or("").to_string();
+                let valid = {
+                    let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                    store.safe_path_in(&rel, &["workspace/"])
+                        .map(|p| p.is_file()).unwrap_or(false)
+                };
+                if !valid {
+                    err("檔案不存在或路徑不合法")
+                } else {
+                    match crate::v11::random_hex(24) {
+                        Ok(ft) => {
+                            let exp = util::now_ms() + 5 * 60 * 1000;
+                            let mut map = self.file_tokens.lock().unwrap_or_else(|e| e.into_inner());
+                            map.retain(|_, (_, e)| *e > util::now_ms());
+                            map.insert(ft.clone(), (rel.clone(), exp));
+                            ok(json!({"ok": true, "expiresAt": exp,
+                                "url": format!("/api/spaces/file?path={}&ftoken={}",
+                                    crate::http::url_encode(&rel), ft)}))
+                        }
+                        Err(e) => err(&e),
+                    }
+                }
+            }
             ("GET", ["api", "spaces", "file"]) => {
                 let rel = req.query.get("path").cloned().unwrap_or_default();
                 if let Err(e) = self.space_gate(&rel, false) { return err(&e); }
@@ -5030,6 +5230,13 @@ impl App {
                         }
                         // v0.17.1：Range 串流（影片拖曳/邊播邊載）；不合法 range 回完整內容
                         headers.push(("Accept-Ranges".into(), "bytes".into()));
+                        headers.push(("X-Content-Type-Options".into(), "nosniff".into()));
+                        // v0.20.1 HTML/SVG 是不可信內容：CSP sandbox 隔離同源，
+                        // 腳本拿不到主頁面 DOM/storage；開啟連結另走受限 ftoken
+                        if matches!(ext.as_str(), "html" | "htm" | "svg") {
+                            headers.push(("Content-Security-Policy".into(),
+                                "sandbox allow-scripts".into()));
+                        }
                         if let Some(range) = req.header("range") {
                             if let Some((start, end)) =
                                 crate::http::parse_range(range, data.len() as u64)
@@ -5063,7 +5270,9 @@ impl App {
             ("GET", ["api", "memory", "file"]) => {
                 let rel = req.query.get("path").cloned().unwrap_or_default();
                 let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
-                match store.safe_path(&rel) {
+                match store.safe_path_in(&rel, &["MEMORY.md", "SOUL.md", "IDENTITY.md",
+                        "USER.md", "AGENTS.md", "memory/"])
+                    .filter(|_| rel.ends_with(".md")) {
                     Some(p) => match fs::read_to_string(&p) {
                         Ok(c) => ok(json!({"path":rel,"content":c})),
                         Err(_) => err("讀不到檔案"),
@@ -5074,7 +5283,9 @@ impl App {
             ("PUT", ["api", "memory", "file"]) => {
                 let rel = body["path"].as_str().unwrap_or("").to_string();
                 let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
-                match store.safe_path(&rel) {
+                match store.safe_path_in(&rel, &["MEMORY.md", "SOUL.md", "IDENTITY.md",
+                        "USER.md", "AGENTS.md", "memory/"])
+                    .filter(|_| rel.ends_with(".md")) {
                     Some(p) => {
                         match util::atomic_write(&p, body["content"].as_str().unwrap_or("").as_bytes()) {
                             Ok(()) => ok(json!({"ok":true})),
@@ -5089,7 +5300,8 @@ impl App {
                 if q.trim().is_empty() {
                     return ok(json!([]));
                 }
-                ok(json!(self.store.lock().unwrap_or_else(|e| e.into_inner()).memory_search(&q)))
+                ok(json!({"indexing": self.search_warming.load(std::sync::atomic::Ordering::SeqCst),
+                    "results": self.store.lock().unwrap_or_else(|e| e.into_inner()).memory_search(&q)}))
             }
 
             // ---------- v0.3 公司內 MCP ----------
@@ -5928,24 +6140,47 @@ impl App {
             ("GET", ["api", "trash"]) => ok(json!(self.store.lock().unwrap_or_else(|e| e.into_inner()).db.trash)),
             ("POST", ["api", "trash", "restore"]) => {
                 let trash_path=body["trashPath"].as_str().unwrap_or("").to_string();
+                let overwrite=body["overwrite"].as_bool().unwrap_or(false);
                 let mut store=self.store.lock().unwrap_or_else(|e| e.into_inner());
                 let item=store.db.trash.iter().find(|t|t["trashPath"].as_str()==Some(&trash_path)).cloned();
                 match item{ Some(it)=>{
-                    let dest=self.home.join(it["path"].as_str().unwrap_or(""));
-                    if let Some(parent)=dest.parent(){ let _=fs::create_dir_all(parent); }
-                    match fs::rename(self.home.join(&trash_path),&dest){ Ok(())=>{
-                        store.db.trash.retain(|t|t["trashPath"].as_str()!=Some(&trash_path));
-                        store.save(); ok(json!({"ok":true}))
-                    } Err(e)=>err(&e.to_string()) }
+                    let dest_rel=it["path"].as_str().unwrap_or("").to_string();
+                    let src=store.safe_path_in(&trash_path,&["workspace/.trash/"]);
+                    let dest=store.safe_path_in(&dest_rel,&["workspace/"]);
+                    match (src,dest){ (Some(src),Some(dest))=>{
+                        if dest.exists() && !overwrite {
+                            // v0.20.1 不靜默覆寫：回 needConfirm，UI 確認後帶 overwrite 重送
+                            Response::json(409,&json!({"ok":false,"needConfirm":true,
+                                "error":format!("原位置已有同名檔案「{}」，還原會覆寫它。確認要覆寫嗎？",dest_rel)}))
+                        } else {
+                            if let Some(parent)=dest.parent(){ let _=fs::create_dir_all(parent); }
+                            if dest.exists(){ let _=fs::remove_file(&dest); }
+                            match fs::rename(&src,&dest){ Ok(())=>{
+                                store.db.trash.retain(|t|t["trashPath"].as_str()!=Some(&trash_path));
+                                store.save(); ok(json!({"ok":true}))
+                            } Err(e)=>err(&e.to_string()) }
+                        }
+                    } _=>err("路徑不合法") }
                 } None=>err("回收桶找不到此項目") }
             }
             ("POST", ["api", "trash", "purge"]) => {
                 let trash_path=body["trashPath"].as_str().unwrap_or("").to_string();
-                if !trash_path.starts_with("workspace/.trash/"){ return err("路徑不合法"); }
-                let _=fs::remove_file(self.home.join(&trash_path));
                 let mut store=self.store.lock().unwrap_or_else(|e| e.into_inner());
-                store.db.trash.retain(|t|t["trashPath"].as_str()!=Some(&trash_path));
-                store.save(); ok(json!({"ok":true}))
+                // v0.20.1 只刪回收桶清單內、且 canonicalize 後仍在 .trash 的檔案
+                let listed=store.db.trash.iter().any(|t|t["trashPath"].as_str()==Some(&trash_path));
+                if !listed { return err("回收桶找不到此項目"); }
+                match store.safe_path_in(&trash_path,&["workspace/.trash/"]) {
+                    Some(p) if p.is_file() => {
+                        match fs::remove_file(&p) {
+                            Ok(()) => {
+                                store.db.trash.retain(|t|t["trashPath"].as_str()!=Some(&trash_path));
+                                store.save(); ok(json!({"ok":true}))
+                            }
+                            Err(e)=>err(&e.to_string()),
+                        }
+                    }
+                    _=>err("路徑不合法"),
+                }
             }
             ("GET", ["api", "spaces", "state"]) => {
                 let rel=req.query.get("path").cloned().unwrap_or_default();
@@ -7387,7 +7622,10 @@ impl App {
                         let name = if name.is_empty() {
                             p.file_name().unwrap_or_default().to_string_lossy().to_string()
                         } else { name };
-                        let enabled = !disabled.contains(&name);
+                        // v0.20.1 壞 skill 標停用＋錯誤（不注入、不假裝正常）
+                        let error = crate::v10::validate_skill_content(&content)
+                            .err().unwrap_or_default();
+                        let enabled = error.is_empty() && !disabled.contains(&name);
                         out.push(json!({
                             "name": name,
                             "description": desc,
@@ -7395,6 +7633,7 @@ impl App {
                             "path": skill_md.display().to_string(),
                             "source": source,
                             "enabled": enabled,
+                            "error": error,
                             "managed": source == "meowse",
                         }));
                     }
@@ -12062,20 +12301,38 @@ impl App {
         let manifest = crate::v13::load_manifest(&self.home, rel).ok().flatten();
         let mut records = json!({});
         let mut record_count = 0usize;
+        // v0.20.1 匯出截斷/失敗明確警告，不靜默丟資料
+        let mut warnings: Vec<String> = Vec::new();
         if include_records {
-            if let Some(m) = &manifest {
-                if let Some(tables) = m["tables"].as_array() {
-                    for t in tables {
-                        let tname = t["name"].as_str().unwrap_or("");
-                        if tname.is_empty() { continue; }
-                        if let Ok(q) = crate::v13::records_query(
-                            &self.home, rel, tname, &json!({}), "id asc", 1000, 0) {
-                            let rows = q["rows"].clone();
-                            record_count += rows.as_array().map(|a| a.len()).unwrap_or(0);
-                            records[tname] = rows;
+            match &manifest {
+                Some(m) => {
+                    if let Some(tables) = m["tables"].as_array() {
+                        for t in tables {
+                            let tname = t["name"].as_str().unwrap_or("");
+                            if tname.is_empty() { continue; }
+                            match crate::v13::records_query(
+                                &self.home, rel, tname, &json!({}), "id asc", 1001, 0) {
+                                Ok(q) => {
+                                    let rows = q["rows"].as_array().cloned().unwrap_or_default();
+                                    // records_query 上限 1000，另查 offset 1000 偵測截斷
+                                    let more = rows.len() >= 1000 && crate::v13::records_query(
+                                        &self.home, rel, tname, &json!({}), "id asc", 1, 1000)
+                                        .map(|q2| !q2["rows"].as_array().map(|a| a.is_empty()).unwrap_or(true))
+                                        .unwrap_or(false);
+                                    if more {
+                                        warnings.push(format!(
+                                            "資料表「{}」超過 1000 筆，分享包只含前 1000 筆（已截斷）", tname));
+                                    }
+                                    record_count += rows.len();
+                                    records[tname] = json!(rows);
+                                }
+                                Err(e) => warnings.push(format!(
+                                    "資料表「{}」讀取失敗，未進分享包：{}", tname, e)),
+                            }
                         }
                     }
                 }
+                None => warnings.push("此 Space 無資料層 manifest，分享包不含資料".into()),
             }
         }
         let name = rel.rsplit('/').next().unwrap_or(rel)
@@ -12085,13 +12342,16 @@ impl App {
             "html": html, "manifest": manifest,
             "records": if include_records { records } else { Value::Null },
             "recordCount": record_count, "includesRecords": include_records,
+            "warnings": warnings,
         });
         crate::v20::package_scan_gate(&package)?;
-        Ok(json!({"ok": true, "package": package,
+        let warn_text = if warnings.is_empty() { String::new() }
+            else { format!(" ⚠️ {}", warnings.join("；")) };
+        Ok(json!({"ok": true, "package": package, "warnings": warnings,
             "message": if include_records {
-                format!("分享包已產生（含 {} 筆資料，匯出前已掃描無密鑰）", record_count)
+                format!("分享包已產生（含 {} 筆資料，匯出前已掃描無密鑰）{}", record_count, warn_text)
             } else {
-                "分享包已產生（只含版面與設定，不含你的資料；匯出前已掃描無密鑰）".to_string()
+                format!("分享包已產生（只含版面與設定，不含你的資料；匯出前已掃描無密鑰）{}", warn_text)
             }}))
     }
 
@@ -12195,33 +12455,12 @@ impl App {
 
     fn connector_import(&self, package: &Value, credentials: &Value, name_override: &str,
                         overwrite: bool, enable: bool, test: bool) -> Result<Value, String> {
+        // v0.20.1 先全部驗證（預覽/必填/名稱/同名/設定可解析）才寫憑證庫，
+        // 避免匯入失敗卻已覆寫 vault 條目。enable 預設 false（路由層），
+        // vault 條目權限預設 ask，包內 toolPermissions allow 已降 ask。
         let preview = crate::v20::connector_import_preview(package)?;
         let filled_map = credentials.as_object().cloned().unwrap_or_default();
-        // 先驗必填（不含值），再存憑證庫
         let mut server = crate::v20::connector_apply_credentials(package, &filled_map)?;
-        let fields = preview["credentialFields"].as_array().cloned().unwrap_or_default();
-        let needs_vault = fields.iter().any(|f| {
-            filled_map.get(f["key"].as_str().unwrap_or(""))
-                .and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false)
-        });
-        if needs_vault {
-            let mut vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
-            let (pass, data) = vault.as_mut().ok_or(
-                "憑證庫未解鎖：請先在設定＞資料建立/解鎖加密憑證庫，再匯入（認證只存憑證庫，不進設定檔）")?;
-            for f in &fields {
-                let key = f["key"].as_str().unwrap_or("");
-                if let Some(val) = filled_map.get(key).and_then(|v| v.as_str()) {
-                    if !val.is_empty() {
-                        let entry = f["suggestedVaultName"].as_str().unwrap_or(key);
-                        data.upsert(entry, "connector", val, "allow")?;
-                    }
-                }
-            }
-            let pass = pass.clone();
-            let data_clone = data.clone();
-            drop(vault);
-            crate::v12::vault_save(&self.home, &pass, &data_clone)?;
-        }
         let name = if name_override.trim().is_empty() {
             preview["name"].as_str().unwrap_or("").to_string()
         } else { name_override.trim().to_string() };
@@ -12237,6 +12476,32 @@ impl App {
             .map(Self::connector_server_value).collect();
         list.push(server);
         let servers = mcp::servers_from_ui(&list, &old);
+        if !servers.iter().any(|s| s.name == name) {
+            return Err("連接器設定無法解析，未寫入任何資料".into());
+        }
+        let fields = preview["credentialFields"].as_array().cloned().unwrap_or_default();
+        let needs_vault = fields.iter().any(|f| {
+            filled_map.get(f["key"].as_str().unwrap_or(""))
+                .and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false)
+        });
+        if needs_vault {
+            let mut vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
+            let (pass, data) = vault.as_mut().ok_or(
+                "憑證庫未解鎖：請先在設定＞資料建立/解鎖加密憑證庫，再匯入（認證只存憑證庫，不進設定檔）")?;
+            for f in &fields {
+                let key = f["key"].as_str().unwrap_or("");
+                if let Some(val) = filled_map.get(key).and_then(|v| v.as_str()) {
+                    if !val.is_empty() {
+                        let entry = f["suggestedVaultName"].as_str().unwrap_or(key);
+                        data.upsert(entry, "connector", val, "ask")?;
+                    }
+                }
+            }
+            let pass = pass.clone();
+            let data_clone = data.clone();
+            drop(vault);
+            crate::v12::vault_save(&self.home, &pass, &data_clone)?;
+        }
         mcp::save_config(&self.home, &servers)?;
         self.mcp.invalidate();
         let test_result = if test && enable {
@@ -12244,8 +12509,9 @@ impl App {
         } else { None };
         Ok(json!({"ok": true, "name": name, "enabled": enable,
             "test": test_result, "mcp": self.mcp.list_json(),
-            "message": format!("連接器「{}」已匯入並熱載入（不用重啟 Meowse）{}", name,
-                if enable { "，已啟用" } else { "，目前停用，確認後再啟用" })}))
+            "message": format!("連接器「{}」已匯入並熱載入（不用重啟 Meowse）{}",
+                name,
+                if enable { "，已啟用" } else { "，目前停用，確認權限後再到連接器分頁啟用" })}))
     }
 
     fn schedule_template_meta() -> Vec<Value> {
@@ -12297,8 +12563,15 @@ impl App {
             meta["expr"].as_str().unwrap_or("").to_string()
         } else { expr_override.trim().to_string() };
         let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        // v0.20.1 同名自動加後綴（範本可重複套用，不卡死）
+        let mut title = title;
         if store.db.schedules.iter().any(|s| s.name == title) {
-            return Err(format!("排程「{}」已存在；換個名稱再套用", title));
+            let base = title.clone();
+            let mut n = 2;
+            while store.db.schedules.iter().any(|s| s.name == format!("{}（{}）", base, n)) {
+                n += 1;
+            }
+            title = format!("{}（{}）", base, n);
         }
         let kind = meta["kind"].as_str().unwrap_or("cron").to_string();
         let zone = store.db.config.timezone_name.clone();
@@ -12412,6 +12685,13 @@ impl App {
     fn bot_package_import(&self, package: &Value, apply_persona: bool,
                           overwrite_skills: bool) -> Result<Value, String> {
         crate::v20::bot_package_validate(package)?;
+        // v0.20.1 avatar 物件先驗證（不合法整包拒絕，不先匯入技能）
+        let clean_avatar = if package["persona"]["avatar"].is_null() {
+            None
+        } else {
+            Some(crate::store::Store::sanitize_avatar(&package["persona"]["avatar"])
+                .map_err(|e| format!("Bot 包 avatar 不合法：{}", e))?)
+        };
         let mut imported_skills: Vec<String> = Vec::new();
         let mut skipped_skills: Vec<String> = Vec::new();
         if let Some(skills) = package["skills"].as_array() {
@@ -12428,7 +12708,6 @@ impl App {
         let mut skipped_schedules: Vec<String> = Vec::new();
         if let Some(schedules) = package["schedules"].as_array() {
             let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
-            let zone = store.db.config.timezone_name.clone();
             for s in schedules {
                 let title = s["name"].as_str().unwrap_or("").trim().to_string();
                 if title.is_empty()
@@ -12441,10 +12720,12 @@ impl App {
                 store.db.schedules.push(Schedule {
                     id: util::new_id("sched"), name: title.clone(),
                     prompt: s["prompt"].as_str().unwrap_or("").into(),
-                    kind: kind.clone(), expr: expr.clone(), enabled: true,
+                    kind: kind.clone(), expr: expr.clone(),
+                    // v0.20.1 匯入排程預設停用，確認內容後再啟用
+                    enabled: false,
                     target: s["target"].as_str().unwrap_or("inbox").into(),
                     mode: s["mode"].as_str().unwrap_or("fast").into(),
-                    next_run: crate::v11::schedule_next_zone(&kind, &expr, util::now_ms(), &zone),
+                    next_run: None,
                     created_at: util::now_ms(),
                     category: s["category"].as_str().unwrap_or("user").into(),
                     ..Default::default()
@@ -12457,7 +12738,7 @@ impl App {
                 if let Some(v) = p["name"].as_str() { if !v.is_empty() { cfg.assistant_name = v.into(); } }
                 if let Some(v) = p["emoji"].as_str() { if !v.is_empty() { cfg.assistant_emoji = v.into(); } }
                 if let Some(v) = p["personality"].as_str() { if !v.is_empty() { cfg.personality = v.into(); } }
-                if p["avatar"].is_object() { cfg.avatar = p["avatar"].clone(); }
+                if let Some(av) = &clean_avatar { cfg.avatar = av.clone(); }
                 if let Some(v) = p["feedPrompt"].as_str() { cfg.feed_prompt = v.into(); }
                 if let Some(v) = p["accent"].as_str() { if !v.is_empty() { cfg.accent = v.into(); } }
             }
@@ -12471,7 +12752,7 @@ impl App {
             "importedSkills": imported_skills, "skippedSkills": skipped_skills,
             "createdSchedules": created_schedules, "skippedSchedules": skipped_schedules,
             "personaApplied": apply_persona,
-            "message": "Bot 範本已匯入（同名技能/排程跳過不覆寫，除非勾選覆寫技能）"}))
+            "message": "Bot 範本已匯入（同名技能/排程跳過不覆寫；匯入的排程預設停用，確認後再啟用）"}))
     }
 
     fn diagnostic_package(&self) -> Result<Value, String> {
@@ -12552,12 +12833,17 @@ impl App {
             return Err("不是 Meowse 設定同步包（kind 應為 meowse-settings）".into());
         }
         crate::v20::package_scan_gate(package)?;
-        let want = |name: &str| sections.is_empty() || sections.iter().any(|s| s == name);
+        // v0.20.1 段名統一：canonical = 匯出段名
+        // appearance/identity/feed/proactive/notifications/models/locale/permissions；
+        // 舊包 browser/model 視為 permissions/models+locale 的別名相容。
+        let want = |names: &[&str]| sections.is_empty()
+            || sections.iter().any(|s| names.contains(&s.as_str()));
         let secs = &package["sections"];
+        let has = |name: &str| secs[name].is_object();
         let mut applied: Vec<String> = Vec::new();
         let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let cfg = &mut store.db.config;
-        if want("appearance") {
+        if want(&["appearance"]) && has("appearance") {
             let s = &secs["appearance"];
             if let Some(v) = s["theme"].as_str() { cfg.theme = v.into(); }
             if let Some(v) = s["accent"].as_str() { cfg.accent = v.into(); }
@@ -12569,19 +12855,23 @@ impl App {
             }
             applied.push("appearance".into());
         }
-        if want("identity") {
+        if want(&["identity"]) && has("identity") {
             let s = &secs["identity"];
             if let Some(v) = s["assistantName"].as_str() { if !v.is_empty() { cfg.assistant_name = v.into(); } }
             if let Some(v) = s["assistantEmoji"].as_str() { if !v.is_empty() { cfg.assistant_emoji = v.into(); } }
             if let Some(v) = s["personality"].as_str() { cfg.personality = v.into(); }
-            if s["avatar"].is_object() { cfg.avatar = s["avatar"].clone(); }
+            if s["avatar"].is_object() {
+                if let Ok(av) = crate::store::Store::sanitize_avatar(&s["avatar"]) {
+                    cfg.avatar = av;
+                }
+            }
             applied.push("identity".into());
         }
-        if want("feed") {
+        if want(&["feed"]) && has("feed") {
             if let Some(v) = secs["feed"]["feedPrompt"].as_str() { cfg.feed_prompt = v.into(); }
             applied.push("feed".into());
         }
-        if want("proactive") {
+        if want(&["proactive"]) && has("proactive") {
             let s = &secs["proactive"];
             if let Some(v) = s["proactiveEnabled"].as_bool() { cfg.proactive_enabled = v; }
             if let Some(v) = s["proactiveFrequency"].as_str() { cfg.proactive_frequency = v.into(); }
@@ -12589,7 +12879,7 @@ impl App {
             if let Some(v) = s["quietHours"].as_str() { cfg.quiet_hours = v.into(); }
             applied.push("proactive".into());
         }
-        if want("notifications") {
+        if want(&["notifications"]) && has("notifications") {
             let s = &secs["notifications"];
             if let Some(v) = s["notifications"].as_bool() { cfg.notifications = v; }
             if let Some(v) = s["permissionNotifications"].as_bool() { cfg.permission_notifications = v; }
@@ -12600,8 +12890,33 @@ impl App {
             }
             applied.push("notifications".into());
         }
-        if want("browser") {
-            let s = &secs["browser"];
+        if want(&["models", "model"]) && (has("models") || has("model")) {
+            let s = if has("models") { &secs["models"] } else { &secs["model"] };
+            if let Some(v) = s["deepPattern"].as_str() { cfg.deep_pattern = v.into(); }
+            if let Some(v) = s["fastPattern"].as_str() { cfg.fast_pattern = v.into(); }
+            if let Some(v) = s["thinking"].as_str() { cfg.thinking = v.into(); }
+            applied.push("models".into());
+        }
+        if want(&["locale", "model"]) && (has("locale") || has("model")) {
+            let s = if has("locale") { &secs["locale"] } else { &secs["model"] };
+            if let Some(v) = s["timezoneName"].as_str() {
+                if crate::v11::valid_zone(v) {
+                    cfg.timezone_name = v.into();
+                    cfg.timezone_offset_minutes = crate::v11::offset_at(v, util::now_ms()).0;
+                }
+            }
+            applied.push("locale".into());
+        }
+        if want(&["permissions", "browser", "model"])
+            && (has("permissions") || has("browser") || has("model")) {
+            // permissions 段含 localApproval + browser*；舊 browser/model 段相容
+            let mut merged = serde_json::Map::new();
+            for name in ["model", "browser", "permissions"] {
+                if let Some(obj) = secs[name].as_object() {
+                    for (k, v) in obj { merged.insert(k.clone(), v.clone()); }
+                }
+            }
+            let s = Value::Object(merged);
             let valid = |v: Option<&str>| v.filter(|x| ["allow", "ask", "deny"].contains(x)).map(|x| x.to_string());
             if let Some(v) = valid(s["browserVisit"].as_str()) { cfg.browser_visit = v; }
             if let Some(v) = valid(s["browserDownload"].as_str()) { cfg.browser_download = v; }
@@ -12610,21 +12925,8 @@ impl App {
                 .filter(|x| ["ask", "deny"].contains(x)) {
                 cfg.browser_credential_fill = v.into();
             }
-            applied.push("browser".into());
-        }
-        if want("model") {
-            let s = &secs["model"];
-            if let Some(v) = s["deepPattern"].as_str() { cfg.deep_pattern = v.into(); }
-            if let Some(v) = s["fastPattern"].as_str() { cfg.fast_pattern = v.into(); }
-            if let Some(v) = s["thinking"].as_str() { cfg.thinking = v.into(); }
-            if let Some(v) = s["timezoneName"].as_str() {
-                if crate::v11::valid_zone(v) {
-                    cfg.timezone_name = v.into();
-                    cfg.timezone_offset_minutes = crate::v11::offset_at(v, util::now_ms()).0;
-                }
-            }
             if let Some(v) = s["localApproval"].as_bool() { cfg.local_approval = v; }
-            applied.push("model".into());
+            applied.push("permissions".into());
         }
         store.log_activity("settings", &format!("匯入設定同步包（{}）", applied.join("、")));
         store.save();
@@ -12657,9 +12959,13 @@ impl App {
                                 "id": p.file_stem().unwrap_or_default().to_string_lossy(),
                                 "label": v["label"], "from": v["from"],
                                 "receivedAt": v["receivedAt"],
-                                "packageKind": v["package"]["kind"],
-                                "packageName": v["package"]["name"]
-                                    .as_str().or_else(|| v["package"]["persona"]["name"].as_str())
+                                "packageKind": v["packageKind"].as_str()
+                                    .filter(|k| !k.is_empty())
+                                    .unwrap_or_else(|| v["package"]["kind"].as_str().unwrap_or("")),
+                                "packageName": v["packageName"].as_str()
+                                    .filter(|n| !n.is_empty())
+                                    .or_else(|| v["package"]["name"].as_str())
+                                    .or_else(|| v["package"]["persona"]["name"].as_str())
                                     .unwrap_or(""),
                             }));
                         }
@@ -12716,7 +13022,7 @@ impl App {
                 self.connector_import(&body["package"], &body["credentials"],
                     body["name"].as_str().unwrap_or(""),
                     body["overwrite"].as_bool().unwrap_or(false),
-                    body["enable"].as_bool().unwrap_or(true),
+                    body["enable"].as_bool().unwrap_or(false),
                     body["test"].as_bool().unwrap_or(false))),
             ("POST", ["api", "v20", "bot", "export"]) => wrap(
                 self.bot_package_export(body["includeSkills"].as_bool().unwrap_or(true),
@@ -12775,11 +13081,23 @@ impl App {
                 let id = body["id"].as_str().unwrap_or("");
                 let safe: String = id.chars()
                     .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+                if safe.is_empty() || safe != id {
+                    return Some(err("待匯入分享包 id 不合法"));
+                }
                 let path = self.home.join(format!("workspace/library/imports/{}.json", safe));
                 match fs::read_to_string(&path)
                     .ok().and_then(|c| serde_json::from_str::<Value>(&c).ok()) {
-                    Some(v) => ok(json!({"ok": true, "label": v["label"],
-                        "from": v["from"], "package": v["package"]})),
+                    Some(v) if v["package"].is_object()
+                        && v["package"]["kind"].as_str()
+                            .map(|k| k.starts_with("meowse-")).unwrap_or(false) => {
+                        ok(json!({"ok": true, "label": v["label"],
+                            "from": v["from"], "package": v["package"],
+                            "packageKind": v["package"]["kind"],
+                            "packageName": v["package"]["name"].as_str()
+                                .or_else(|| v["package"]["persona"]["name"].as_str())
+                                .unwrap_or("")}))
+                    }
+                    Some(_) => err("這個待匯入分享包內容不完整（package 缺失），請丟棄後請對方重傳"),
                     None => err("找不到待匯入分享包"),
                 }
             }
@@ -12787,9 +13105,14 @@ impl App {
                 let id = body["id"].as_str().unwrap_or("");
                 let safe: String = id.chars()
                     .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+                if safe.is_empty() || safe != id {
+                    return Some(err("待匯入分享包 id 不合法"));
+                }
                 let path = self.home.join(format!("workspace/library/imports/{}.json", safe));
-                let _ = fs::remove_file(&path);
-                ok(json!({"ok": true}))
+                match fs::remove_file(&path) {
+                    Ok(()) => ok(json!({"ok": true})),
+                    Err(_) => err("找不到待匯入分享包（可能已刪除）"),
+                }
             }
             _ => return None,
         };

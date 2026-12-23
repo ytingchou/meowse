@@ -40,8 +40,8 @@ fn optimistic_send_rolls_back_and_restores_input() {
 #[test]
 fn library_toolbar_keyboard_and_error_states() {
     let h = html();
-    // 手機工具列單列橫向捲動不換行溢出
-    assert!(h.contains(".lib-toolbar{flex-wrap:nowrap;overflow-x:auto"), "手機工具列仍換行");
+    // v0.20.1 手機工具列兩列（搜尋獨佔第一列），不再橫向捲動藏功能
+    assert!(h.contains(".lib-toolbar{flex-wrap:wrap"), "手機工具列未改兩列");
     // 卡片鍵盤可達
     assert!(h.contains(r##"tabindex="0" role="button" aria-label="開啟"##), "卡片不可 Tab 聚焦");
     assert!(h.contains("card.onkeydown="), "卡片缺 Enter/空白開啟");
@@ -57,7 +57,7 @@ fn library_toolbar_keyboard_and_error_states() {
 fn palette_grouped_and_errors_surfaced() {
     let h = html();
     assert!(h.contains("pal-group"), "指令面板未分組");
-    for group in ["group:\"導覽\"", "group:\"對話\"", "group:\"目標\"", "group:\"檔案\"", "group:\"動作\""] {
+    for group in ["group:\"導覽\"", "group:\"對話\"", "group:\"目標\"", "group:\"Library 檔案\"", "group:\"動作\""] {
         assert!(h.contains(group), "缺分組：{group}");
     }
     assert!(h.contains("Promise.allSettled"), "搜尋未逐路結算");

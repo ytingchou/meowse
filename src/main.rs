@@ -47,7 +47,16 @@ fn main() {
     let home = util::home_dir();
     let force_demo = std::env::var("MEOWSE_DEMO").map(|v| v == "1").unwrap_or(false)
         || args.iter().any(|a| a == "--demo");
-    let token = std::env::var("MEOWSE_TOKEN").unwrap_or_else(|_| util::random_token());
+    let token = match std::env::var("MEOWSE_TOKEN") {
+        Ok(t) if !t.trim().is_empty() => t,
+        _ => match util::random_token_result() {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("[meowse] 無法取得 OS 強亂數（{}），拒絕以弱亂數啟動。", e);
+                std::process::exit(1);
+            }
+        },
+    };
 
     match args.first().map(|s| s.as_str()) {
         Some("--version") | Some("-V") | Some("version") => println!("meowse {}", VERSION),

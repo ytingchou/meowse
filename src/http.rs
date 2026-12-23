@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -63,6 +63,17 @@ impl Response {
             extra_headers: vec![],
         }
     }
+}
+
+pub fn url_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => out.push(b as char),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
 }
 
 pub fn url_decode(s: &str) -> String {
@@ -538,6 +549,8 @@ fn handle_conn<S: Read + Write>(stream: S, handler: Handler, peer: String) {
     }
 }
 
-pub fn sse_channel() -> (Sender<String>, Receiver<String>) {
-    channel()
+/// v0.20.1：有界佇列（256）——慢訂閱者不再無界累積記憶體；
+/// broadcast 端 try_send，滿了就斷開該訂閱（前端 EventSource 自動重連）。
+pub fn sse_channel() -> (SyncSender<String>, Receiver<String>) {
+    sync_channel(256)
 }

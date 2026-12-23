@@ -159,8 +159,10 @@ fn journal_roundtrip_and_small_write_only_appends() {
     assert_eq!(std::fs::read(dir.join("data.json")).unwrap(), snap_before,
         "小寫入不應重寫快照");
     let journal = std::fs::read_to_string(dir.join("data.journal.jsonl")).unwrap();
-    assert!(journal.lines().count() >= 2);
-    assert!(journal.contains("草稿"));
+    assert!(journal.lines().count() >= 1);
+    // v0.20.1 draft 走 drafts.json sidecar，不進 journal（寫入放大修復）
+    assert!(!journal.contains("草稿"));
+    assert!(std::fs::read_to_string(dir.join("drafts.json")).unwrap().contains("草稿"));
     // 同長度改文也要落盤（fingerprint 含內文）
     store.db.chats[0].messages[0].text = "第壹則".into();
     store.save();

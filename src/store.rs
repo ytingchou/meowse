@@ -343,8 +343,10 @@ pub struct Store {
     /// v0.8 資料層狀態（journal baseline/seq/計數）；save(&self) 簽名不變，
     /// app.rs 直接改 db 後呼叫 save() 的既有用法全部相容。
     persist: Mutex<PersistState>,
-    chat_index: RwLock<ChatIndex>,
-    mem_index: RwLock<MemIndex>,
+    chat_index: std::sync::Arc<RwLock<ChatIndex>>,
+    mem_index: std::sync::Arc<RwLock<MemIndex>>,
+    /// v0.20.1 data.json 損壞保護：唯讀模式（save 拒絕覆寫）
+    read_only_corrupt: bool,
 }
 
 // ================= v0.8 資料層：append-only journal + compact 快照 =================
@@ -385,6 +387,9 @@ struct PersistState {
     /// v0.15 (S-12)：最近一次 save 失敗訊息（成功後清除）。
     /// save() 簽名不變（168+ 呼叫端），失敗改由此查詢 / try_save 回傳。
     last_save_error: Option<String>,
+    read_only_corrupt: bool,
+    /// v0.20.1 上次寫入 drafts.json sidecar 的內容（未變不重寫）
+    last_drafts: Vec<u8>,
 }
 
 /// 快速雜湊（8 bytes 一步的 FxHash 變體）：entity 變更偵測用，非密碼學。
@@ -428,7 +433,8 @@ pub fn chat_fingerprint(c: &Chat) -> u64 {
     h = hash_i64(c.created_at, h);
     h = hash_i64(c.updated_at, h);
     h = fast_hash(&c.context_percent.to_bits().to_le_bytes(), h);
-    h = hash_str(&c.draft, h);
+    // v0.20.1 draft 不進指紋：草稿走 drafts.json sidecar，
+    // autosave 不再觸發整段對話 upsert（寫入放大主因）。
     h = hash_i64(c.pinned as i64, h);
     h = hash_i64(c.is_main as i64, h);
     h = hash_i64(c.last_read_at, h);
@@ -618,6 +624,9 @@ fn compute_diff(db: &Db, baseline: &Baseline, build_ops: bool) -> (Vec<String>, 
     diff_field("approvalHistory", &db.approval_history, baseline, &mut ops, &mut nb.fields, build_ops);
     diff_field("alwaysAllow", &db.always_allow, baseline, &mut ops, &mut nb.fields, build_ops);
     diff_field("claims", &db.claims, baseline, &mut ops, &mut nb.fields, build_ops);
+    // v0.20.1 Network 連線/邀請必須進 journal，否則重啟遺失（快照 compaction 前）
+    diff_field("connections", &db.connections, baseline, &mut ops, &mut nb.fields, build_ops);
+    diff_field("networkInvites", &db.network_invites, baseline, &mut ops, &mut nb.fields, build_ops);
     (ops, nb, changed_chats)
 }
 
@@ -701,6 +710,8 @@ fn apply_op(db: &mut Db, op: &Value) {
                 "approvalHistory" => apply_field!(approval_history, Vec<Value>),
                 "alwaysAllow" => apply_field!(always_allow, Vec<Value>),
                 "claims" => apply_field!(claims, Vec<Value>),
+                "connections" => apply_field!(connections, Vec<Value>),
+                "networkInvites" => apply_field!(network_invites, Vec<Value>),
                 _ => {}
             }
         }
@@ -799,6 +810,15 @@ fn load_or_migrate(home: &Path) -> (Db, PersistState) {
         snapshot_bytes: sb,
         legacy_fallback: legacy,
         last_save_error: None,
+        read_only_corrupt: false,
+            last_drafts: Vec::new(),
+    };
+    // v0.20.1 損壞保護：備份原檔 + 唯讀，絕不以空資料覆寫
+    let corrupt_backup = |path: &Path| -> PathBuf {
+        let bak = home.join(format!("data.json.corrupt-{}", util::now_ms()));
+        let _ = fs::copy(path, &bak);
+        eprintln!("[meowse] data.json 解析失敗，已備份至 {}，進入唯讀保護模式（不覆寫原檔）", bak.display());
+        bak
     };
     // ---- 已有 journal：快照 + 重播 ----
     if journal_path.exists() {
@@ -810,7 +830,29 @@ fn load_or_migrate(home: &Path) -> (Db, PersistState) {
         let external_edit = meta_hash
             .map(|h| h != format!("{:016x}", util::fnv1a64(&snap_bytes)))
             .unwrap_or(false);
-        let mut db: Db = serde_json::from_slice(&snap_bytes).unwrap_or_default();
+        let parsed_snap: Option<Db> = if snap_bytes.is_empty() {
+            None
+        } else {
+            serde_json::from_slice(&snap_bytes).ok()
+        };
+        if parsed_snap.is_none() {
+            // 快照損壞/遺失但 journal 還在：備份、唯讀、盡力重播 journal 供檢視
+            if snapshot_path.exists() { corrupt_backup(&snapshot_path); }
+            let journal_data = fs::read(&journal_path).unwrap_or_default();
+            let (records, valid_len) = parse_journal(&journal_data);
+            let mut db = Db::default();
+            let mut seq = 0u64;
+            for (rec_seq, ops) in &records {
+                seq = seq.max(*rec_seq);
+                for op in ops { apply_op(&mut db, op); }
+            }
+            let mut state = fresh_state(&db, seq, valid_len as u64,
+                records.len() as u64, snap_bytes.len() as u64, false);
+            state.read_only_corrupt = true;
+            state.last_save_error = Some("data.json 損壞：已備份原檔並進入唯讀保護模式，未覆寫任何資料".into());
+            return (db, state);
+        }
+        let mut db: Db = parsed_snap.unwrap();
         if external_edit {
             // data.json 被外部改寫（手改或降版 v0.7 寫回）：以它為準，
             // 舊 journal 備份後重置，避免重播覆蓋外部變更。
@@ -852,6 +894,14 @@ fn load_or_migrate(home: &Path) -> (Db, PersistState) {
     if snapshot_path.exists() {
         let raw = fs::read(&snapshot_path).unwrap_or_default();
         let parsed: Option<Db> = serde_json::from_slice(&raw).ok();
+        if parsed.is_none() {
+            corrupt_backup(&snapshot_path);
+            let db = Db::default();
+            let mut state = fresh_state(&db, 0, 0, 0, raw.len() as u64, false);
+            state.read_only_corrupt = true;
+            state.last_save_error = Some("data.json 損壞：已備份原檔並進入唯讀保護模式，未覆寫任何資料".into());
+            return (db, state);
+        }
         let mut db = parsed.clone().unwrap_or_default();
         db.seq = 0;
         let before = db_counts(&db);
@@ -936,19 +986,26 @@ impl Store {
             dirty = true;
         }
         dirty = dirty || !db.config.seeded_intro || !db.config.seeded_proactive;
+        let read_only_corrupt = persist.read_only_corrupt;
         let mut store = Store {
             home,
             db,
             persist: Mutex::new(persist),
-            chat_index: RwLock::new(ChatIndex::default()),
-            mem_index: RwLock::new(MemIndex::default()),
+            chat_index: std::sync::Arc::new(RwLock::new(ChatIndex::default())),
+            mem_index: std::sync::Arc::new(RwLock::new(MemIndex::default())),
+            read_only_corrupt,
         };
-        store.init_files();
-        store.seed_intro();
-        store.seed_proactive();
-        if dirty {
-            store.save();
+        if store.read_only_corrupt {
+            eprintln!("[meowse] 唯讀保護模式：跳過種子與一切寫入，請修復 data.json 後重啟");
+        } else {
+            store.init_files();
+            store.seed_intro();
+            store.seed_proactive();
+            if dirty {
+                store.save();
+            }
         }
+        store.load_drafts_sidecar();
         store
     }
 
@@ -980,6 +1037,23 @@ impl Store {
     }
 
     fn try_save_locked(&self, state: &mut PersistState) -> Result<(), String> {
+        if state.read_only_corrupt {
+            return Err("data.json 損壞保護中：唯讀模式拒絕覆寫，請先修復/還原備份後重啟".into());
+        }
+        // v0.20.1 draft 走 sidecar：任何 save() 呼叫端改 draft 都落盤，
+        // 但只寫小檔，不進 journal/快照（fingerprint 已排除 draft）
+        {
+            let map: std::collections::BTreeMap<&str, &str> = self.db.chats.iter()
+                .filter(|c| !c.draft.is_empty())
+                .map(|c| (c.id.as_str(), c.draft.as_str())).collect();
+            if let Ok(bytes) = serde_json::to_vec(&map) {
+                if bytes != state.last_drafts {
+                    util::atomic_write(&self.home.join("drafts.json"), &bytes)
+                        .map_err(|e| format!("drafts.json 寫入失敗：{}", e))?;
+                    state.last_drafts = bytes;
+                }
+            }
+        }
         if state.legacy_fallback {
             let s = serde_json::to_string_pretty(&self.db).map_err(|e| e.to_string())?;
             util::atomic_write(&self.home.join("data.json"), s.as_bytes())
@@ -991,7 +1065,10 @@ impl Store {
             return Ok(());
         }
         let ops_bytes: usize = ops.iter().map(|o| o.len()).sum();
-        if ops_bytes > (COMPACT_MAX_BYTES * 2) as usize {
+        // v0.20.1 門檻相對化：大資料庫不再因 256KB ops 就寫全量快照
+        let direct_snapshot_threshold =
+            ((state.snapshot_bytes / 2).max(2 * 1024 * 1024)) as usize;
+        if ops_bytes > direct_snapshot_threshold {
             // 大批變更（匯入/首次種子）：直接寫快照，避免巨型 journal 紀錄。
             // 快照成功才更新 seq/baseline，失敗保留待重試（舊版先更新
             // baseline，compaction 失敗會把變更誤認已落盤）。
@@ -1029,11 +1106,8 @@ impl Store {
             Err(e) => return Err(format!("journal append 失敗：{}", e)),
         }
         self.reindex_changed(&changed_chats);
-        if state.journal_entries >= COMPACT_MAX_ENTRIES
-            || state.journal_bytes >= COMPACT_MAX_BYTES
-            || (state.journal_bytes > 32 * 1024
-                && state.journal_bytes * 2 > state.snapshot_bytes)
-        {
+        let compact_bytes = (state.snapshot_bytes / 4).max(512 * 1024);
+        if state.journal_entries >= 1024 || state.journal_bytes >= compact_bytes {
             // journal 已落盤，compaction 失敗不算 save 失敗，只留警告
             if let Err(e) = self.compact_locked(state) {
                 state.last_save_error = Some(e);
@@ -1110,6 +1184,49 @@ impl Store {
             "journalEntries": s.journal_entries, "snapshotBytes": s.snapshot_bytes,
             "legacyFallback": s.legacy_fallback,
             "lastSaveError": s.last_save_error})
+    }
+
+    pub fn is_read_only_corrupt(&self) -> bool { self.read_only_corrupt }
+
+    /// v0.20.1 草稿 sidecar：drafts.json（chatId -> draft），autosave 只寫
+    /// 這個小檔，不握全量 save、不觸發整段對話 upsert/快照。
+    pub fn save_drafts_sidecar(&self) -> Result<usize, String> {
+        if self.read_only_corrupt {
+            return Err("唯讀保護模式：草稿未落盤".into());
+        }
+        let map: std::collections::BTreeMap<&str, &str> = self.db.chats.iter()
+            .filter(|c| !c.draft.is_empty())
+            .map(|c| (c.id.as_str(), c.draft.as_str())).collect();
+        let bytes = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
+        let n = bytes.len();
+        util::atomic_write(&self.home.join("drafts.json"), &bytes)
+            .map_err(|e| e.to_string())?;
+        Ok(n)
+    }
+
+    fn load_drafts_sidecar(&mut self) {
+        let Ok(raw) = fs::read(self.home.join("drafts.json")) else { return };
+        let Ok(map) = serde_json::from_slice::<HashMap<String, String>>(&raw) else {
+            eprintln!("[meowse] drafts.json 解析失敗，忽略草稿 sidecar（對話資料不受影響）");
+            return;
+        };
+        for c in self.db.chats.iter_mut() {
+            if let Some(d) = map.get(&c.id) {
+                c.draft = d.clone();
+            }
+        }
+    }
+
+    /// 搜尋索引預熱材料（短暫借用後釋放 store 鎖，索引在鎖外建）
+    pub(crate) fn index_handles(&self) -> (std::sync::Arc<RwLock<ChatIndex>>,
+            std::sync::Arc<RwLock<MemIndex>>, PathBuf, Vec<Chat>) {
+        (self.chat_index.clone(), self.mem_index.clone(),
+         self.home.clone(), self.db.chats.clone())
+    }
+
+    pub fn warm_memory_index(&self) {
+        let mut idx = self.mem_index.write().unwrap_or_else(|e| e.into_inner());
+        idx.sync_home(&self.home);
     }
 
     /// 建立目錄與範本檔（已存在不覆寫）
@@ -1606,10 +1723,13 @@ impl Store {
         json!({"removed": removed, "remaining": residual.len(), "residual": residual,
                "note": "已匯出備份、Pi session 檔、回收桶實體檔與二進位檔不在掃描範圍，無法保證全清；同義表述（未含關鍵字）也掃不到。"})
     }
-    pub fn memory_files(&self) -> Vec<Value> {
+    pub fn memory_files(&self) -> Vec<Value> { memory_files_in(&self.home) }
+}
+
+pub(crate) fn memory_files_in(home: &Path) -> Vec<Value> {
         let mut out = Vec::new();
         for name in ["MEMORY.md", "SOUL.md", "IDENTITY.md", "USER.md", "AGENTS.md"] {
-            let p = self.home.join(name);
+            let p = home.join(name);
             if let Ok(m) = fs::metadata(&p) {
                 out.push(json!({"path": name, "size": m.len()}));
             }
@@ -1631,9 +1751,11 @@ impl Store {
                 }
             }
         }
-        walk(&self.home, &self.home.join("memory"), &mut out, 0);
+        walk(home, &home.join("memory"), &mut out, 0);
         out
-    }
+}
+
+impl Store {
 
     /// 真 TF-IDF 記憶搜尋：中文 bigram + 英數詞分詞、多詞查詢、IDF 排序。
     /// 文件單位=行；score = Σ (1+ln tf)·idf × 命中詞比例加權 + 整串片語加分。
@@ -1776,13 +1898,63 @@ impl Store {
         }
         (added, skipped)
     }
-    /// 安全解析資料目錄內的相對路徑（防 ../ 跳出）
+    /// v0.20.1 安全解析資料目錄內的相對路徑：
+    /// 拒絕絕對路徑、Windows 磁碟前綴（C:/）、UNC（//server）、NUL；
+    /// lexically 正規化 ./ ../（跳出根目錄即拒）；最後 canonicalize
+    /// 既有部分並確認仍在 home 內（擋 symlink 目錄逃逸，含寫入新檔）。
     pub fn safe_path(&self, rel: &str) -> Option<PathBuf> {
         let rel = rel.replace('\\', "/");
-        if rel.contains("..") || rel.starts_with('/') {
+        if rel.is_empty() || rel.contains('\0') || rel.starts_with('/') {
             return None;
         }
-        Some(self.home.join(rel))
+        let bytes = rel.as_bytes();
+        if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+            return None; // C:/ D:\\ 等磁碟前綴
+        }
+        let mut parts: Vec<&str> = Vec::new();
+        for part in rel.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    if parts.pop().is_none() {
+                        return None;
+                    }
+                }
+                _ => parts.push(part),
+            }
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        let joined = parts.iter().fold(self.home.clone(), |acc, part| acc.join(part));
+        // canonicalize 檢查：找最深既有祖先，解析 symlink 後須在 home 內
+        let home_canon = fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone());
+        let mut ancestor = joined.as_path();
+        let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+        loop {
+            if let Ok(canon) = fs::canonicalize(ancestor) {
+                if !canon.starts_with(&home_canon) {
+                    return None;
+                }
+                let mut out = canon;
+                for part in suffix.iter().rev() {
+                    out.push(part);
+                }
+                return Some(out);
+            }
+            suffix.push(ancestor.file_name()?.to_os_string());
+            ancestor = ancestor.parent()?;
+        }
+    }
+
+    /// safe_path + 限子目錄（prefix 以 / 結尾或為完整檔名）
+    pub fn safe_path_in(&self, rel: &str, prefixes: &[&str]) -> Option<PathBuf> {
+        let norm = rel.replace('\\', "/");
+        let norm = norm.trim_start_matches("./");
+        if !prefixes.iter().any(|pre| norm == *pre || norm.starts_with(pre)) {
+            return None;
+        }
+        self.safe_path(rel)
     }
 
 
@@ -2141,7 +2313,7 @@ struct ChatDoc {
 }
 
 #[derive(Default)]
-struct ChatIndex {
+pub(crate) struct ChatIndex {
     docs: Vec<ChatDoc>,
     postings: HashMap<u64, Vec<u32>>,
     chat_docs: HashMap<String, Vec<u32>>,
@@ -2149,6 +2321,7 @@ struct ChatIndex {
     dead: usize,
     /// sync 全量建過才做 save 增量更新；未建時增量是浪費（sync 會補齊）
     built: bool,
+    last_sig: (usize, i64, usize),
 }
 
 fn ngram_keys(text_lower: &str) -> Vec<u64> {
@@ -2176,6 +2349,9 @@ impl ChatIndex {
     }
 
     fn reindex_chat(&mut self, db: &Db, chat_id: &str) {
+        self.reindex_chat_in(&db.chats, chat_id)
+    }
+    fn reindex_chat_in(&mut self, chats: &[Chat], chat_id: &str) {
         if let Some(old) = self.chat_docs.remove(chat_id) {
             for id in old {
                 if self.docs[id as usize].alive {
@@ -2185,7 +2361,7 @@ impl ChatIndex {
             }
         }
         self.fingerprints.remove(chat_id);
-        if let Some(chat) = db.chats.iter().find(|c| c.id == chat_id) {
+        if let Some(chat) = chats.iter().find(|c| c.id == chat_id) {
             self.fingerprints.insert(chat_id.to_string(), search_fingerprint(chat));
             self.add_doc(ChatDoc {
                 chat_id: chat.id.clone(),
@@ -2212,14 +2388,25 @@ impl ChatIndex {
         }
     }
 
-    /// 偵測未經 save() 的 db 變更（直接改 db 的呼叫端/測試）
-    fn sync(&mut self, db: &Db) {
+    fn sync(&mut self, db: &Db) { self.sync_chats(&db.chats, false) }
+
+    /// v0.20.1 sync 節流：便宜簽章（對話數/最新更新/訊息總數）未變
+    /// 就跳過全量指紋重算；有變立刻同步，不犧牲搜尋正確性。
+    pub(crate) fn sync_chats(&mut self, chats: &[Chat], force: bool) {
+        let sig = (chats.len(),
+            chats.iter().map(|c| c.updated_at).max().unwrap_or(0),
+            chats.iter().map(|c| c.messages.len()).sum::<usize>());
+        if !force && self.built && sig == self.last_sig {
+            return;
+        }
+        self.last_sig = sig;
+        // reindex 需要 Db 形狀查找；以暫時包裝避免複製對話內容
         let mut seen: HashSet<&str> = HashSet::new();
-        for chat in &db.chats {
+        for chat in chats {
             seen.insert(chat.id.as_str());
             let fp = search_fingerprint(chat);
             if self.fingerprints.get(&chat.id) != Some(&fp) {
-                self.reindex_chat(db, &chat.id);
+                self.reindex_chat_in(chats, &chat.id);
             }
         }
         let removed: Vec<String> = self
@@ -2229,7 +2416,7 @@ impl ChatIndex {
             .cloned()
             .collect();
         for id in removed {
-            self.reindex_chat(db, &id);
+            self.reindex_chat_in(chats, &id);
         }
         self.built = true;
         self.maybe_rebuild();
@@ -2303,7 +2490,7 @@ struct MemDoc {
 }
 
 #[derive(Default)]
-struct MemIndex {
+pub(crate) struct MemIndex {
     docs: Vec<MemDoc>,
     postings: HashMap<String, Vec<(u32, u32)>>, // token -> [(doc, tf)]
     file_docs: HashMap<String, Vec<u32>>,
@@ -2324,15 +2511,20 @@ impl MemIndex {
         self.file_sigs.remove(path);
     }
 
-    fn sync(&mut self, store: &Store) {
+    fn sync(&mut self, store: &Store) { self.sync_home(&store.home) }
+
+    /// v0.20.1：只靠 home 路徑同步（預熱不需握 store 鎖）＋500ms 節流
+    pub(crate) fn sync_home(&mut self, home: &Path) {
+        // v0.20.1 節流靠下方 per-file (mtime,size) 簽章跳過未變檔案；
+        // 不用時間節流，forget/save 後立刻搜尋必須反映最新內容。
         let mut seen: HashSet<String> = HashSet::new();
-        for f in store.memory_files() {
+        for f in memory_files_in(home) {
             let rel = f["path"].as_str().unwrap_or("").to_string();
             if rel.ends_with("INDEX.md") {
                 continue;
             }
             seen.insert(rel.clone());
-            let meta = fs::metadata(store.home.join(&rel)).ok();
+            let meta = fs::metadata(home.join(&rel)).ok();
             let sig = (
                 meta.as_ref()
                     .and_then(|m| m.modified().ok())
@@ -2346,7 +2538,7 @@ impl MemIndex {
             }
             self.tombstone_file(&rel);
             self.file_sigs.insert(rel.clone(), sig);
-            if let Ok(content) = fs::read_to_string(store.home.join(&rel)) {
+            if let Ok(content) = fs::read_to_string(home.join(&rel)) {
                 for (i, line) in content.lines().enumerate() {
                     if line.trim().is_empty() {
                         continue;

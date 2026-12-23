@@ -144,7 +144,9 @@ fn http_api_demo_flow() {
 
     // 記憶搜尋
     let (_, hits) = http_req(port, "GET", "/api/memory/search?q=Meowse", auth(), None);
-    assert!(hits.as_array().map(|a| !a.is_empty()).unwrap_or(false));
+    // v0.20.1 回 {indexing, results}
+    assert!(hits["results"].as_array().map(|a| !a.is_empty()).unwrap_or(false), "{}", hits);
+    assert!(hits["indexing"].is_boolean());
 
     // 匯出
     let (status, v) = http_req(port, "POST", "/api/export", auth(), Some(json!({})));

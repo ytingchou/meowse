@@ -62,8 +62,8 @@ fn no_registered_tool_name_is_reserved() {
         );
         all.extend(names);
     }
-    // 83 個工具全數萃取（agent-tools 64 + browser 13 + mcp 6；approval 0；v0.18 avatar 2 + v0.19 network 2）
-    assert_eq!(all.len(), 83, "工具總數應為 83，實際 {:?} 個", all.len());
+    // 88 個工具全數萃取（agent-tools 69 + browser 13 + mcp 6；approval 0；v0.20 範本/分享工具 +5）
+    assert_eq!(all.len(), 88, "工具總數應為 88，實際 {:?} 個", all.len());
     assert!(all.contains(&"meowse_web_search".to_string()));
     assert!(all.contains(&"meowse_web_fetch".to_string()));
     assert!(!all.contains(&"web_search".to_string()), "裸 web_search 不可註冊");
