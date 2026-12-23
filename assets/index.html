@@ -41,6 +41,9 @@ a{color:var(--accent)} .muted{color:var(--muted);font-size:13px}.small{font-size
 .rail-btn span{font-size:9.5px;line-height:1}
 .rail-btn.active{color:var(--text);background:var(--hover)}
 .rail-btn .badge{position:absolute;top:3px;right:4px;background:var(--danger);color:#fff;font-size:10px;min-width:16px;height:16px;border-radius:8px;display:flex;align-items:center;justify-content:center;padding:0 4px}
+#avatarBtn{position:relative}
+#inboxBadge{position:absolute;top:0;left:calc(50% + 14px)}
+#inboxBadge .badge{background:var(--danger);color:#fff;font-size:10px;min-width:16px;height:16px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;padding:0 4px;margin-left:2px}
 .rail-sep{width:28px;border-top:1px solid var(--border);margin:8px 0}
 .rail-spacer{flex:1}
 .rail-spaces{display:flex;flex-direction:column;gap:2px;align-items:center;overflow-y:auto;scrollbar-width:none}
@@ -185,7 +188,15 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 .attach-chip img{width:34px;height:34px;object-fit:cover;border-radius:8px}
 /* composer pill */
 #composerWrap{padding:8px 18px calc(14px + env(safe-area-inset-bottom))}
-#composer{max-width:760px;margin:0 auto;display:flex;align-items:flex-end;gap:4px;background:var(--surface);border:1px solid var(--border);border-radius:26px;padding:7px 8px 7px 14px;box-shadow:0 2px 14px rgba(0,0,0,.05)}
+#composer{max-width:760px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;background:var(--surface);border:1px solid var(--border);border-radius:24px;padding:8px 10px 8px 12px;box-shadow:0 2px 14px rgba(0,0,0,.05)}
+#composer #input{order:-1;flex:1 1 100%;padding:4px 4px 6px}
+#composer #attachBtn{order:1}
+#composer #expandBtn{order:2}
+#composer #modeSelect{order:3;margin-left:auto}
+#composer #micBtn{order:4}
+#composer #stopBtn{order:5;display:none;background:var(--muted-bg);color:var(--text)}
+#composer.running #stopBtn{display:flex}
+#composer #sendBtn{order:6}
 #composer:focus-within{border-color:var(--muted)}
 #input{flex:1;border:0;resize:none;max-height:180px;padding:7px 2px;background:transparent;line-height:1.5}
 #input:focus{outline:none}
@@ -193,7 +204,8 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 .icon-btn svg{width:19px;height:19px}
 #sendBtn{background:var(--text);color:var(--bg)} #sendBtn:hover{opacity:.88;background:var(--text)}
 #sendBtn:disabled{opacity:.35}
-#modeSelect{border:0;background:transparent;color:var(--muted);font-size:12.5px;padding:4px 2px;max-width:86px}
+#modeSelect{border:0;background:transparent;color:var(--muted);font-size:12.5px;padding:6px 2px;max-width:92px;border-radius:999px}
+#modeSelect:hover{background:var(--hover);color:var(--text)}
 .composer-hint{max-width:760px;margin:6px auto 0;text-align:center;color:var(--muted);font-size:11.5px}
 /* status panel */
 #statusPanel{width:340px;flex:0 0 340px;border-left:1px solid var(--border);display:none;flex-direction:column;background:var(--bg);z-index:25}
@@ -231,7 +243,8 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 #paletteInput:focus{outline:none}
 #paletteResults{max-height:52dvh;overflow-y:auto;padding:8px}
 .pal-item{display:flex;gap:11px;align-items:center;width:100%;text-align:left;padding:10px 12px;border-radius:11px}
-.pal-item.sel{background:var(--hover)} .pal-item .sub{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pal-group{color:var(--muted);font-size:12px;font-weight:650;letter-spacing:.04em;padding:10px 12px 3px}
+.pal-item.sel{background:var(--hover)} .pal-item:focus-visible{outline:2px solid var(--accent);outline-offset:-2px} .pal-item .sub{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .menu{position:fixed;background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow);padding:6px;z-index:80;min-width:190px}
 .menu button{display:flex;width:100%;text-align:left;padding:8px 12px;border-radius:9px;gap:9px;align-items:center}
 .menu button.danger{color:var(--danger)}
@@ -270,6 +283,9 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 .lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:14px;margin-top:16px}
 .lib-card{border:1px solid var(--border);border-radius:16px;padding:14px;background:var(--surface);position:relative;cursor:pointer;display:flex;flex-direction:column}
 .lib-card:hover{background:var(--muted-bg)}
+.lib-card:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lib-toolbar>*{flex:0 0 auto}.lib-toolbar .lib-search{flex:1 1 220px}
+.lib-detail-actions .btn{white-space:nowrap}
 .lib-card .thumb{height:92px;border-radius:11px;background:var(--muted-bg);display:flex;align-items:center;justify-content:center;color:var(--muted);overflow:hidden;margin-bottom:10px;position:relative}
 .lib-card .thumb img{width:100%;height:100%;object-fit:cover}
 .lib-card .type-badge{position:absolute;left:8px;bottom:8px;font-size:11px;font-weight:700;letter-spacing:.04em;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:1px 6px;color:var(--muted)}
@@ -368,7 +384,11 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
   #libSide button.active{border-color:var(--accent)}
   #libMain{padding:16px 14px 48px}
   .lib-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
-  .lib-search{max-width:none;flex-basis:100%}
+  .lib-toolbar{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+  .lib-toolbar::-webkit-scrollbar{display:none}
+  .lib-search{max-width:none;flex:1 0 170px}
+  .composer-hint{display:none}
+  #composerWrap{padding:6px 10px calc(10px + env(safe-area-inset-bottom))}
   .lib-detail-body{grid-template-columns:minmax(0,1fr)}
   .lib-detail-title h1{font-size:17px}
   .lib-detail-pos{display:none}
@@ -403,6 +423,12 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
 .swipe-reply-icon{position:absolute;left:2px;top:50%;transform:translateY(-50%);opacity:0;pointer-events:none;font-size:18px}
 #inChatBar{position:sticky;top:0;z-index:5;display:flex;gap:8px;align-items:center;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:6px 10px;margin:8px}
 .search-hit{background:var(--accent-soft);border-radius:12px}
+.tpl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;margin:10px 0 18px}
+.tpl-card{border:1px solid var(--border);border-top:4px solid var(--tpl,var(--accent));border-radius:16px;padding:16px;background:var(--surface);display:flex;flex-direction:column;gap:8px}
+.tpl-card p{margin:0}.tpl-head{display:flex;align-items:center;gap:8px;font-size:16px}
+.tpl-emoji{font-size:22px}.tpl-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto}
+.tpl-chips span{font-size:12px;background:var(--muted-bg);border-radius:999px;padding:3px 9px;color:var(--muted)}
+.tpl-card .btn{align-self:flex-start}.tpl-expr{flex:1;min-width:110px}
 </style>
 </head>
 <body>
@@ -428,6 +454,7 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
           <span class="avatar" id="avatarCircle">🐱</span>
           <span id="assistantName">喵斯</span>
           <span id="statusLine" role="status" aria-live="polite"><span class="dot"></span><span id="statusLineText">閒置</span></span>
+          <span id="inboxBadge"></span>
         </button>
         <div id="demoBanner"></div>
       </header>
@@ -442,9 +469,10 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
           <textarea id="input" rows="1" placeholder="傳訊息給喵斯…" aria-label="訊息輸入"></textarea>
           <button class="icon-btn" id="expandBtn" aria-label="展開輸入框" title="展開/收合長輸入">⤢</button>
           <select id="modeSelect" aria-label="模型模式" title="模型模式">
-            <option value="auto">Auto</option><option value="deep">Deep</option><option value="fast">Fast</option>
+            <option value="auto">自動</option><option value="deep">深入</option><option value="fast">快速</option>
           </select>
           <button class="icon-btn" id="micBtn" aria-label="聽寫"></button>
+          <button class="icon-btn" id="stopBtn" aria-label="停止" title="停止（Esc）"></button>
           <button class="icon-btn" id="sendBtn" aria-label="送出"></button>
         </div>
         <div class="composer-hint" id="composerHint">Enter 送出 · Shift+Enter 換行 · Esc 停止</div>
@@ -485,7 +513,7 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
    同一按鈕的第二次點擊在 capture 階段就擋下（async handler 不會重跑）。
    導覽/分頁/送出（停止）鈕不擋，切換與停止永遠可用。 */
 let lastTrigger=null;
-const triggerExempt=el=>!el||el.id==="sendBtn"||el.hasAttribute("data-nav")||
+const triggerExempt=el=>!el||el.id==="sendBtn"||el.id==="stopBtn"||el.hasAttribute("data-nav")||
   el.hasAttribute("data-setpane")||el.hasAttribute("data-sptab")||
   el.closest("#modalOverlay")||el.closest("#palette");
 document.addEventListener("click",e=>{
@@ -554,6 +582,7 @@ const fmtNum=n=>Number(n||0).toLocaleString("zh-TW");
 const I={
  chat:'<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/>',
  search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+ inbox:'<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1Z"/>',
  feed:'<path d="M4 5h16M4 10h16M4 15h10M4 20h13"/>',
  ideas:'<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.7 1 1.5 1 2.5h6c0-1 .2-1.8 1-2.5A6 6 0 0 0 12 3Z"/>',
  goals:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
@@ -666,7 +695,7 @@ const I18N={
   language:"語言",languageNote:"介面語言（主要介面字串即時切換；回覆語言由 SOUL.md 決定）",
   usage:"用量",proactive:"主動與通知",desktop:"桌面常駐（系統匣／快捷鍵／原生通知）",
   engine:"Meowse 引擎（Pi）",update:"軟體更新",checkUpdate:"檢查更新",applyUpdate:"下載並更新",
-  skills:"技能",skillsNote:"已安裝技能（Meowse + Pi skills 目錄）。停用後不注入 system prompt，下一則訊息起生效。",
+  skills:"技能",skillsNote:"已安裝技能（Meowse + Pi 技能目錄）。停用後不注入系統提示（system prompt），下一則訊息起生效。",
   preview:"預覽",exportSkill:"匯出",importSkill:"匯入技能",enabled:"啟用",disabled:"停用",
   saved:"已儲存",download:"下載",openInLibrary:"在收藏庫查看",docCheck:"自檢通過",
   skipToInput:"跳到訊息輸入",mainNav:"主導覽",tabs:"分頁",
@@ -685,7 +714,7 @@ const I18N={
   restore:"還原",purge:"永久刪除",trashEmpty:"回收桶是空的",searchFiles:"搜尋檔案",
   sortRecent:"最近修改",sortName:"名稱",sortSize:"大小",finish:"完成",
   libEmpty:"這裡還沒有檔案。喵斯的交付物會出現在 Library。",
-  setGeneral:"一般",setBrowser:"瀏覽器",setConnectors:"連接器",
+  setGeneral:"一般",setBrowser:"瀏覽器",setConnectors:"連接器",setShare:"分享與範本",
   setPermissions:"權限",setData:"資料",setHelp:"說明與支援",setLegal:"法務資訊",
   close:"關閉",save:"儲存",timezone:"時區",ntfy:"手機推送（ntfy）",lan:"區網存取（手機連入）",
   voiceTranscribe:"語音轉錄",backup:"備份加密與自動備份",installApp:"加到主畫面（PWA）",
@@ -720,7 +749,7 @@ const I18N={
   restore:"Restore",purge:"Delete forever",trashEmpty:"Trash is empty",searchFiles:"Search files",
   sortRecent:"Recently modified",sortName:"Name",sortSize:"Size",finish:"Done",
   libEmpty:"No files here yet. Meowse deliverables appear in Library.",
-  setGeneral:"General",setBrowser:"Browser",setConnectors:"Connectors",
+  setGeneral:"General",setBrowser:"Browser",setConnectors:"Connectors",setShare:"Sharing & templates",
   setPermissions:"Permissions",setNetwork:"Connections",setData:"Data Controls",setHelp:"Help & Support",setLegal:"Legal info",
   close:"Close",save:"Save",timezone:"Timezone",ntfy:"Phone push (ntfy)",lan:"LAN access (phone)",
   voiceTranscribe:"Voice transcription",backup:"Encrypted & auto backup",installApp:"Add to Home Screen (PWA)",
@@ -877,7 +906,7 @@ function formDialog(title,fields,okLabel,note){
 async function promptDialog(title,label,value,opts){
   const o=opts||{};
   const r=await formDialog(title,[{name:"v",label:label||title,value:value||"",
-    type:o.textarea?"textarea":"text",rows:o.rows,placeholder:o.placeholder,hint:o.hint,mono:o.mono}],
+    type:o.textarea?"textarea":(o.type||"text"),rows:o.rows,placeholder:o.placeholder,hint:o.hint,mono:o.mono}],
     o.okLabel||"確認",o.note);
   return r===null?null:r.v;
 }
@@ -947,16 +976,31 @@ function orderedTabs(){
   tabs.sort((a,b)=>(a[0]==="chat"?-1:b[0]==="chat"?1:0));
   return tabs;
 }
+/* v0.19.2 徽章語意對齊 Muse：Chat 徽章＝對話未讀總和（不含目前對話）；
+   收件匣未讀獨立掛在頭像/收件匣入口，點入直達，不再冒充對話未讀。 */
+function chatUnreadCount(){
+  return state.chats.reduce((n,c)=>n+(c.id!==state.chatId?(c.unread||0):0),0);
+}
 function unreadBadge(){
-  const n=(state.status&&state.status.unreadInbox)||0;
-  return n?`<span class="badge" aria-label="未讀 ${n}">${n>99?"99+":n}</span>`:"";
+  const n=chatUnreadCount();
+  return n?`<span class="badge" aria-label="對話未讀 ${n}">${n>99?"99+":n}</span>`:"";
+}
+function inboxUnreadCount(){return (state.status&&state.status.unreadInbox)||0}
+function renderInboxBadge(){
+  const el=$("#inboxBadge");if(!el)return;
+  const n=inboxUnreadCount();
+  el.innerHTML=n?`<span class="badge" style="position:static" aria-label="收件匣未讀 ${n}">${n>99?"99+":n}</span>`:"";
+  const btn=$("#avatarBtn");
+  if(btn)btn.setAttribute("aria-label",n?`開啟狀態面板，收件匣有 ${n} 則未讀`:"開啟狀態面板");
 }
 function renderNav(){
+  renderInboxBadge();
   const tabs=orderedTabs();
   const pinned=state.spaces.filter(f=>f.pinned).slice(0,6);
   $("#rail").innerHTML=
     `<button class="rail-btn ${state.view==="chat"?"active":""}" data-nav="chat" title="Chat" aria-label="Chat" ${state.view==="chat"?'aria-current="page"':""}>${icon("chat")}<span>Chat</span>${unreadBadge()}</button>
-     <button class="rail-btn" id="railSearch" title="搜尋（Cmd+K）" aria-label="搜尋">${icon("search")}<span>搜尋</span></button>`+
+     <button class="rail-btn" id="railSearch" title="搜尋（Cmd+K）" aria-label="搜尋">${icon("search")}<span>搜尋</span></button>
+     <button class="rail-btn" id="railInbox" title="收件匣" aria-label="收件匣">${icon("inbox")}<span>收件匣</span>${inboxUnreadCount()?`<span class="badge" aria-label="收件匣未讀 ${inboxUnreadCount()}">${inboxUnreadCount()>99?"99+":inboxUnreadCount()}</span>`:""}</button>`+
     tabs.filter(t=>t[0]!=="chat").map(t=>`<button class="rail-btn ${state.view===t[0]?"active":""}" data-nav="${t[0]}" title="${t[1]}" aria-label="${t[1]}" ${state.view===t[0]?'aria-current="page"':""}>${icon(t[2])}<span>${t[1]}</span></button>`).join("")+
     `<div class="rail-sep"></div><div class="rail-spaces">
        <button class="rail-btn ${state.view==="browser"?"active":""}" data-nav="browser" title="${t("browser")}（Space）" aria-label="${t("browser")}" ${state.view==="browser"?'aria-current="page"':""}>${icon("globe")}<span>${t("browser")}</span></button>`+
@@ -966,6 +1010,7 @@ function renderNav(){
   $$("#rail [data-nav]").forEach(b=>b.onclick=()=>switchView(b.dataset.nav));
   $$("#rail [data-space]").forEach(b=>b.onclick=()=>{switchView("library");guard(previewSpace(b.dataset.space))});
   $("#railSearch").onclick=openPalette;
+  const ri=$("#railInbox");if(ri)ri.onclick=()=>openInbox();
   $("#railMenu").onclick=e=>{e.stopPropagation();
     if(openMenuEl){closeMenu();return}
     const r=e.currentTarget.getBoundingClientRect();
@@ -985,6 +1030,7 @@ function showMoreSheet(){
     orderedTabs().map(t=>`<div class="set-row"><span class="grow">${t[1]}</span>
       <button class="btn" data-move="${t[0]}:-1">上移</button><button class="btn" data-move="${t[0]}:1">下移</button></div>`).join("")+
     `<h4 class="muted">空間</h4>
+     <div class="set-row"><span class="grow">收件匣${inboxUnreadCount()?`（${inboxUnreadCount()} 則未讀）`:""}</span><button class="btn" id="moreInbox">開啟</button></div>
      <div class="set-row"><span class="grow">瀏覽器</span><button class="btn" id="moreBrowser">開啟</button></div>`+
     state.spaces.filter(f=>f.pinned).map(f=>`<div class="set-row"><span class="grow">${esc(f.name)}</span>
       <button class="btn" data-mspace="${esc(f.path)}">開啟</button></div>`).join("")+
@@ -996,6 +1042,7 @@ function showMoreSheet(){
     if(j<1||j>=order.length)return;[order[i],order[j]]=[order[j],order[i]];
     state.config.tabOrder=order;await guard(put("/api/config",{tabOrder:order}));renderNav();showMoreSheet();});
   $("#moreBrowser").onclick=()=>{closeModal();switchView("browser")};
+  const mi=$("#moreInbox");if(mi)mi.onclick=()=>{closeModal();openInbox()};
   $$("#modalBox [data-mspace]").forEach(b=>b.onclick=()=>{closeModal();switchView("library");guard(previewSpace(b.dataset.mspace))});
 }
 function switchView(v){
@@ -1013,7 +1060,7 @@ function switchView(v){
 async function loadChats(){
   const r=await get("/api/chats?limit=100&offset=0");
   state.chats=r.items||r;state.chatsTotal=r.total??state.chats.length;
-  renderChatList();
+  renderChatList();renderNav();
 }
 async function loadMoreChats(){
   const r=await get(`/api/chats?limit=100&offset=${state.chats.length}`);
@@ -1068,7 +1115,7 @@ async function ensureChat(){
    修「對話看完切走後 badge 還顯示 1」（清單資料過期/回覆晚於開啟時間） */
 function markChatRead(id){
   const c=state.chats.find(x=>x.id===id);
-  if(c&&c.unread){c.unread=0;renderChatList()}
+  if(c&&c.unread){c.unread=0;renderChatList();renderNav()}
   guard(post("/api/chats/"+id+"/read",{}).then(()=>refreshBadges()));
 }
 async function openChat(id){
@@ -1355,13 +1402,13 @@ function msgEl(m){
 }
 function homeHtml(){
   const ov=state.overview;const name=state.identity.assistantName||"喵斯";
-  return `<div style="text-align:center;padding:36px 10px 8px">
-    <div style="font-size:30px;font-weight:650">${esc(ov?ov.greeting:"你好")}，我是${esc(name)}</div>
+  return `<div style="text-align:center;padding:28px 10px 4px">
+    <div style="font-size:28px;font-weight:650">${esc(ov?ov.greeting:"你好")}，我是${esc(name)}</div>
     <p class="muted">有什麼我可以幫忙的？</p>
     <div>${["給我今日晨報","整理我的目標進度","研究一個主題","建立一個新目標"].map(s=>`<button class="chip" data-suggest="${s}">${s}</button>`).join("")}
-    ${ov&&ov.counts.pendingApprovals?`<button class="chip" data-openapprovals>🙋 有 ${ov.counts.pendingApprovals} 件待核准，查看</button>`:""}</div>
-  </div>`+(ov?`<div class="card" style="margin-top:26px">
-    <div class="row"><strong class="grow">今日概覽</strong><span class="muted">${esc(ov.date||"")}</span></div>
+    ${ov&&ov.counts.pendingApprovals?`<button class="chip" data-openapprovals>有 ${ov.counts.pendingApprovals} 件待核准，查看</button>`:""}</div>
+  </div>`+(ov?`<details class="card" style="margin-top:18px">
+    <summary style="cursor:pointer"><strong>今日概覽</strong> <span class="muted small">${esc(ov.date||"")} · 目標 ${ov.counts.activeGoals} 進行中${ov.counts.pendingApprovals?` · 待核准 ${ov.counts.pendingApprovals}`:""}${ov.counts.overdueTracking?` · 追蹤逾期 ${ov.counts.overdueTracking}`:""}</span></summary>
     <div class="row" style="margin-top:8px">
       <span class="pill">目標 ${ov.counts.activeGoals} 進行中</span>
       <span class="pill">未讀 ${ov.counts.unreadInbox}</span>
@@ -1370,7 +1417,7 @@ function homeHtml(){
     </div>
     ${(ov.upcomingSchedules||[]).map(s=>`<div class="list-row"><span class="grow">${esc(s.name)}</span><span class="muted">${fmtTime(s.nextRun)}</span></div>`).join("")}
     ${(ov.latestFeed||[]).map(f=>`<div class="list-row"><span class="grow">${esc(f.title)}</span><span class="muted">Feed</span></div>`).join("")}
-  </div>`:"");
+  </details>`:"");
 }
 function renderMessages(keepScroll){
   const wrap=$("#msgWrap");
@@ -1617,9 +1664,14 @@ function setRunning(r){
   /* v0.14 處理中仍可對話：composer 永遠可輸入；有輸入文字時送出鈕是
      插話送出（steer），沒輸入時才是停止，避免打字後點按誤停任務 */
   const hasText=!!(input.value.trim()||state.attachments.length);
-  $("#sendBtn").innerHTML=icon(r&&!hasText?"stop":"send");
-  $("#sendBtn").title=r?(hasText?"插話送出（steer）":"停止（Esc）"):"送出";
-  $("#composerHint").textContent=r?"執行中：Enter 插話調整方向 · Alt+Enter 排隊接著做 · 可切換其他對話繼續聊 · Esc 停止":"Enter 送出 · Shift+Enter 換行 · Esc 停止";
+  /* v0.19.2 送出/停止分離（對齊 Muse）：送出鈕永遠是送出，執行中另有停止鈕 */
+  $("#composer").classList.toggle("running",!!r);
+  $("#sendBtn").innerHTML=icon("send");
+  $("#sendBtn").disabled=!hasText;
+  $("#sendBtn").title=r?"插話送出":"送出";
+  $("#sendBtn").setAttribute("aria-label",r?"插話送出":"送出");
+  const stopBtn=$("#stopBtn");if(stopBtn)stopBtn.innerHTML=icon("stop");
+  $("#composerHint").textContent=r?"處理中：Enter 插話調整方向 · Alt+Enter 排隊接著做 · 可切換其他對話繼續聊":"Enter 送出 · Shift+Enter 換行";
   input.placeholder=r?"插話或排隊下一件事…":t("placeholder");
 }
 /* v0.16.4 清單藍點與 running 同步：running 事件/done/停止都即時更新
@@ -1701,10 +1753,9 @@ input.addEventListener("keydown",e=>{
   if(e.key==="Enter"&&e.altKey){e.preventDefault();guard(sendFromInput("followUp"))}
   else if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();guard(sendFromInput())}
 });
-$("#sendBtn").onclick=()=>{
-  /* 執行中且有輸入 = 插話送出；執行中沒輸入 = 停止；閒置 = 送出 */
-  if(state.running&&!input.value.trim()&&!state.attachments.length)guard(stopStreaming());
-  else guard(sendFromInput())};
+$("#sendBtn").onclick=()=>guard(sendFromInput());
+$("#stopBtn").innerHTML=icon("stop");
+$("#stopBtn").onclick=()=>guard(stopStreaming());
 async function stopStreaming(){await post(`/api/chats/${state.chatId}/abort`,{});clearStreamBubble();setRunning(false);markListRunning(state.chatId,false);guard(loadChats());toast("已停止")}
 let draftTimer=null;
 function draftKey(){return "meowse-draft-"+state.chatId}
@@ -1725,6 +1776,7 @@ function renderAttachments(){
     ${a.kind==="image"?`<img src="data:${a.mimeType};base64,${a.data}" alt="">`:icon("file",16)}
     ${esc(a.name)}<button data-rmatt="${i}">✕</button></span>`).join("");
   $$("#attachBar [data-rmatt]").forEach(b=>b.onclick=()=>{state.attachments.splice(+b.dataset.rmatt,1);renderAttachments()});
+  setRunning(state.running);
 }
 function addFiles(files){
   for(const f of files){
@@ -1871,7 +1923,8 @@ async function sendFromInput(behaviorOverride){
   await sendText(text,behaviorOverride);
 }
 async function sendText(text,behaviorOverride){
-  if(!state.chatId)await ensureChat();
+  try{if(!state.chatId)await ensureChat()}
+  catch(e){restoreFailedSend(text,[],null);showInlineError(e.message||String(e));return}
   if(text)state.lastSentText=text;
   /* 執行中 Enter=steer 插話、Alt+Enter=followUp 排隊（做完目前這輪再處理） */
   const behavior=state.running?(behaviorOverride==="followUp"?"followUp":"steer"):"prompt";
@@ -1879,24 +1932,50 @@ async function sendText(text,behaviorOverride){
     .map(a=>({name:a.name,data:a.data,mimeType:a.mimeType}));
   const files=state.attachments.filter(a=>a.kind==="file")
     .map(a=>({name:a.name,mimeType:a.mimeType,data:a.data}));
+  const sentAttachments=state.attachments.slice();
+  const sentReply=state.replyTo;
   state.attachments=[];renderAttachments();
   const body={text,mode:$("#modeSelect").value,behavior,images,files};
   if(state.replyTo){body.replyTo=state.replyTo.id;body.replyQuote=state.replyTo.quote;
     state.replyTo=null;$("#replyBar").style.display="none"}
-  if(state.chat){state.chat.messages.push({id:"tmp"+Date.now(),role:"user",
+  const tmpId="tmp"+Date.now()+"-"+Math.random().toString(36).slice(2,7);
+  if(state.chat){state.chat.messages.push({id:tmpId,role:"user",
     text:(behavior==="steer"?"↪ 插話：":behavior==="followUp"?"⏭ 排隊：":"")+text,steps:[],ts:Date.now(),reactions:[],
     replyQuote:body.replyQuote||""});renderMessages()}
   setRunning(true);paintStream();
   try{await post(`/api/chats/${state.chatId}/messages`,body)}
-  catch(e){clearStreamBubble();setRunning(false);showInlineError(e.message||String(e))}
+  catch(e){
+    /* v0.19.2 樂觀訊息失敗自動回滾：移除暫時泡泡、還原輸入/附件/引用，可直接重試 */
+    clearStreamBubble();setRunning(false);
+    if(state.chat)state.chat.messages=state.chat.messages.filter(m=>m.id!==tmpId);
+    renderMessages();
+    restoreFailedSend(text,sentAttachments,sentReply);
+    showInlineError(e.message||String(e));
+  }
   guard(loadChats());
+}
+function restoreFailedSend(text,attachments,replyTo){
+  if(text&&!input.value.trim())input.value=text;
+  else if(text)input.value=text+"\n"+input.value;
+  if(attachments&&attachments.length&&!state.attachments.length){
+    state.attachments=attachments;renderAttachments();
+  }
+  if(replyTo&&!state.replyTo){
+    state.replyTo=replyTo;
+    const bar=$("#replyBar");bar.style.display="flex";
+    bar.innerHTML=`<span class="grow">引用：${esc(String(replyTo.quote||"").slice(0,80))}</span>
+      <button class="btn" id="replyCancel">取消引用</button>`;
+    const rc=$("#replyCancel");if(rc)rc.onclick=()=>{state.replyTo=null;bar.style.display="none"};
+  }
+  autoGrow();setRunning(state.running);scheduleDraftSave();
 }
 /* v0.14 錯誤誠實呈現：inline 錯誤卡＋重試上一則（不只 toast 消失） */
 function showInlineError(message){
   const id="err"+Date.now();
   $("#msgWrap").insertAdjacentHTML("beforeend",
     `<div class="err-card" id="${id}" role="alert">
-       <strong>⚠️ 這一輪沒有完成</strong>
+       <strong>這一輪沒有完成</strong>
+       <div class="muted small">訊息已還原到輸入框，沒有送出。</div>
        <div class="muted small" style="margin:4px 0 8px">${esc(message)}</div>
        <div class="row">
          ${state.lastSentText?`<button class="btn primary" data-retry>重試上一則</button>`:""}
@@ -1904,7 +1983,9 @@ function showInlineError(message){
        </div></div>`);
   const el=document.getElementById(id);
   const retry=el.querySelector("[data-retry]");
-  if(retry)retry.onclick=()=>{el.remove();guard(sendText(state.lastSentText))};
+  if(retry)retry.onclick=()=>{el.remove();
+    if(input.value.trim()||state.attachments.length)guard(sendFromInput());
+    else guard(sendText(state.lastSentText))};
   el.querySelector("[data-dismiss]").onclick=()=>el.remove();
   maybeScrollBottom();
 }
@@ -2284,7 +2365,17 @@ const spaceUrl=(path,dl)=>`/api/spaces/file?path=${encodeURIComponent(path)}&tok
 async function loadLibrary(){
   try{const g=localStorage.getItem("meowse-lib-grid");if(g!=null)state.libGrid=g==="1";
     const so=localStorage.getItem("meowse-lib-sort");if(so)state.libSort=so;}catch(_){}
-  state.spaces=await get("/api/spaces");renderLibrary();renderNav();
+  const main=$("#libMain");
+  if(main&&!state.libDetail)main.innerHTML=`<div class="lib-head"><h1>Library</h1></div>`+skeleton();
+  try{
+    state.spaces=await get("/api/spaces");
+  }catch(e){
+    renderLibSide();
+    if(main){main.innerHTML=`<div class="lib-head"><h1>Library</h1></div>`+errorCard(e.message);
+      bindRetry(main,loadLibrary)}
+    return;
+  }
+  renderLibrary();renderNav();
   get("/api/databases").then(d=>{state.libDbCount=(d.databases||[]).length;renderLibSide()}).catch(()=>{});
   get("/api/trash").then(x=>{state.libTrashCount=x.length;renderLibSide()}).catch(()=>{});
 }
@@ -2375,7 +2466,10 @@ async function renderLibrary(){
   if(state.libDetail){ await renderLibDetail(); return; }
   if(state.libSection==="databases"){ await renderDatabases(); return; }
   if(state.libSection==="trash"){
-    const trash=await get("/api/trash");
+    let trash;
+    try{trash=await get("/api/trash")}catch(e){
+      $("#libMain").innerHTML=`<div class="lib-head"><h1>${t("trash")}</h1></div>`+errorCard(e.message);
+      bindRetry($("#libMain"),renderLibrary);return}
     state.libTrashCount=trash.length;renderLibSide();
     $("#libMain").innerHTML=`<div class="lib-head"><h1>${t("trash")}</h1>
       <span class="lib-count">${trash.length} ${lang()==="en"?"items":"項"}</span></div>
@@ -2407,19 +2501,21 @@ async function renderLibrary(){
       <span class="lib-count">${list.length} ${en?"items":"項"}${q?` · ${en?"matching":"符合"}「${esc(q)}」`:""}</span></div>
     <div class="lib-toolbar">
       <div class="lib-search">${icon("search",16)}<input id="libSearch" type="search" placeholder="${en?"Search name or path…":"搜尋名稱或路徑…"}" value="${esc(q)}" aria-label="${t("searchFiles")}"></div>
-      <select id="libSort" aria-label="sort">
+      <select id="libSort" aria-label="排序">
         <option value="mtime" ${state.libSort==="mtime"?"selected":""}>${t("sortRecent")}</option>
         <option value="name" ${state.libSort==="name"?"selected":""}>${t("sortName")}</option>
         <option value="size" ${state.libSort==="size"?"selected":""}>${t("sortSize")}</option></select>
       <div class="seg" role="group" aria-label="${en?"View":"檢視"}">
         <button id="libGridBtn" class="${state.libGrid?"active":""}" aria-pressed="${state.libGrid}">${icon("grid",14)} ${en?"Grid":"格狀"}</button>
         <button id="libListBtn" class="${!state.libGrid?"active":""}" aria-pressed="${!state.libGrid}">${icon("list",14)} ${en?"List":"列表"}</button></div>
+      ${state.libSection==="spaces"?`<button class="btn primary" id="libTplBtn">範本藝廊</button>
+      <button class="btn" id="libSpaceImportBtn">匯入分享包</button>`:""}
       <button class="btn" id="libSelectBtn">${state.libSelect?t("finish"):(en?"Select":"選取")}</button>
       ${state.libSelect?`<button class="btn danger" id="libDelSel" ${state.libSelected.size?"":"disabled"}>刪除所選（${state.libSelected.size}）</button>`:""}
     </div>
     <div id="libGrid" class="${state.libGrid?"lib-grid":"lib-list"}">
     ${list.length?list.slice(0,state.libShown).map(f=>`
-      <div class="lib-card ${state.libSelected.has(f.path)?"selected":""}" data-lib="${esc(f.path)}" title="${esc(f.path)}">
+      <div class="lib-card ${state.libSelected.has(f.path)?"selected":""}" data-lib="${esc(f.path)}" title="${esc(f.path)}" tabindex="0" role="button" aria-label="開啟 ${esc(f.name)}">
         ${state.libSelect?`<input type="checkbox" data-libcheck="${esc(f.path)}" ${state.libSelected.has(f.path)?"checked":""} aria-label="${esc(f.name)}">`:""}
         ${f.pinned&&!state.libSelect?`<span class="pin-mark" title="${en?"Pinned":"已釘選"}">${icon("pin",14)}</span>`:""}
         <div class="thumb">${LIB_IMG_KINDS.includes(f.kind)
@@ -2439,13 +2535,24 @@ async function renderLibrary(){
   get("/api/v12/library/usage").then(u=>{
     const el=$("#libUsage");if(el)el.textContent=t("usageStats")+"："+
       u.sections.map(x=>`${x.name} ${fmtBytes(x.bytes)}/${x.files}${en?" files":"檔"}`).join(" · ");
-  }).catch(()=>{});
+  }).catch(()=>{const el=$("#libUsage");if(el)el.textContent="用量統計載入失敗（不影響檔案瀏覽）"});
   const libMore=$("#libMore");if(libMore)libMore.onclick=()=>{state.libShown+=80;renderLibrary()};
   const clearBtn=$("#libClearSearch");if(clearBtn)clearBtn.onclick=()=>{const el=$("#libSearch");if(el)el.value="";state.libShown=80;renderLibrary()};
   $("#libSearch").addEventListener("input",()=>{state.libShown=80;renderLibraryKeepSearch()});
   $("#libSort").onchange=e=>{state.libSort=e.target.value;try{localStorage.setItem("meowse-lib-sort",state.libSort)}catch(_){}renderLibrary()};
   $("#libGridBtn").onclick=()=>{state.libGrid=true;try{localStorage.setItem("meowse-lib-grid","1")}catch(_){}renderLibrary()};
   $("#libListBtn").onclick=()=>{state.libGrid=false;try{localStorage.setItem("meowse-lib-grid","0")}catch(_){}renderLibrary()};
+  const libTplBtn=$("#libTplBtn");
+  if(libTplBtn)libTplBtn.onclick=()=>openSettings("share");
+  const libSpaceImportBtn=$("#libSpaceImportBtn");
+  if(libSpaceImportBtn)libSpaceImportBtn.onclick=()=>guard((async()=>{
+    const pkg=await pickPackageFile();if(!pkg)return;
+    const pv=await post("/api/v20/spaces/preview",{package:pkg});
+    if(!await confirmDialog("匯入這個 Space？",
+      `名稱：${pv.name||"未命名"}；${pv.includesRecords?`含 ${pv.recordCount} 筆資料`:"不含資料"}。`,"匯入"))return;
+    const r=await post("/api/v20/spaces/import",{package:pkg});
+    toast(r.message);await loadLibrary();guard(previewSpace(r.path));
+  })().catch(e=>toast(e.message,"error")));
   $("#libSelectBtn").onclick=()=>{state.libSelect=!state.libSelect;state.libSelected.clear();renderLibrary()};
   const delSel=$("#libDelSel");
   if(delSel)delSel.onclick=async()=>{
@@ -2457,11 +2564,19 @@ async function renderLibrary(){
     c.checked?state.libSelected.add(c.dataset.libcheck):state.libSelected.delete(c.dataset.libcheck);
     const card=c.closest(".lib-card");if(card)card.classList.toggle("selected",c.checked);
     const btn=$("#libDelSel");if(btn){btn.textContent=`刪除所選（${state.libSelected.size}）`;btn.disabled=!state.libSelected.size}});
-  $$("#libMain [data-lib]").forEach(card=>card.onclick=e=>{
-    if(e.target.closest("[data-libmenu]")||e.target.closest("[data-libcheck]"))return;
-    if(state.libSelect){const c=card.querySelector("[data-libcheck]");if(c)c.click();return}
-    state.libListScroll=$("#libMain").scrollTop;
-    guard(previewSpace(card.dataset.lib))});
+  $$("#libMain [data-lib]").forEach(card=>{
+    const openCard=()=>{
+      if(state.libSelect){const c=card.querySelector("[data-libcheck]");if(c)c.click();return}
+      state.libListScroll=$("#libMain").scrollTop;
+      guard(previewSpace(card.dataset.lib))};
+    card.onclick=e=>{
+      if(e.target.closest("[data-libmenu]")||e.target.closest("[data-libcheck]"))return;
+      openCard()};
+    /* v0.19.2 卡片鍵盤可達：Tab 聚焦、Enter/空白開啟（選取模式切換勾選） */
+    card.onkeydown=e=>{
+      if(e.target!==card)return;
+      if(e.key==="Enter"||e.key===" "){e.preventDefault();openCard()}};
+  });
   $$("#libMain [data-libmenu]").forEach(b=>b.onclick=e=>{
     e.stopPropagation();const f=state.spaces.find(x=>x.path===b.dataset.libmenu);
     const r=b.getBoundingClientRect();
@@ -2626,6 +2741,8 @@ async function renderLibDetail(){
       ${canRename?act("libActRename","edit",en?"Rename":"重新命名"):""}
       ${path.toLowerCase().endsWith(".zip")?act("libActUnzip","file",t("unzip")):""}
       ${isVid?act("libActFrames","image","影片抽幀"):""}
+      ${isSpace?act("libActShareSpace","external","分享 Space"):""}
+      ${isSpace?act("libActCustomizeSpace","edit","自訂標題/顏色"):""}
       ${act("libActDownload","download",en?"Download":"下載")}
       <span class="spacer"></span>
       ${canDelete?act("libActDelete","trash",en?"Delete":"刪除","danger"):""}
@@ -2664,6 +2781,28 @@ async function renderLibDetail(){
     const r=await post("/api/v12/media/video-frames",{path,count:6});
     toast(r.message);await reload()});
   on("#libActDownload",async()=>{location.href=spaceUrl(path,true)});
+  on("#libActCustomizeSpace",async()=>{
+    const form=await formDialog("自訂 Space",[
+      {name:"title",label:"標題（留空不改）"},
+      {name:"subtitle",label:"副標題（留空不改）"},
+      {name:"accent",label:"主色 #rrggbb（留空不改）",placeholder:"#6d5cff"},
+    ],"套用","也可以直接在對話裡請喵斯修改。");
+    if(!form)return;
+    const payload={path};
+    if(form.title.trim())payload.title=form.title.trim();
+    if(form.subtitle.trim())payload.subtitle=form.subtitle.trim();
+    if(form.accent.trim())payload.accent=form.accent.trim();
+    const r=await post("/api/v20/spaces/customize",payload);
+    toast(r.message);guard(renderLibrary());
+  });
+  on("#libActShareSpace",async()=>{
+    const include=await confirmDialog("分享這個 Space？",
+      "按「含資料分享」會把目前資料一起打包；按取消則只分享版面與設定（不含你的資料）。兩者都會先掃描密鑰。",
+      "含資料分享");
+    const r=await post("/api/v20/spaces/export",{path,includeRecords:include});
+    downloadJson("meowse-space-"+(r.package.name||"space")+".json",r.package);
+    toast(r.message+"。也可到設定＞分享與範本傳給對方助理。");
+  });
   on("#libActDelete",async()=>{
     if(await confirmDialog("刪除檔案？",`「${f.name}」將移入回收桶，可還原。`,"刪除")){
       await del("/api/spaces/file?path="+encodeURIComponent(path));
@@ -3029,7 +3168,7 @@ function renderBrowser(b){
     <h1>瀏覽器</h1>
     <p class="muted">本機 Chrome/Edge（CDP 直連、獨立 profile）。登入與付款由你在可見視窗接管，喵斯不存密碼、不代解 CAPTCHA。</p>
     <div class="card">
-      <div class="row"><strong class="grow">狀態：${esc(b.state)}</strong>
+      <div class="row"><strong class="grow">狀態：${esc({running:"運行中",stopped:"未啟動",idle:"未啟動",error:"錯誤"}[b.state]||b.state)}</strong>
         <span class="pill ${b.running?"ok":b.state==="error"?"bad":""}">${b.running?"執行中":"未啟動"}</span>
         ${b.browser?`<span class="muted small">${esc(b.browser.kind||"")} ${esc(b.browser.version||"")}</span>`:""}</div>
       ${b.lastError?`<p style="color:var(--danger)">${esc(b.lastError)}</p><p class="muted">${esc(b.lastHint||"")}</p>`:""}
@@ -3075,7 +3214,14 @@ function renderBrowser(b){
     $("#brOut").innerHTML=`<div class="body">${md(String(r.text||r.content||JSON.stringify(r)).slice(0,6000))}</div>`})());
 }
 /* ============ status panel (avatar) ============ */
-$("#avatarBtn").onclick=()=>openStatusPanel(state.statusTab||state.spTab||"activity");
+$("#avatarBtn").onclick=()=>{if(inboxUnreadCount())openInbox();
+  else openStatusPanel(state.statusTab||state.spTab||"activity")};
+/* v0.19.2 收件匣直達：開活動分頁，收件匣區塊置頂渲染 */
+function openInbox(){
+  state.spTab="activity";
+  $("#statusPanel").classList.add("open");
+  guard(renderStatusPanel());
+}
 function openStatusPanel(tab){
   state.spTab=tab||"activity";
   $("#statusPanel").classList.add("open");
@@ -3119,7 +3265,7 @@ async function renderActivity(body,upcomingOnly,seq){
       ${s.blocked?'<span class="pill bad">已阻擋</span>':""}
       ${s.running?'<span class="pill warn">執行中</span>':""}
       ${s.interrupted?'<span class="pill warn">上次中斷</span>':""}<br>
-      <span class="muted small">${s.kind==="hook"?"事件觸發時執行":"下次 "+fmtTime(s.nextRun)}${s.missed?` · 錯過 ${s.missed} 次`:""}</span>
+      <span class="muted small">${s.kind==="hook"?"事件觸發時執行":"下次 "+fmtTime(s.nextRun)}${s.missed?` · <span class="pill warn">錯過 ${s.missed} 次</span>`:""}</span>
       ${s.blocked&&s.blockedReason?`<br><span class="small" style="color:var(--danger)">${esc(s.blockedReason)}</span>`:""}
       ${(s.runHistory&&s.runHistory.length)?`<br><span class="muted small">最近執行：${fmtTime(s.runHistory[0].ts)} ${esc(s.runHistory[0].status)}${s.runHistory[0].summary?" · "+esc(String(s.runHistory[0].summary).slice(0,90)):""}</span>`:""}
       </span>
@@ -3127,8 +3273,23 @@ async function renderActivity(body,upcomingOnly,seq){
       <button class="btn" data-sact="unblock">解除</button>`:""}
       <button class="btn" data-sact="run">立即執行</button>
       <button class="btn" data-sact="menu">${icon("more",15)}</button></div>`;
+  const inboxHtml=`
+    <h4 id="inboxSection">收件匣${inboxUnreadCount()?`（${inboxUnreadCount()} 則未讀）`:""}</h4>
+    ${(act.inbox&&act.inbox.length)?act.inbox.slice(0,10).map(i=>`
+      <div class="list-row"><span class="grow"><strong>${esc(i.title)}</strong>${i.read?"":' <span class="pill warn">未讀</span>'}<br>
+      <span class="small">${esc(String(i.body).slice(0,220))}</span></span>
+      ${i.read?"":`<button class="btn" data-inboxread="${i.id}">已讀</button>`}</div>`).join("")
+      :'<p class="muted">收件匣是空的</p>'}
+    ${(act.inbox&&act.inbox.length>10)?`<p class="muted small">還有 ${act.inbox.length-10} 則未顯示（先處理上面 10 則，或全部標已讀）</p>`:""}
+    <button class="btn" id="inboxReadAll">全部標已讀</button>
+      `;
+  const missedSched=schedules.filter(s=>s.missed>0);
   body.innerHTML=`
-    ${svc&&svc.pendingApprovals?`<div class="help-card"><h3>🙋 有 ${svc.pendingApprovals} 件待你核准</h3><button class="btn primary" onclick="openStatusPanel('approvals')">查看</button></div>`:""}
+    ${missedSched.length?`<div class="help-card"><h3>${missedSched.length} 個排程曾在 Meowse 未執行期間錯過</h3>
+      <p class="muted small" style="margin:4px 0 8px">一次性排程已補跑一次（結果標示遲到）；週期排程已排到下一次，不會連續補跑。電腦關機期間排程不會執行，這是本地版的限制。</p>
+      <div class="small">${missedSched.slice(0,5).map(s=>`${esc(s.name)}（錯過 ${s.missed} 次）`).join("、")}</div></div>`:""}
+    ${svc&&svc.pendingApprovals?`<div class="help-card"><h3>有 ${svc.pendingApprovals} 件待你核准</h3><button class="btn primary" onclick="openStatusPanel('approvals')">查看</button></div>`:""}
+    ${upcomingOnly?"":inboxHtml}
     ${svc?`<details><summary><h4 style="display:inline">服務狀態</h4></summary>
     <div class="card" style="margin:6px 0">
       <div class="row"><span class="grow"><strong>${esc(svc.headline.label)}</strong>
@@ -3181,13 +3342,6 @@ async function renderActivity(body,upcomingOnly,seq){
       <span class="muted small">${t.effectiveStatus==="overdue"?"已逾期":t.status==="done"?"已完成":"進行中"}${t.dueAt?" · 期限 "+fmtTime(t.dueAt):""}</span></span>
       ${t.status!=="done"?`<button class="btn" data-trackcomplete="${esc(t.id)}">完成</button>`:""}</div>`).join("")
       :'<p class="muted">尚無追蹤事項（Goals 頁新增）</p>'}
-    <h4>收件匣</h4>
-    ${(act.inbox&&act.inbox.length)?act.inbox.slice(0,10).map(i=>`
-      <div class="list-row"><span class="grow"><strong>${esc(i.title)}</strong>${i.read?"":' <span class="pill warn">未讀</span>'}<br>
-      <span class="small">${esc(String(i.body).slice(0,220))}</span></span>
-      ${i.read?"":`<button class="btn" data-inboxread="${i.id}">已讀</button>`}</div>`).join("")
-      :'<p class="muted">收件匣是空的</p>'}
-    <button class="btn" id="inboxReadAll">全部標已讀</button>
     <h4>通知歷史</h4>
     ${(act.notifications&&act.notifications.length)?act.notifications.slice(0,15).map(n=>`
       <div class="list-row"><span class="pill ${n.notifyLevel==="interrupt"?"warn":n.level==="error"?"bad":""}">${esc({approval:"核准",schedule:"排程",patrol:"巡邏",feed:"Feed",ideas:"Ideas",update:"更新",system:"系統"}[n.category]||n.category||"通知")}</span>
@@ -3237,14 +3391,15 @@ async function renderActivity(body,upcomingOnly,seq){
     $("#schedBox").innerHTML="<h4>全部排程</h4>"+(schedules.length?schedules.map(schedRow).join(""):'<p class="muted">尚無排程</p>');
     bindSched();
   };
-  $("#schedTemplates").onclick=()=>{
-    const tpls=[["morning-brief","每日晨報"],["feed-daily","Feed 每日產生"],["ideas-daily","Ideas 每日策展"],
-      ["patrol-morning","主動巡視（早）"],["patrol-noon","主動巡視（午）"],["patrol-evening","主動巡視（晚）"],
-      ["memory-extract","每日記憶萃取"],["weekly-review","每週回顧"],["memory-tidy","記憶整理"]];
-    $("#schedBox").innerHTML="<h4>排程範本</h4>"+tpls.map(([v,l])=>
-      `<div class="list-row"><span class="grow">${l}</span><button class="btn" data-tpl="${v}">啟用</button></div>`).join("");
+  $("#schedTemplates").onclick=async()=>{
+    let tpls=[];
+    try{tpls=(await get("/api/v20/schedule-templates")).templates||[]}catch(e){toast(e.message,"error");return}
+    $("#schedBox").innerHTML="<h4>排程範本</h4>"+tpls.map(t=>
+      `<div class="list-row"><span class="grow"><strong>${esc(t.name)}</strong><br>
+      <span class="muted small">${esc(t.description)} · ${esc(t.expr)}</span></span>
+      <button class="btn" data-tpl="${esc(t.key)}">一鍵套用</button></div>`).join("");
     $$("#spBody [data-tpl]").forEach(b=>b.onclick=async()=>{
-      await post("/api/schedules/template",{name:b.dataset.tpl});toast("範本排程已啟用");guard(renderStatusPanel())});
+      const r=await post("/api/v20/schedule-templates/apply",{key:b.dataset.tpl});toast(r.message);guard(renderStatusPanel())});
   };
   $("#schedNew").onclick=()=>{
     $("#schedBox").innerHTML=`<div class="card">
@@ -3257,7 +3412,7 @@ async function renderActivity(body,upcomingOnly,seq){
       <div class="field"><label>表達式</label><input id="nsExpr" placeholder="30 8 * * *">
       <p class="muted small" id="nsHint" style="margin:4px 0 0"></p></div>
       <div class="field"><label>結果送到</label><select id="nsTarget">
-        <option value="chat">回原對話</option><option value="feed">Feed</option><option value="inbox">Inbox</option></select></div>
+        <option value="chat">回原對話</option><option value="feed">Feed</option><option value="inbox">收件匣</option></select></div>
       <p class="muted small">事件觸發是輪詢檢查（每 15 秒看條件），不是即時監控。</p>
       <button class="btn primary" id="nsCreate">建立排程</button></div>`;
     const NS_HINTS={
@@ -3392,9 +3547,9 @@ async function renderIdentity(body,seq){
       <span class="avatar" style="width:64px;height:64px;margin:0 auto" data-avstate="idle">${avatarSpec().image?`<img src="${esc(avatarSpec().image)}" alt="">`:avatarSvg(avatarSpec())}</span>
       <div style="font-weight:650;font-size:17px;margin-top:6px">${esc(state.identity.assistantName||"喵斯")}</div>
       <div class="row" style="justify-content:center;margin-top:8px">
-        <button class="btn" id="idRename">Edit name</button>
-        <button class="btn" id="idAvatar">Change avatar</button>
-        <button class="btn" id="idShare">Share avatar</button>
+        <button class="btn" id="idRename">改名字</button>
+        <button class="btn" id="idAvatar">換頭像</button>
+        <button class="btn" id="idShare">分享頭像</button>
       </div>
     </div>
     <h4>記憶檔案（點開編輯）</h4>
@@ -3406,8 +3561,8 @@ async function renderIdentity(body,seq){
     <div class="row"><input class="grow" id="memQ" type="search" placeholder="關鍵字（TF-IDF 加權，非語意向量）">
     <button class="btn" id="memSearchBtn">搜尋</button></div>
     <div id="memResults"></div>
-    <h4>記憶出處 claim（可查可糾正）</h4>
-    <div class="row"><input class="grow" id="claimQ" type="search" placeholder="關鍵字或 claim id（留空列最近）">
+    <h4>記憶出處（可查可糾正）</h4>
+    <div class="row"><input class="grow" id="claimQ" type="search" placeholder="關鍵字或出處編號（留空列最近）">
     <button class="btn" id="claimSearchBtn">查出處</button></div>
     <div id="claimResults"></div>
     <div id="memEditor"></div>`;
@@ -3435,14 +3590,23 @@ async function renderIdentity(body,seq){
       await post("/api/memory/claims/correct",{claimId:b.dataset.claimcorrect,text});
       toast("已更正記憶 claim");guard(renderStatusPanel())});
   };
-  $("#memSearchBtn").onclick=async()=>{
+  const runMemSearch=async()=>{
     const q=$("#memQ").value.trim();if(!q)return;
-    const hits=await get("/api/memory/search?q="+encodeURIComponent(q));
-    $("#memResults").innerHTML=hits.length?hits.map(h=>
-      `<div class="list-row"><span class="grow"><span class="muted small">${esc(h.path)}:${h.line} · score ${h.score}</span><br>${esc(h.snippet)}</span></div>`).join("")
-        +(hits.length&&hits[0].truncated?`<p class="muted small">命中 ${hits[0].totalMatches} 處，只顯示前 ${hits.length}（TF-IDF 排序）</p>`:"")
-      :'<p class="muted">沒有命中</p>';
+    const box=$("#memResults");box.innerHTML=skeleton();
+    const t0=performance.now();
+    try{
+      const hits=await get("/api/memory/search?q="+encodeURIComponent(q));
+      const ms=Math.max(1,Math.round(performance.now()-t0));
+      const total=hits.length?(hits[0].totalMatches??hits.length):0;
+      box.innerHTML=hits.length?
+        `<p class="muted small">找到 ${total} 處${hits[0].truncated?`，顯示前 ${hits.length} 處`:""} · ${ms} 毫秒 · 本地 TF-IDF 排序</p>`
+        +hits.map(h=>
+        `<div class="list-row"><span class="grow"><span class="muted small">${esc(h.path)}:${h.line} · 命中詞 ${h.matchedTerms??"?"}/${h.totalTerms??"?"}</span><br>${esc(h.snippet)}</span></div>`).join("")
+        :`<p class="muted">沒有命中（${ms} 毫秒）。換個關鍵字，或減少詞數再試；查不到就是記憶裡沒有，不會捏造。</p>`;
+    }catch(e){box.innerHTML=errorCard(e.message);bindRetry(box,runMemSearch)}
   };
+  $("#memSearchBtn").onclick=()=>guard(runMemSearch());
+  $("#memQ").addEventListener("keydown",e=>{if(e.key==="Enter")guard(runMemSearch())});
 }
 async function openMemoryFile(path){
   const d=await get("/api/memory/file?path="+encodeURIComponent(path));
@@ -3456,7 +3620,7 @@ async function openMemoryFile(path){
 }
 /* ============ Settings dialog ============ */
 const SET_PANES=[["general","setGeneral","gear"],["browser","setBrowser","globe"],["connectors","setConnectors","chat"],
-  ["permissions","setPermissions","check"],["network","setNetwork","globe"],["data","setData","library"],["help","setHelp","ideas"],["legal","setLegal","file"]];
+  ["permissions","setPermissions","check"],["network","setNetwork","globe"],["share","setShare","ideas"],["data","setData","library"],["help","setHelp","ideas"],["legal","setLegal","file"]];
 function openSettings(pane){
   state.setPane=pane||"general";
   $("#settingsOverlay").classList.add("open");
@@ -3481,6 +3645,7 @@ async function renderSetPane(){
     else if(pane==="connectors")await setConnectors(body,seq);
     else if(pane==="permissions")await setPermissions(body,seq);
     else if(pane==="network")await setNetwork(body,seq);
+    else if(pane==="share")await setShare(body,seq);
     else if(pane==="data")setData(body,seq);
     else if(pane==="help")setHelp(body);
     else setLegal(body);
@@ -3494,6 +3659,246 @@ function applyTheme(){
   const dark=t==="dark"||(t==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme=dark?"dark":"light";
   if(state.config.accent)document.documentElement.style.setProperty("--accent",state.config.accent);
+}
+/* ============ v0.20 分享與範本 ============ */
+function downloadJson(name,obj){
+  const blob=new Blob([JSON.stringify(obj,null,2)],{type:"application/json"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+  a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+function downloadText(name,text){
+  const blob=new Blob([text],{type:"text/markdown;charset=utf-8"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+  a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+async function pickPackageFile(){
+  return new Promise(resolve=>{
+    const input=document.createElement("input");
+    input.type="file";input.accept=".json,application/json";
+    input.onchange=async()=>{
+      const f=input.files&&input.files[0];
+      if(!f){resolve(null);return}
+      try{resolve(JSON.parse(await f.text()))}
+      catch(e){toast("檔案不是有效的 JSON 分享包","error");resolve(null)}
+    };
+    input.click();
+  });
+}
+const SHARE_SECTION_LABEL={appearance:"外觀",identity:"助理身分",feed:"Feed",proactive:"主動性",
+  notifications:"通知",browser:"瀏覽器權限",model:"模型與時區"};
+async function setShare(body,seq){
+  const [tpl,pending,net,mcp]=await Promise.all([
+    get("/api/v20/templates"),
+    get("/api/v20/share/pending").catch(()=>({pending:[]})),
+    get("/api/network").catch(()=>({connections:[]})),
+    get("/api/mcp").catch(()=>({servers:[]})),
+  ]);
+  if(seq!==undefined&&seq!==state.setSeq)return;
+  const conns=(net.connections||[]).filter(c=>!c.blocked);
+  const connOptions=conns.length?conns.map(c=>
+    `<option value="${esc(c.id)}">${esc(c.ownerName||"對方")} 的助理（${esc(c.assistantName||"")}）</option>`).join("")
+    :`<option value="">尚無連線（先到「連線」建立）</option>`;
+  body.innerHTML=`
+    <h3>分享與範本</h3>
+    <p class="muted small">範本一鍵建立、分享包匯出前自動掃描攔截密鑰、匯入先預覽確認。認證只存加密憑證庫，永遠不進分享包。</p>
+    ${pending.pending&&pending.pending.length?`
+    <h4>待匯入的分享包（${pending.pending.length}）</h4>
+    <div class="card">${pending.pending.map(p=>`
+      <div class="set-row"><span class="grow"><strong>${esc(p.label||"分享包")}</strong><br>
+      <span class="muted small">來自 ${esc(p.from||"對方")} · ${esc(p.packageKind||"")} ${esc(p.packageName||"")}</span></span>
+      <button class="btn primary" data-pending-import="${esc(p.id)}">預覽匯入</button>
+      <button class="btn" data-pending-del="${esc(p.id)}">丟棄</button></div>`).join("")}
+      <p class="muted small">對方助理傳來的分享包不會自動安裝，預覽確認後才匯入。</p></div>`:""}
+    <h4>Space 範本藝廊</h4>
+    <p class="muted small">每個範本都是完整可用的小工具，含示範資料（可一鍵清空）。建立後也能在對話裡請喵斯改標題、顏色或內容。</p>
+    <div class="tpl-grid">${tpl.spaces.map(s=>`
+      <div class="tpl-card" style="--tpl:${esc(s.accent)}">
+        <div class="tpl-head"><strong>${esc(s.name)}</strong></div>
+        <p>${esc(s.tagline)}</p>
+        <div class="tpl-chips">${s.features.map(f=>`<span>${esc(f)}</span>`).join("")}</div>
+        <button class="btn primary" data-tpl-space="${esc(s.key)}">一鍵建立</button>
+      </div>`).join("")}</div>
+    <div class="card">
+      <div class="set-row"><span class="grow"><strong>匯入 Space 分享包</strong><br>
+      <span class="muted small">別人分享的 Space，先預覽再匯入，不覆寫既有 Space。</span></span>
+      <button class="btn" id="shareSpaceImport">選擇分享包檔案</button></div>
+      <div id="shareSpaceResult"></div>
+    </div>
+    <h4>Bot／助理範本</h4>
+    <div class="tpl-grid">${tpl.bots.map(b=>`
+      <div class="tpl-card" style="--tpl:${esc(b.accent)}">
+        <div class="tpl-head"><span class="tpl-emoji">${esc(b.emoji)}</span><strong>${esc(b.name)}</strong></div>
+        <p>${esc(b.tagline)}</p>
+        <p class="muted small">${esc(b.persona.personality)}</p>
+        <div class="tpl-chips"><span>${b.skillCount} 個技能</span><span>${b.scheduleCount} 個排程</span>
+        ${b.samplePrompts.map(p=>`<span>「${esc(p)}」</span>`).join("")}</div>
+        <button class="btn primary" data-tpl-bot="${esc(b.key)}">套用這個助理</button>
+      </div>`).join("")}</div>
+    <div class="card">
+      <div class="set-row"><span class="grow"><strong>匯出我的 Bot 範本</strong><br>
+      <span class="muted small">人設＋技能＋排程打包；不含密鑰、記憶、對話與個人資料，匯出前掃描。</span></span>
+      <button class="btn" id="shareBotExport">匯出</button>
+      <button class="btn" id="shareBotImport">匯入 Bot 包</button></div>
+      <div id="shareBotResult"></div>
+    </div>
+    <h4>排程範本</h4>
+    <div class="tpl-grid">${tpl.schedules.map(s=>`
+      <div class="tpl-card" style="--tpl:var(--accent)">
+        <div class="tpl-head"><strong>${esc(s.name)}</strong></div>
+        <p>${esc(s.description)}</p>
+        <div class="tpl-chips"><span>${esc(s.expr)}</span><span>輸出：${esc({feed:"Feed",inbox:"收件匣",chat:"對話",ideas:"Ideas"}[s.target]||s.target)}</span></div>
+        <div class="row"><input class="tpl-expr" data-expr-for="${esc(s.key)}" value="${esc(s.expr)}" aria-label="排程時間（cron）">
+        <button class="btn primary" data-tpl-sched="${esc(s.key)}">一鍵套用</button></div>
+      </div>`).join("")}</div>
+    <h4>連接器分享</h4>
+    <div class="card">
+      <p class="muted small">把你建立的連接器分享給別人：分享包不含任何認證，對方匯入後在 UI 填自己的認證（存加密憑證庫、遮罩顯示），熱載入生效不用重啟。</p>
+      ${(mcp.servers||[]).length?(mcp.servers||[]).map(s=>`
+      <div class="set-row"><span class="grow"><strong>${esc(s.name)}</strong>
+      <span class="muted small">${esc(s.transport||"")} · ${s.enabled?"已啟用":"已停用"}</span></span>
+      <button class="btn" data-conn-export="${esc(s.name)}">匯出分享包</button>
+      <button class="btn" data-conn-send="${esc(s.name)}" ${conns.length?"":"disabled"}>傳給對方助理</button></div>`).join("")
+      :`<p class="muted">尚無連接器，先到「連接器」分頁新增。</p>`}
+      <div class="set-row"><span class="grow"><strong>匯入連接器分享包</strong><br>
+      <span class="muted small">先預覽權限與連線位址，確認後填認證匯入。</span></span>
+      <button class="btn" id="shareConnImport">選擇分享包檔案</button></div>
+      <div class="set-row"><span class="grow"><label>傳送對象</label></span>
+      <select id="shareConnTarget">${connOptions}</select></div>
+      <div id="shareConnResult"></div>
+    </div>
+    <h4>技能熱重載</h4>
+    <div class="card">
+      <div class="set-row"><span class="grow"><strong>重新載入技能</strong><br>
+      <span class="muted small">改完 SKILL.md 後按這裡（或直接編輯檔案也會自動偵測）：進行中對話下一回合即生效，不用重啟、不用開新對話。載入錯誤會直接顯示。</span></span>
+      <button class="btn primary" id="shareSkillReload">重新載入</button></div>
+      <div id="shareSkillResult"></div>
+    </div>
+    <h4>設定同步與診斷</h4>
+    <div class="card">
+      <div class="set-row"><span class="grow"><strong>設定同步包</strong><br>
+      <span class="muted small">匯出全部設定（不含憑證、token、Network 身分）；匯入時逐段預覽勾選。</span></span>
+      <button class="btn" id="shareSettingsExport">匯出設定</button>
+      <button class="btn" id="shareSettingsImport">匯入設定</button></div>
+      <div class="set-row"><span class="grow"><strong>去敏診斷包</strong><br>
+      <span class="muted small">版本、doctor 摘要、最近錯誤類別；不含密鑰、對話原文與個人資料。回報問題時附上這個。</span></span>
+      <button class="btn" id="shareDiagnostic">產生診斷包</button></div>
+      <div id="shareMiscResult"></div>
+    </div>`;
+  const result=(id,html)=>{const el=$(id);if(el)el.innerHTML=html};
+  const errHtml=e=>`<p class="muted small" style="color:var(--danger)">${esc(e.message||e)}</p>`;
+  $$("#setBody [data-tpl-space]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const r=await post("/api/v20/spaces/create",{template:b.dataset.tplSpace});
+    toast(r.message);closeSettings();state.libSection="spaces";
+    switchView("library");await loadLibrary();guard(previewSpace(r.path));
+  })()));
+  $$("#setBody [data-tpl-bot]").forEach(b=>b.onclick=()=>guard((async()=>{
+    if(!await confirmDialog("套用這個助理範本？",
+      "會套用人設（名稱/個性/頭像）、匯入技能並建立排程；同名技能與排程跳過不覆寫。","套用"))return;
+    const r=await post("/api/v20/bot/apply-template",{key:b.dataset.tplBot,applyPersona:true});
+    toast(r.message);guard(renderSetPane());
+  })()));
+  $$("#setBody [data-tpl-sched]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const expr=$(`#setBody [data-expr-for="${b.dataset.tplSched}"]`).value.trim();
+    const r=await post("/api/v20/schedule-templates/apply",{key:b.dataset.tplSched,expr});
+    toast(r.message);
+  })().catch(e=>toast(e.message,"error"))));
+  const importPackage=async(pkg)=>{
+    if(!pkg)return;
+    try{
+      if(pkg.kind==="meowse-space"){
+        const pv=await post("/api/v20/spaces/preview",{package:pkg});
+        if(!await confirmDialog("匯入這個 Space？",
+          `名稱：${pv.name||"未命名"}；大小 ${Math.round(pv.htmlBytes/1024)} KB；${pv.includesRecords?`含 ${pv.recordCount} 筆資料`:"不含資料（只有版面設定）"}。${(pv.warnings||[]).join(" ")}`,"匯入"))return;
+        const r=await post("/api/v20/spaces/import",{package:pkg});
+        toast(r.message);closeSettings();state.libSection="spaces";
+        switchView("library");await loadLibrary();guard(previewSpace(r.path));
+      }else if(pkg.kind==="meowse-connector"){
+        const pv=await post("/api/v20/connector/preview",{package:pkg});
+        const fields=pv.credentialFields||[];
+        const warn=(pv.warnings||[]).length?`\n注意：${pv.warnings.join("；")}`:"";
+        if(!await confirmDialog("匯入這個連接器？",
+          `名稱：${pv.name}\n連線：${pv.transport} ${pv.endpoint}\n參數：${(pv.args||[]).join(" ")||"（無）"}\n工具權限：${JSON.stringify(pv.toolPermissions||{})}\n背景執行：${pv.allowBackground?"允許":"不允許"}${warn}`,"繼續填認證"))return;
+        const credentials={};
+        for(const f of fields){
+          const v=await promptDialog(`填入認證：${f.label||f.key}`,
+            `${f.scope==="header"?"Header":"環境變數"} ${f.key}${f.required?"（必填）":"（選填）"}，只存加密憑證庫`,
+            "",{type:"password"});
+          if(v===null)return;
+          if(v)credentials[f.key]=v;
+        }
+        const r=await post("/api/v20/connector/import",
+          {package:pkg,credentials,enable:true,test:false});
+        toast(r.message);result("#shareConnResult",
+          `<p class="muted small">${esc(r.message)}。到「連接器」分頁可測試連線。</p>`);
+      }else if(pkg.kind==="meowse-bot"){
+        const pv=await post("/api/v20/bot/preview",{package:pkg});
+        const applyPersona=await confirmDialog("匯入 Bot 範本？",
+          `人設：${pv.personaName||pv.name||"未命名"}；技能 ${pv.skillCount??(pkg.skills||[]).length} 個；排程 ${pv.scheduleCount??(pkg.schedules||[]).length} 個。按「匯入並套用人設」會改助理名稱與個性。`,
+          "匯入並套用人設");
+        const r=await post("/api/v20/bot/import",{package:pkg,applyPersona});
+        toast(r.message);
+        result("#shareBotResult",`<p class="muted small">${esc(r.message)}技能匯入 ${(r.importedSkills||[]).length}、跳過 ${(r.skippedSkills||[]).length}；排程建立 ${(r.createdSchedules||[]).length}、跳過 ${(r.skippedSchedules||[]).length}。</p>`);
+      }else if(pkg.kind==="meowse-settings"){
+        const pv=await post("/api/v20/settings/preview",{package:pkg});
+        if(!await confirmDialog("匯入設定同步包？",
+          `包含：${pv.sections.map(s=>SHARE_SECTION_LABEL[s]||s).join("、")}。不含任何憑證。`,"全部匯入"))return;
+        const r=await post("/api/v20/settings/import",{package:pkg,sections:pv.sections});
+        toast(r.message);
+      }else{
+        toast("不認識的分享包格式（kind："+(pkg.kind||"無")+"）","error");
+      }
+    }catch(e){toast(e.message,"error")}
+  };
+  $("#shareSpaceImport").onclick=()=>guard(pickPackageFile().then(importPackage));
+  $("#shareConnImport").onclick=()=>guard(pickPackageFile().then(importPackage));
+  $("#shareBotImport").onclick=()=>guard(pickPackageFile().then(importPackage));
+  $("#shareSettingsImport").onclick=()=>guard(pickPackageFile().then(importPackage));
+  $$("#setBody [data-pending-import]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const r=await post("/api/v20/share/pending/get",{id:b.dataset.pendingImport});
+    await importPackage(r.package);
+  })()));
+  $$("#setBody [data-pending-del]").forEach(b=>b.onclick=()=>guard((async()=>{
+    await post("/api/v20/share/pending/delete",{id:b.dataset.pendingDel});
+    guard(renderSetPane());
+  })()));
+  $$("#setBody [data-conn-export]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const r=await post("/api/v20/connector/export",{name:b.dataset.connExport});
+    downloadJson(`meowse-connector-${b.dataset.connExport}.json`,r.package);
+    toast(r.message);
+  })().catch(e=>result("#shareConnResult",errHtml(e)))));
+  $$("#setBody [data-conn-send]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const target=$("#shareConnTarget").value;
+    if(!target){toast("先建立助理連線","error");return}
+    if(!await confirmDialog("傳送連接器分享包？",
+      `把「${b.dataset.connSend}」的定義（不含認證）傳給對方助理；對方需預覽確認並填自己的認證才會匯入。`,"傳送"))return;
+    const r=await post("/api/v20/connector/export",{name:b.dataset.connSend});
+    await post("/api/v20/share/network",{connectionId:target,package:r.package,
+      label:`連接器「${b.dataset.connSend}」分享包`});
+    toast("已傳送給對方助理");
+  })().catch(e=>result("#shareConnResult",errHtml(e)))));
+  $("#shareBotExport").onclick=()=>guard((async()=>{
+    const r=await post("/api/v20/bot/export",{includeSkills:true,includeSchedules:true});
+    downloadJson("meowse-bot-template.json",r.package);toast(r.message);
+  })().catch(e=>result("#shareBotResult",errHtml(e))));
+  $("#shareSettingsExport").onclick=()=>guard((async()=>{
+    const r=await get("/api/v20/settings/export");
+    downloadJson("meowse-settings.json",r.package);toast(r.message);
+  })().catch(e=>result("#shareMiscResult",errHtml(e))));
+  $("#shareDiagnostic").onclick=()=>guard((async()=>{
+    const r=await get("/api/v20/diagnostic");
+    downloadJson("meowse-diagnostic.json",r.diagnostic);
+    downloadText("meowse-diagnostic.md",r.markdown);
+    toast(r.message);
+    result("#shareMiscResult",`<pre class="code" style="white-space:pre-wrap">${esc(r.markdown)}</pre>`);
+  })().catch(e=>result("#shareMiscResult",errHtml(e))));
+  $("#shareSkillReload").onclick=()=>guard((async()=>{
+    const r=await post("/api/skills/reload",{});
+    toast(r.message,r.ok?"info":"error");
+    result("#shareSkillResult",
+      `<p class="muted small">${esc(r.message)}（共 ${r.count} 個技能、啟用 ${r.enabled}）</p>`
+      +(r.errors&&r.errors.length?r.errors.map(e=>
+        `<p class="muted small" style="color:var(--danger)">技能「${esc(e.name)}」：${esc(e.error)}</p>`).join(""):""));
+  })().catch(e=>result("#shareSkillResult",errHtml(e))));
 }
 async function setGeneral(body,seq){
   const [cfg,status,usage,doctor,desktop,upd,v11]=await Promise.all([
@@ -3565,15 +3970,15 @@ async function setGeneral(body,seq){
     <div class="field"><label>免打擾時段</label>
       <input id="cfgQuiet" value="${esc(cfg.quietHours||"")}" placeholder="22:00-08:00"></div>
     <div class="set-row"><span class="grow"><label>瀏覽器通知</label><br>
-      <span class="muted small">核准/排程完成時通知（分頁開著才收得到；無原生 push；免打擾時段只進 Inbox 亮徽章）</span></span>
+      <span class="muted small">核准/排程完成時通知（分頁開著才收得到；無原生 push；免打擾時段只進收件匣亮徽章）</span></span>
       <label class="switch"><input type="checkbox" id="cfgNotify" ${cfg.notifications?"checked":""}><i></i></label>
       <button class="btn" id="notifyPerm">授權通知</button></div>
     <div class="card" style="margin:6px 0">
       <strong>通知逐類開關</strong>
-      <p class="muted small" style="margin:4px 0">分級：核准/崩潰即時打斷（免打擾仍送）· 排程/更新一般通知 · 巡邏/Feed/Ideas 安靜累積只進 Inbox 徽章。關閉某類只停打擾，Inbox/徽章/狀態列照累積。</p>
-      ${[["approval","🙋 核准等待（即時打斷）"],["schedule","🕐 排程與子代理結果"],["patrol","👀 背景巡邏（安靜累積）"],
-         ["feed","📰 Feed 新帖（安靜累積）"],["ideas","💡 Ideas 新建議（安靜累積）"],
-         ["update","⬆️ 軟體更新"],["system","⚙️ 系統（服務重啟/權限變更/預算）"]].map(([k,label])=>`
+      <p class="muted small" style="margin:4px 0">分級：核准/崩潰即時打斷（免打擾仍送）· 排程/更新一般通知 · 巡邏/Feed/Ideas 安靜累積只進收件匣徽章。關閉某類只停打擾，收件匣／徽章／狀態列照累積。</p>
+      ${[["approval","核准等待（即時打斷）"],["schedule","排程與子代理結果"],["patrol","背景巡邏（安靜累積）"],
+         ["feed","Feed 新帖（安靜累積）"],["ideas","Ideas 新建議（安靜累積）"],
+         ["update","軟體更新"],["system","系統（服務重啟/權限變更/預算）"]].map(([k,label])=>`
       <div class="set-row" style="border:0;padding:4px 0"><span class="grow"><label>${label}</label></span>
         <label class="switch"><input type="checkbox" data-notifycat="${k}"
           ${(cfg.notifyCategories||{})[k]!==false?"checked":""} aria-label="${label}"><i></i></label></div>`).join("")}
@@ -3893,45 +4298,45 @@ async function setGeneral(body,seq){
     const el=$("#"+id);if(el)el.onchange=saveVoice});
 }
 const permSelect=(id,val,opts)=>`<select id="${id}">${(opts||["allow","ask","deny"]).map(o=>
-  `<option value="${o}" ${val===o?"selected":""}>${{allow:"Allow",ask:"Ask",deny:"Deny",off:"Off"}[o]||o}</option>`).join("")}</select>`;
+  `<option value="${o}" ${val===o?"selected":""}>${{allow:"允許",ask:"先問我",deny:"拒絕",off:"關閉"}[o]||o}</option>`).join("")}</select>`;
 async function setBrowser(body,seq){
   const b=await get("/api/browser");
   if(seq!==undefined&&seq!==state.setSeq)return;
   body.innerHTML=`
-    <h3>Browser</h3>
-    <p class="muted">本機瀏覽器永遠可用、無 disconnect。權限決定喵斯操作網站前要不要先問你。</p>
-    <div class="card"><div class="row"><strong class="grow">狀態：${esc(b.state)}</strong>
+    <h3>瀏覽器</h3>
+    <p class="muted">本機瀏覽器永遠可用，沒有「斷開連接」這回事。權限決定喵斯操作網站前要不要先問你。</p>
+    <div class="card"><div class="row"><strong class="grow">狀態：${esc({running:"運行中",stopped:"未啟動",idle:"未啟動",error:"錯誤"}[b.state]||b.state)}</strong>
       <button class="btn" id="setBrStart">${b.running?"重新啟動":"啟動"}</button>
       <button class="btn" id="setBrStop" ${b.running?"":"disabled"}>停止</button>
       <button class="btn" id="setBrOpen">開啟瀏覽器頁</button></div>
-      <p class="muted small">Profile：${esc(b.profileDir||"")}（獨立，不碰日常 profile）</p></div>
+      <p class="muted small">設定檔目錄（Profile）：${esc(b.profileDir||"")}（獨立，不碰日常瀏覽設定檔）</p></div>
     <h4>權限</h4>
     <div class="set-row"><span class="grow"><label>造訪網站</label><br>
-      <span class="muted small">新網站預設 Ask（跳核准卡）；下方逐站覆寫</span></span>
+      <span class="muted small">新網站預設先問我（跳核准卡）；下方逐站覆寫</span></span>
       ${permSelect("permVisit",(b.permissions||{}).visit||"ask")}</div>
     <div class="set-row"><span class="grow"><label>下載檔案</label><br>
-      <span class="muted small">下載進 Library 並告知；Ask 可預判時事前跳卡、不可預判時事後跳卡放行（拒絕移除檔案），背景不可預判下載會移除並通知</span></span>${permSelect("permDownload",(b.permissions||{}).download||"ask")}</div>
+      <span class="muted small">下載進 Library 並告知；「先問我」可預判時事前跳卡、不可預判時事後跳卡放行（拒絕移除檔案），背景不可預判下載會移除並通知</span></span>${permSelect("permDownload",(b.permissions||{}).download||"ask")}</div>
     <div class="set-row"><span class="grow"><label>上傳檔案</label><br>
-      <span class="muted small">預設 Ask 逐次跳卡；Allow 才不跳卡、Deny 直接擋</span></span>${permSelect("permUpload",(b.permissions||{}).upload||"ask")}</div>
+      <span class="muted small">預設先問我、逐次跳卡；允許才不跳卡、拒絕直接擋</span></span>${permSelect("permUpload",(b.permissions||{}).upload||"ask")}</div>
     <div class="set-row"><span class="grow"><label>填入憑證</label><br>
-      <span class="muted small">密碼/驗證碼/信用卡一律停下由你接管，喵斯不存密碼、不自動填（無 Allow）</span></span>
+      <span class="muted small">密碼/驗證碼/信用卡一律停下由你接管，喵斯不存密碼、不自動填（無「允許」選項）</span></span>
       ${permSelect("permCred",(b.permissions||{}).credentialFill||"deny",["ask","deny"])}</div>
-    <div class="set-row"><span class="grow"><label>Evaluate（執行 JS）</label><br>
-      <span class="muted small">擋 cookie/storage 存取</span></span>
+    <div class="set-row"><span class="grow"><label>執行頁面腳本（Evaluate JS）</label><br>
+      <span class="muted small">擋 Cookie／網站儲存空間存取</span></span>
       ${permSelect("permEval",b.evaluate||"ask",["ask","allow","off"])}</div>
     <h4>已授權網站</h4>
     <div id="siteList">${Object.keys(b.sites||{}).length?Object.entries(b.sites).map(([host,p])=>`
       <div class="list-row"><span class="grow">${esc(host)}</span>
       <select data-siteperm="${esc(host)}">${["allow","ask","deny"].map(o=>
-        `<option ${p===o?"selected":""}>${o}</option>`).join("")}</select>
+        `<option value="${o}" ${p===o?"selected":""}>${{allow:"允許",ask:"先問我",deny:"拒絕"}[o]}</option>`).join("")}</select>
       <button class="btn" data-siterevoke="${esc(host)}">撤銷</button></div>`).join("")
       :'<p class="muted">尚無逐站授權</p>'}</div>
     <h4>進階</h4>
     <div class="field"><label>Chrome/Edge 執行檔路徑（留空自動偵測）</label>
       <input id="brPath" value="${esc(b.browserPath||"")}"></div>
-    <div class="field"><label>Attach 既有 CDP（host:port，僅 localhost）</label>
+    <div class="field"><label>連接既有瀏覽器（CDP，host:port，僅本機 localhost）</label>
       <input id="brAttach" value="${esc(b.attach||"")}"></div>
-    <div class="set-row"><span class="grow"><label>預設 headless</label></span>
+    <div class="set-row"><span class="grow"><label>預設無頭模式（headless，不顯示視窗）</label></span>
       <label class="switch"><input type="checkbox" id="brHeadless" ${b.configHeadless?"checked":""}><i></i></label></div>
     <p class="muted small">欄位變更即時儲存。</p>
     <div class="row"><button class="btn" id="brResetPerm">重設權限為預設</button></div>`;
@@ -3942,8 +4347,9 @@ async function setBrowser(body,seq){
     const r=await put("/api/browser/config",{
       visit:$("#permVisit").value,download:$("#permDownload").value,
       upload:$("#permUpload").value,credentialFill:$("#permCred").value});
-    toast("Browser 權限已儲存（造訪 "+r.permissions.visit+"／下載 "+r.permissions.download+
-      "／上傳 "+r.permissions.upload+"／憑證 "+r.permissions.credentialFill+"）")};
+    const PL={allow:"允許",ask:"先問我",deny:"拒絕",off:"關閉"};
+    toast("瀏覽器權限已儲存（造訪："+(PL[r.permissions.visit]||r.permissions.visit)+"／下載："+(PL[r.permissions.download]||r.permissions.download)+
+      "／上傳："+(PL[r.permissions.upload]||r.permissions.upload)+"／憑證："+(PL[r.permissions.credentialFill]||r.permissions.credentialFill)+"）")};
   ["permVisit","permDownload","permUpload","permCred"].forEach(id=>
     $("#"+id).onchange=()=>guard(savePerm()));
   $("#permEval").onchange=async e=>{
@@ -3967,15 +4373,16 @@ async function setConnectors(body,seq){
   if(seq!==undefined&&seq!==state.setSeq)return;
   mcpState.servers=mcp.servers||[];
   body.innerHTML=`
-    <h3>Connectors</h3>
-    <p class="muted">本地版只連公司內／本機 MCP server（stdio + streamable HTTP）。外部雲端 OAuth 目錄不做——那是雲端專屬。</p>
-    <div class="row"><input class="grow" id="mcpSearch" type="search" placeholder="搜尋 connector…">
-      <div class="seg"><button data-mcptab="available" class="${mcpState.tab==="available"?"active":""}">Available</button>
-      <button data-mcptab="connected" class="${mcpState.tab==="connected"?"active":""}">Connected</button></div></div>
+    <h3>連接器</h3>
+    <p class="muted">本地版只連公司內／本機 MCP 伺服器（stdio 本機程序＋streamable HTTP 串流式 HTTP）。外部雲端 OAuth 目錄不做——那是雲端專屬。</p>
+    <div class="row"><input class="grow" id="mcpSearch" type="search" placeholder="搜尋連接器…">
+      <div class="seg"><button data-mcptab="available" class="${mcpState.tab==="available"?"active":""}">可用</button>
+      <button data-mcptab="connected" class="${mcpState.tab==="connected"?"active":""}">已連接</button></div></div>
     <div id="mcpList" style="margin-top:12px"></div>
     <div id="mcpEditor"></div>
     <h4>${t("skills")}</h4>
-    <p class="muted small">${t("skillsNote")}</p>
+    <p class="muted small">${t("skillsNote")} 改完 SKILL.md 可熱重載：進行中對話下一回合即生效，不用重啟、不用開新對話。</p>
+    <div class="row" style="margin-bottom:8px"><button class="btn primary" id="skillReloadBtn">重新載入技能</button><span class="muted small" id="skillReloadResult"></span></div>
     <div id="skillList">${skills.length?skills.map(sk=>`<div class="list-row" data-skill="${esc(sk.name)}">
       <span class="grow"><strong>${esc(sk.name)}</strong>
       <span class="pill">${esc(sk.source)}</span>
@@ -3987,7 +4394,7 @@ async function setConnectors(body,seq){
       <button class="btn" data-skillpreview="${esc(sk.name)}">${t("preview")}</button>
       <button class="btn" data-skillexport="${esc(sk.name)}">${t("exportSkill")}</button>
       </div>`).join("")
-      :'<p class="muted">尚無 skills</p>'}</div>
+      :'<p class="muted">尚無技能</p>'}</div>
     <div class="card">
       <strong>${t("importSkill")}</strong>
       <div class="field"><label for="skillImportName">名稱（留空用 SKILL.md frontmatter name）</label>
@@ -3995,24 +4402,24 @@ async function setConnectors(body,seq){
       <div class="field"><label for="skillImportContent">SKILL.md 內容</label>
         <textarea id="skillImportContent" rows="6" placeholder="---\nname: my-skill\ndescription: …\n---\n# My Skill"></textarea></div>
       <div class="row">
-        <label class="small"><input type="checkbox" id="skillImportOverwrite"> 覆寫同名 skill</label>
+        <label class="small"><input type="checkbox" id="skillImportOverwrite"> 覆寫同名技能</label>
         <button class="btn primary" id="skillImportBtn">${t("importSkill")}</button>
       </div>
-      <p class="muted small">匯入只寫 Meowse skills 目錄；含疑似密鑰字面量的內容會被拒絕（請改 $VAR 引用）。Pi 目錄的 skill 只預覽/啟停，不修改。</p>
+      <p class="muted small">匯入只寫 Meowse 技能目錄；含疑似密鑰字面量的內容會被拒絕（請改 $VAR 引用）。Pi 目錄的技能只預覽／啟停，不修改。</p>
     </div>`;
   const draw=()=>{
     const q=mcpState.query.toLowerCase();
     const templates=[
-      {name:"內網 GitLab",desc:"stdio 包裝或內網 HTTP endpoint（改成公司實際位址）"},
-      {name:"Jira Data Center",desc:"內網 Jira MCP server"},
-      {name:"檔案系統",desc:"本機檔案 MCP server（唯讀建議）"},
-      {name:"資料庫唯讀",desc:"唯讀查詢 MCP server"}];
+      {name:"內網 GitLab",desc:"stdio 包裝或內網 HTTP 端點（endpoint，改成公司實際位址）"},
+      {name:"Jira Data Center",desc:"內網 Jira MCP 伺服器"},
+      {name:"檔案系統",desc:"本機檔案 MCP 伺服器（唯讀建議）"},
+      {name:"資料庫唯讀",desc:"唯讀查詢 MCP 伺服器"}];
     if(mcpState.tab==="available"){
       $("#mcpList").innerHTML=templates.filter(t=>!q||t.name.toLowerCase().includes(q)).map(t=>`
         <div class="list-row"><span class="grow"><strong>${esc(t.name)}</strong><br>
         <span class="muted small">${esc(t.desc)}</span></span>
-        <button class="btn" data-mcpTpl="${esc(t.name)}">Connect</button></div>`).join("")+
-        `<div class="row" style="margin-top:10px"><button class="btn" id="mcpAddCustom">＋ 自訂 MCP server</button></div>`;
+        <button class="btn" data-mcpTpl="${esc(t.name)}">連接</button></div>`).join("")+
+        `<div class="row" style="margin-top:10px"><button class="btn" id="mcpAddCustom">＋ 自訂 MCP 伺服器</button></div>`;
       $$("#mcpList [data-mcpTpl]").forEach(b=>b.onclick=()=>mcpEdit(null,b.dataset.mcpTpl));
       $("#mcpAddCustom").onclick=()=>mcpEdit(null,"");
     }else{
@@ -4020,8 +4427,8 @@ async function setConnectors(body,seq){
       $("#mcpList").innerHTML=list.length?list.map(s=>`
         <div class="card" data-mcp="${esc(s.name)}">
           <div class="row"><strong class="grow">${esc(s.name)}</strong>
-            <span class="pill ${s.status==="ok"?"ok":s.enabled?"warn":""}">${esc(s.status||"unknown")}</span>
-            <span class="muted small">${esc(s.transport)} · ${s.toolCount||0} tools</span></div>
+            <span class="pill ${s.status==="ok"?"ok":s.enabled?"warn":""}">${esc({ok:"正常",unknown:"未知",error:"錯誤",disabled:"已停用"}[s.status]||s.status||"未知")}</span>
+            <span class="muted small">${esc({stdio:"本機程序（stdio）",http:"HTTP"}[s.transport]||s.transport)} · ${s.toolCount||0} 個工具</span></div>
           <p class="muted small">${esc(s.statusDetail||"")}${s.url?" · "+esc(s.url):""}${s.command?" · "+esc(s.command):""}</p>
           <div class="row">
             <label class="small"><input type="checkbox" data-mcpenabled ${s.enabled?"checked":""}> 啟用</label>
@@ -4030,12 +4437,12 @@ async function setConnectors(body,seq){
             ${s.transport==="http"?`<button class="btn" data-mcpact="oauth">OAuth 登入</button>`:""}
             ${s.oauth?'<span class="pill ok">OAuth</span>':""}${s.clientCert?'<span class="pill ok">mTLS</span>':""}
             <button class="btn" data-mcpact="tools">工具</button>
-            <button class="btn" data-mcpact="edit">View / 編輯</button>
+            <button class="btn" data-mcpact="edit">查看／編輯</button>
             <span class="grow"></span>
-            <button class="btn danger" data-mcpact="delete">Disconnect</button>
+            <button class="btn danger" data-mcpact="delete">斷開連接</button>
           </div>
           <div data-mcptools></div>
-        </div>`).join(""):emptyState("尚無已連接的連接器","到「可用」分頁新增公司內 MCP server。");
+        </div>`).join(""):emptyState("尚無已連接的連接器","到「可用」分頁新增公司內 MCP 伺服器。");
       $$("#mcpList [data-mcp]").forEach(card=>{
         const s=mcpState.servers.find(x=>x.name===card.dataset.mcp);
         card.querySelector("[data-mcpenabled]").onchange=async e=>{
@@ -4065,6 +4472,16 @@ async function setConnectors(body,seq){
     const a=document.createElement("a");a.href=URL.createObjectURL(blob);
     a.download=r.fileName;a.click();URL.revokeObjectURL(a.href);
     toast("已匯出 "+r.fileName)});
+  const skillReloadBtn=$("#skillReloadBtn");
+  if(skillReloadBtn)skillReloadBtn.onclick=async()=>{
+    try{
+      const r=await post("/api/skills/reload",{});
+      toast(r.message,r.ok?"info":"error");
+      const el=$("#skillReloadResult");
+      if(el)el.textContent=r.ok?`已載入 ${r.count} 個技能（啟用 ${r.enabled}），下一回合生效`
+        :r.errors.map(e=>`「${e.name}」${e.error}`).join("；");
+      if(r.ok)guard(renderSetPane());
+    }catch(e){toast(e.message||String(e),"error")}};
   const skillImportBtn=$("#skillImportBtn");
   if(skillImportBtn)skillImportBtn.onclick=async()=>{
     try{
@@ -4084,7 +4501,7 @@ async function mcpAction(s,act,card){
   if(act==="test"){toast("測試連線中…");const r=await post("/api/mcp/test",{name:s.name});
     toast(r.ok?"連線成功":"連線失敗："+(r.detail||r.error||""),r.ok?"":"error");guard(renderSetPane())}
   else if(act==="delete"){
-    if(await confirmDialog("Disconnect？",`移除 MCP server「${s.name}」設定。`,"Disconnect")){
+    if(await confirmDialog("斷開連接？",`移除 MCP 伺服器「${s.name}」設定。`,"斷開")){
       await del("/api/mcp/servers/"+encodeURIComponent(s.name));guard(renderSetPane())}}
   else if(act==="edit")mcpEdit(s,"");
   else if(act==="oauth"){
@@ -4101,7 +4518,7 @@ async function mcpAction(s,act,card){
         <span class="pill">${t.readOnly?"唯讀":"可寫"}</span><br>
         <span class="muted small">${esc(t.description||"")}</span></span>
         <select data-toolperm="${esc(t.name)}">${["allow","ask","deny"].map(o=>
-          `<option ${t.permission===o?"selected":""}>${o}</option>`).join("")}</select>
+          `<option value="${o}" ${t.permission===o?"selected":""}>${{allow:"允許",ask:"先問我",deny:"拒絕"}[o]}</option>`).join("")}</select>
         <button class="btn" data-toolcall="${esc(t.name)}">試呼叫</button></div>`).join("")
       :'<p class="muted">尚無工具（先測試連線）</p>';
     box.querySelectorAll("[data-toolperm]").forEach(sel=>sel.onchange=async()=>{
@@ -4119,22 +4536,22 @@ function mcpEdit(existing,tplName){
   const s=existing||{name:tplName||"",enabled:false,allowBackground:false,command:"",args:[],env:{},url:"",headers:{},timeoutSecs:30};
   const kv=o=>Object.entries(o||{}).map(([k,v])=>`${k}=${v}`).join("\n");
   $("#mcpEditor").innerHTML=`<div class="card">
-    <strong>${existing?"編輯":"新增"} MCP server</strong>
+    <strong>${existing?"編輯":"新增"} MCP 伺服器</strong>
     <div class="field"><label>名稱</label><input id="meName" value="${esc(s.name)}"></div>
-    <div class="field"><label>Transport</label><select id="meTransport">
+    <div class="field"><label>連接方式（Transport）</label><select id="meTransport">
       <option value="stdio" ${!s.url?"selected":""}>stdio（本機程序）</option>
       <option value="http" ${s.url?"selected":""}>streamable HTTP（內網）</option></select></div>
-    <div class="field"><label>Command（stdio）</label><input id="meCommand" value="${esc(s.command||"")}" placeholder="npx / uvx / 執行檔路徑"></div>
-    <div class="field"><label>Args（空白分隔）</label><input id="meArgs" value="${esc((s.args||[]).join(" "))}"></div>
-    <div class="field"><label>Env（每行 KEY=$VAR，密鑰用 $VAR 引用不寫明文）</label>
+    <div class="field"><label>啟動指令（Command，stdio）</label><input id="meCommand" value="${esc(s.command||"")}" placeholder="npx / uvx / 執行檔路徑"></div>
+    <div class="field"><label>參數（Args，空白分隔）</label><input id="meArgs" value="${esc((s.args||[]).join(" "))}"></div>
+    <div class="field"><label>環境變數（Env，每行 KEY=$VAR，密鑰用 $VAR 引用不寫明文）</label>
       <textarea id="meEnv" rows="2">${esc(kv(s.env))}</textarea></div>
     <div class="field"><label>URL（streamable HTTP，http:// 或 https:// 內網）</label>
       <input id="meUrl" value="${esc(s.url||"")}" placeholder="https://intranet.example/mcp"></div>
-    <div class="field"><label>自訂 CA 檔 caFile（https 自簽/公司 CA，PEM 路徑；留空用系統 CA）</label>
+    <div class="field"><label>自訂 CA 憑證檔（caFile，https 自簽／公司 CA，PEM 路徑；留空用系統 CA）</label>
       <input id="meCaFile" value="${esc(s.caFile||"")}" placeholder="company-ca.pem"></div>
-    <div class="row"><label class="small"><input type="checkbox" id="meTlsInsecure" ${s.tlsInsecureSkipVerify?"checked":""}> ⚠ 跳過 TLS 憑證驗證（不安全，僅除錯；自簽請改填 caFile）</label></div>
-    <p class="muted small">未支援 mTLS（client 憑證）與 CRL/OCSP 吊銷檢查${(s.tlsUnsupported&&s.tlsUnsupported.length)?`；此 server 設定含未支援欄位（${esc(s.tlsUnsupported.join("、"))}），連線會明確報錯`:""}。server 若要求 client 憑證，請改用 stdio 包裝。</p>
-    <div class="field"><label>Headers（每行 KEY=$VAR）</label>
+    <div class="row"><label class="small"><input type="checkbox" id="meTlsInsecure" ${s.tlsInsecureSkipVerify?"checked":""}> 警告：跳過 TLS 憑證驗證（不安全，僅除錯；自簽請改填 caFile）</label></div>
+    <p class="muted small">未支援 mTLS（雙向 TLS，用戶端憑證）與 CRL/OCSP 吊銷檢查${(s.tlsUnsupported&&s.tlsUnsupported.length)?`；此伺服器設定含未支援欄位（${esc(s.tlsUnsupported.join("、"))}），連線會明確報錯`:""}。伺服器若要求用戶端憑證，請改用 stdio 包裝。</p>
+    <div class="field"><label>標頭（Headers，每行 KEY=$VAR）</label>
       <textarea id="meHeaders" rows="2">${esc(kv(s.headers))}</textarea></div>
     <div class="row"><label class="small"><input type="checkbox" id="meEnabled" ${s.enabled?"checked":""}> 啟用</label>
     <label class="small"><input type="checkbox" id="meBg" ${s.allowBackground?"checked":""}> 背景排程可用</label></div>
@@ -4155,7 +4572,7 @@ function mcpEdit(existing,tplName){
       toolPermissions:s.toolPermissions||{}};
     const idx=mcpState.servers.findIndex(x=>x.name===(existing?existing.name:name));
     if(idx>=0)mcpState.servers[idx]=item;else mcpState.servers.push(item);
-    await saveMcp();toast("已儲存 MCP server");mcpState.tab="connected";guard(renderSetPane());
+    await saveMcp();toast("已儲存 MCP 伺服器");mcpState.tab="connected";guard(renderSetPane());
   };
 }
 async function setPermissions(body,seq){
@@ -4261,26 +4678,26 @@ async function setNetwork(body,seq){
 function setData(body,seq){
   body.innerHTML=`
     <h3>資料</h3>
-    <p class="muted">資料只存本機（除模型 API 呼叫）。本地版無 AI 訓練 opt-out 問題——沒有雲端訓練管線；provider 的資料政策請自行確認。</p>
+    <p class="muted">資料只存本機（除模型 API 呼叫）。本地版無 AI 訓練退出（opt-out）問題——沒有雲端訓練管線；模型供應商（provider）的資料政策請自行確認。</p>
     <div id="vaultSection"><h4>${t("vault")}</h4>${skeleton()}</div>
-    <h4>Import memory 匯入記憶</h4>
+    <h4>匯入記憶</h4>
     <div class="card">
-      <p class="small">從其他 AI 匯入：先在對方貼這段 prompt，把回覆貼回來；或直接上傳匯出檔（文字/JSON/Markdown）。</p>
-      <div class="row"><button class="btn" id="importPromptBtn">複製匯入 prompt</button></div>
+      <p class="small">從其他 AI 匯入：先在對方貼這段提示詞（prompt），把回覆貼回來；或直接上傳匯出檔（文字/JSON/Markdown）。</p>
+      <div class="row"><button class="btn" id="importPromptBtn">複製匯入提示詞</button></div>
       <div class="field"><label>來源</label><input id="importSource" placeholder="ChatGPT / Claude / Gemini / 其他"></div>
       <div class="field"><label>貼上內容</label><textarea id="importText" rows="5"></textarea></div>
       <div class="row"><button class="btn primary" id="importBtn">匯入記憶</button>
       <button class="btn" id="importFileBtn">上傳檔案匯入</button></div>
     </div>
-    <h4>Forget 忘記一件事</h4>
+    <h4>忘記一件事</h4>
     <div class="card">
-      <p class="small">先掃描副本（記憶檔、對話標題/訊息、Feed、Goals 含日誌、Ideas、Inbox、排程、子代理、Activity、workspace/skills 文字檔），確認後真刪除並以同一擴大範圍重掃驗證。已匯出備份、Pi session 檔、回收桶實體檔與二進位檔不在範圍。</p>
+      <p class="small">先掃描副本（記憶檔、對話標題/訊息、Feed、Goals 含日誌、Ideas、收件匣、排程、子代理、活動紀錄、workspace/skills 文字檔），確認後真刪除並以同一擴大範圍重掃驗證。已匯出備份、Pi session 檔、回收桶實體檔與二進位檔不在範圍。</p>
       <div class="row"><input class="grow" id="forgetQ" placeholder="要忘記的關鍵字">
       <button class="btn" id="forgetScan">掃描副本</button></div>
       <div id="forgetOut" style="margin-top:10px"></div>
     </div>
-    <h4>Export your information 匯出資料</h4>
-    <div class="card"><div class="row"><span class="grow">匯出備份（含 workspace：spaces/library/語音/uploads/skills/記憶/設定；逐檔 checksum；MCP 密鑰遮罩不入備份，$VAR 不還原明文）</span>
+    <h4>匯出資料</h4>
+    <div class="card"><div class="row"><span class="grow">匯出備份（含 workspace：spaces/library/語音/uploads/skills/記憶/設定；逐檔校驗碼（checksum）；MCP 密鑰遮罩不入備份，$VAR 不還原明文）</span>
       <button class="btn" id="exportBtn">匯出</button></div>
       <div class="field"><label>備份密碼（填了 = 加密匯出 XChaCha20-Poly1305；匯入加密備份時填同一密碼。密碼不落盤）</label>
         <input id="backupPass" type="password" autocomplete="new-password" placeholder="至少 8 字元；留空 = 明文匯出"></div>
@@ -4288,16 +4705,16 @@ function setData(body,seq){
       <button class="btn" id="restoreBtn">選擇備份檔</button></div></div>
     <h4>${t("backup")}</h4>
     <div class="card" id="autoBackupCard"><p class="muted small">載入中…</p></div>
-    <h4>記憶出處（claim）</h4>
+    <h4>記憶出處</h4>
     <div class="card"><div class="row"><span class="grow">舊記憶事實補出處標記（原始出處未知會誠實標記，不捏造；冪等）</span>
       <button class="btn" id="claimBackfillBtn">補出處</button></div>
       <div id="claimBackfillOut"></div></div>
-    <h4>Reset</h4>
-    <div class="card"><p class="small">清除對話、目標、排程、Feed、Ideas、Inbox 與用量，保留設定與身分。記憶檔不刪（請在 Identity 編輯）。</p>
-      <button class="btn danger" id="resetBtn">Reset…</button></div>`;
+    <h4>清除資料</h4>
+    <div class="card"><p class="small">清除對話、目標、排程、Feed、Ideas、收件匣與用量，保留設定與身分。記憶檔不刪（請在狀態面板＞身分編輯）。</p>
+      <button class="btn danger" id="resetBtn">清除資料…</button></div>`;
   $("#importPromptBtn").onclick=async()=>{
     await navigator.clipboard.writeText("請把你記得關於我的重要事實、偏好、決策與進行中事項，整理成條列 Markdown，不要包含密碼或密鑰。");
-    toast("已複製 prompt")};
+    toast("已複製提示詞")};
   const doImport=async(content)=>{
     const r=await post("/api/memory/import",{content,source:$("#importSource").value||"其他 AI"});
     toast("已匯入到 "+r.path)};
@@ -4505,7 +4922,7 @@ async function renderVaultSection(body,seq){
   wrap.innerHTML=`
     <h4>${t("vault")}</h4>
     <div class="card">
-      <p class="muted small">主密碼加密庫（XChaCha20-Poly1305）。MCP/ntfy/Telegram/媒體密鑰存這裡，設定檔只寫 vault:名稱引用；條目值永不回傳明文。OS keychain：${esc(d.keychainBackend||"")}。</p>
+      <p class="muted small">主密碼加密庫（XChaCha20-Poly1305）。MCP/ntfy/Telegram/媒體密鑰存這裡，設定檔只寫 vault:名稱引用；條目值永不回傳明文。作業系統鑰匙圈（OS keychain）：${esc(d.keychainBackend||"")}。</p>
       ${!d.exists?`
         <div class="field"><label>${t("masterPass")}（至少 8 字元，遺失無法還原）</label>
           <input id="vaultPass" type="password" autocomplete="new-password"></div>
@@ -4516,22 +4933,22 @@ async function renderVaultSection(body,seq){
         <button class="btn primary" id="vaultUnlock">${t("unlock")}</button>`
       :`
         <div class="row"><span class="pill ok">已解鎖</span><span class="grow"></span>
-          <button class="btn" id="vaultKeychain">啟用 OS keychain 自動解鎖</button>
+          <button class="btn" id="vaultKeychain">啟用作業系統鑰匙圈自動解鎖</button>
           <button class="btn" id="vaultLock">鎖定</button></div>
         ${(d.entries||[]).length?d.entries.map(e=>`
           <div class="list-row"><span class="grow"><strong>${esc(e.name)}</strong>
-            <span class="pill">${esc(e.kind)}</span>
-            <span class="pill ${e.permission==="ask"?"warn":"ok"}">${esc(e.permission)}</span><br>
+            <span class="pill">${esc({generic:"一般",mcp:"MCP",ntfy:"ntfy",telegram:"Telegram",media:"媒體",oauth:"OAuth"}[e.kind]||e.kind)}</span>
+            <span class="pill ${e.permission==="ask"?"warn":"ok"}">${esc({ask:"先問我",allow:"允許"}[e.permission]||e.permission)}</span><br>
             <span class="muted small">${esc(e.masked)} · ${e.length} 字 · 引用 vault:${esc(e.name)}</span></span>
             <button class="btn danger" data-vaultdel="${esc(e.name)}">${t("delete")}</button></div>`).join("")
           :'<p class="muted small">尚無條目</p>'}
         <div class="field"><label>條目名稱（英數/-/_/.）</label><input id="vaultName" placeholder="telegram-bot"></div>
         <div class="field"><label>種類</label><select id="vaultKind">
-          ${["generic","mcp","ntfy","telegram","media","oauth"].map(o=>`<option>${o}</option>`).join("")}</select></div>
+          ${[["generic","一般"],["mcp","MCP"],["ntfy","ntfy"],["telegram","Telegram"],["media","媒體"],["oauth","OAuth"]].map(([v,l])=>`<option value="${v}">${l}</option>`).join("")}</select></div>
         <div class="field"><label>值（只存加密庫，不顯示）</label>
           <input id="vaultValue" type="password" autocomplete="off"></div>
-        <div class="field"><label>權限（ask=每次使用跳核准卡）</label>
-          <select id="vaultPerm"><option>ask</option><option>allow</option></select></div>
+        <div class="field"><label>權限（先問我＝每次使用跳核准卡）</label>
+          <select id="vaultPerm"><option value="ask">先問我</option><option value="allow">允許</option></select></div>
         <button class="btn primary" id="vaultAdd">新增/更新條目</button>`}
     </div>
     <h4>匯入聊天匯出 ZIP</h4>
@@ -4647,39 +5064,60 @@ async function updatePalette(q){
   const items=[];
   const nav=[["chat","前往 Chat"],["feed","前往 Feed"],["ideas","前往 Ideas"],["goals","前往 Goals"],
     ["library","前往 Library"],["browser","前往瀏覽器"]];
-  for(const [v,l] of nav)if(!q||l.includes(q))items.push({icon:TABS.find(t=>t[0]===v)?.[2]||"globe",label:l,sub:"導覽",
+  for(const [v,l] of nav)if(!q||l.includes(q))items.push({group:"導覽",icon:TABS.find(t=>t[0]===v)?.[2]||"globe",label:l,sub:"",
     fn:()=>switchView(v)});
-  items.push({icon:"gear",label:"開啟 Settings",sub:"導覽",fn:()=>openSettings("general")});
-  items.push({icon:"plus",label:"新對話",sub:"導覽",fn:()=>newChat()});
+  if(!q||"設定".includes(q)||"settings".includes(q.toLowerCase()))
+    items.push({group:"導覽",icon:"gear",label:"開啟設定",sub:"",fn:()=>openSettings("general")});
+  if(!q||"新對話".includes(q))
+    items.push({group:"動作",icon:"plus",label:"新對話",sub:"",fn:()=>newChat()});
+  if(inboxUnreadCount()&&(!q||"收件匣".includes(q)))
+    items.push({group:"動作",icon:"inbox",label:`開啟收件匣（${inboxUnreadCount()} 則未讀）`,sub:"",fn:()=>openInbox()});
   if(q){
-    try{
-      const [search,goals,spaces]=await Promise.all([
-        get("/api/search?q="+encodeURIComponent(q)+"&limit=12"),
-        get("/api/goals"),get("/api/spaces")]);
-      if(search.indexing)items.push({icon:"search",label:"正在建立搜尋索引…",
+    /* v0.19.2 錯誤不吞：三路各自結算，失敗顯示可重試的錯誤列，其餘結果照常 */
+    const [sr,gr,fr]=await Promise.allSettled([
+      get("/api/search?q="+encodeURIComponent(q)+"&limit=12"),
+      get("/api/goals"),get("/api/spaces")]);
+    const failed=[["對話搜尋",sr],["目標",gr],["檔案",fr]].filter(([,r])=>r.status==="rejected");
+    if(sr.status==="fulfilled"){
+      const search=sr.value;
+      if(search.indexing)items.push({group:"對話",icon:"search",label:"正在建立搜尋索引…",
         sub:"首次搜尋需建索引，完成後結果更完整",fn:()=>{}});
-      for(const h of search.results||[])items.push({icon:"chat",label:h.chatTitle,
+      for(const h of search.results||[])items.push({group:"對話",icon:"chat",label:h.chatTitle,
         sub:h.snippet,fn:async()=>{switchView("chat");await openChat(h.chatId);
           const el=document.querySelector(`[data-msg="${h.msgId}"]`);
           if(el){el.scrollIntoView({behavior:"smooth",block:"center"});
             el.style.background="var(--accent-soft)";setTimeout(()=>el.style.background="",1600)}}});
-      for(const g of goals.filter(g=>g.title.toLowerCase().includes(q.toLowerCase())))
-        items.push({icon:"goals",label:g.title,sub:"Goal",fn:()=>switchView("goals")});
-      for(const f of spaces.filter(f=>f.name.toLowerCase().includes(q.toLowerCase())).slice(0,8))
-        items.push({icon:"file",label:f.name,sub:f.path,fn:()=>{switchView("library");guard(previewSpace(f.path))}});
-    }catch(e){}
-    items.push({icon:"send",label:`送出訊息：「${q}」`,sub:"直接送到目前對話",
+    }
+    if(gr.status==="fulfilled")
+      for(const g of gr.value.filter(g=>g.title.toLowerCase().includes(q.toLowerCase())))
+        items.push({group:"目標",icon:"goals",label:g.title,sub:"",fn:()=>switchView("goals")});
+    if(fr.status==="fulfilled")
+      for(const f of fr.value.filter(f=>f.name.toLowerCase().includes(q.toLowerCase())).slice(0,8))
+        items.push({group:"檔案",icon:"file",label:f.name,sub:f.path,fn:()=>{switchView("library");guard(previewSpace(f.path))}});
+    for(const [name,r] of failed)
+      items.push({group:"搜尋狀態",icon:"search",label:`${name}載入失敗，點此重試`,
+        sub:String((r.reason&&r.reason.message)||r.reason||"未知錯誤"),
+        fn:()=>{openPalette();const inp=$("#paletteInput");inp.value=q;guard(updatePalette(q))}});
+    items.push({group:"動作",icon:"send",label:`送出訊息：「${q}」`,sub:"直接送到目前對話",
       fn:()=>{switchView("chat");sendText(q)}});
   }
   palItems=items;palSel=0;renderPalette();
 }
 function renderPalette(){
-  $("#paletteResults").innerHTML=palItems.length?palItems.slice(0,50).map((it,i)=>
-    `<button class="pal-item ${i===palSel?"sel":""}" data-pal="${i}">${icon(it.icon,18)}
+  if(!palItems.length){
+    $("#paletteResults").innerHTML=emptyState("沒有結果","換個關鍵字試試。");return;
+  }
+  let lastGroup="";
+  $("#paletteResults").innerHTML=palItems.slice(0,50).map((it,i)=>{
+    const head=it.group&&it.group!==lastGroup?`<div class="pal-group">${esc(it.group)}</div>`:"";
+    lastGroup=it.group||lastGroup;
+    return head+`<button class="pal-item ${i===palSel?"sel":""}" data-pal="${i}" aria-selected="${i===palSel}">${icon(it.icon,18)}
      <span class="grow" style="min-width:0"><span style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.label)}</span>
-     <span class="sub">${esc(it.sub||"")}</span></span></button>`).join("")
-    :emptyState("沒有結果","換個關鍵字試試。");
+     ${it.sub?`<span class="sub">${esc(it.sub)}</span>`:""}</span></button>`;
+  }).join("");
   $$("#paletteResults [data-pal]").forEach(b=>b.onclick=()=>{closePalette();guard(palItems[+b.dataset.pal].fn())});
+  const sel=$("#paletteResults .pal-item.sel");
+  if(sel)sel.scrollIntoView({block:"nearest"});
 }
 let palTimer=null;
 $("#paletteInput").addEventListener("input",e=>{
@@ -4692,12 +5130,12 @@ $("#paletteInput").addEventListener("keydown",e=>{
 });
 function showShortcuts(){
   const rows=[["Cmd/Ctrl + K","快速搜尋（對話/成果/檔案/目標）"],["Cmd/Ctrl + J","回到 Chat"],
-    ["Cmd/Ctrl + Shift + K","對話內搜尋"],["Cmd/Ctrl + ,","Settings"],
-    ["Cmd/Ctrl + P","檔案 quick-open"],["Cmd/Ctrl + /","快捷鍵表"],
-    ["Shift + Esc","聚焦 composer"],["Esc","停止串流 / 關閉對話框"],
-    ["Enter","送出（執行中＝插話 steer）"],["Alt + Enter","排隊 follow-up（做完這輪接著做）"],
-    ["Shift + Enter","換行"],["雙擊訊息","切換 ❤️ 反應"]];
-  modal(`<h2>Keyboard shortcuts</h2>`+rows.map(([k,v])=>
+    ["Cmd/Ctrl + Shift + K","對話內搜尋"],["Cmd/Ctrl + ,","設定"],
+    ["Cmd/Ctrl + P","快速開啟檔案"],["Cmd/Ctrl + /","快捷鍵表"],
+    ["Shift + Esc","聚焦訊息輸入框"],["Esc","停止串流 / 關閉對話框"],
+    ["Enter","送出（執行中＝插話）"],["Alt + Enter","排隊（做完這輪接著做）"],
+    ["Shift + Enter","換行"],["雙擊訊息","切換愛心反應"]];
+  modal(`<h2>鍵盤快捷鍵</h2>`+rows.map(([k,v])=>
     `<div class="shortcut-row"><span>${v}</span><kbd>${k}</kbd></div>`).join("")+
     `<div class="row" style="justify-content:flex-end;margin-top:16px">
      <button class="btn primary" onclick="closeModal()">關閉</button></div>`);
@@ -4820,7 +5258,7 @@ async function loadStatus(){
   if(state.status.demo){
     banner.style.display="block";
     banner.innerHTML=`⚠️ DEMO 模式（echo agent，非真 Pi）：找不到 Pi 或指定 --demo。`+
-      `安裝 Pi 並在 Settings &gt; General 檢查路徑，或跑 <code>meowse doctor</code>。`;
+      `安裝 Pi 並在設定＞一般檢查路徑，或跑 <code>meowse doctor</code>。`;
   }else banner.style.display="none";
   applyI18n();
   renderStatusLine();

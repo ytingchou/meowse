@@ -2623,7 +2623,7 @@ impl Store {
         }
         if is_proactive_category(&cat) {
             if !self.db.config.proactive_enabled || self.db.config.proactive_frequency == "off" {
-                return Err("主動訊息已關閉（Settings > General），跳過主動排程".into());
+                return Err("主動訊息已關閉（設定＞一般），跳過主動排程".into());
             }
             if !manual {
                 // v0.7：上限涵蓋 patrol/feed/ideas/memory-extract 逐分類計數

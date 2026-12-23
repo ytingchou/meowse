@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>每日簡報</title>
+<style>
+:root{--accent:#f06423;--bg:#fdf4ec;--ink:#33241a;--muted:#8a7466;--line:#f0ddcb;--card:#fffdfb;--shadow:0 14px 36px rgba(140,70,20,.13)}
+*{box-sizing:border-box}[hidden]{display:none!important}html,body{margin:0;padding:0}
+body{font-family:"PingFang TC","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh}
+button{font:inherit;cursor:pointer}input,select,textarea{font:inherit}
+.hero{background:linear-gradient(120deg,#2b1a4d 0%,#7c2d5e 42%,var(--accent) 78%,#ffb347 115%);color:#fff;position:relative;overflow:hidden}
+.hero::after{content:"";position:absolute;right:-70px;top:-90px;width:300px;height:300px;border-radius:50%;background:radial-gradient(circle,rgba(255,214,150,.95),rgba(255,214,150,0) 68%)}
+.hero-in{max-width:1180px;margin:0 auto;padding:34px 22px 30px;position:relative;z-index:1}
+.eyebrow{font-size:12px;letter-spacing:.26em;font-weight:800;opacity:.85}
+.hero h1{margin:6px 0 4px;font-size:clamp(34px,6vw,58px);letter-spacing:-.02em;line-height:1.08}
+.hero .sub{margin:0;opacity:.92;font-size:16px}
+.hero-row{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-end;margin-top:6px}
+.hero-actions{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:10px 16px;font-weight:700;display:inline-flex;gap:8px;align-items:center;transition:.15s}
+.btn:hover{transform:translateY(-1px);box-shadow:var(--shadow)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.on-hero{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.4);color:#fff;backdrop-filter:blur(4px)}
+.btn.ghost{background:transparent;color:var(--muted);border-color:transparent}
+.btn svg{width:17px;height:17px}
+.date-nav{display:flex;gap:8px;align-items:center;margin-top:20px;flex-wrap:wrap}
+.date-nav button{border:1px solid rgba(255,255,255,.4);background:rgba(255,255,255,.14);color:#fff;border-radius:999px;padding:8px 15px;font-weight:800}
+.date-nav button.today{background:#fff;color:#7c2d5e}
+.date-nav input[type=date]{border:1px solid rgba(255,255,255,.4);background:rgba(255,255,255,.14);color:#fff;border-radius:999px;padding:7px 13px;color-scheme:dark}
+.wrap{max-width:1180px;margin:0 auto;padding:24px 22px 52px}
+.banner{display:none;margin-bottom:18px;padding:13px 16px;border-radius:14px;background:#ffe9e9;color:#8c1d24;border:1px solid #f5c2c2;font-weight:700}
+.banner.show{display:block}
+.grid{display:grid;grid-template-columns:1.25fr .9fr;gap:20px;align-items:start}
+.col{display:grid;gap:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow);padding:22px 24px}
+.card-head{display:flex;align-items:center;gap:11px;margin-bottom:16px;flex-wrap:wrap}
+.card-head .icon{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 14%,#fff);color:var(--accent);flex:none}
+.card-head .icon svg{width:20px;height:20px}
+.card-head h2{margin:0;font-size:18px}
+.card-head .hint{color:var(--muted);font-size:13px}
+.card-head .spacer{margin-left:auto}
+.focus-text{font-size:clamp(20px,3vw,26px);font-weight:800;line-height:1.45;margin:0}
+.focus-card{background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 12%,#fff),#fff7ec);border-color:color-mix(in srgb,var(--accent) 32%,#fff)}
+.inline-edit{display:flex;gap:9px;margin-top:14px;flex-wrap:wrap}
+.inline-edit input,.inline-edit textarea{flex:1 1 200px;border:1px solid var(--line);border-radius:12px;padding:11px 14px;outline:0;background:#fff;color:var(--ink);min-width:0}
+.inline-edit input:focus,.inline-edit textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+.timeline{position:relative;margin:0;padding:0;list-style:none}
+.timeline::before{content:"";position:absolute;left:57px;top:8px;bottom:8px;width:2px;background:linear-gradient(var(--accent),#ffd9b8)}
+.tl-item{display:flex;gap:16px;padding:10px 0;position:relative;align-items:flex-start}
+.tl-time{width:46px;flex:none;text-align:right;font-weight:800;font-size:14px;padding-top:2px}
+.tl-dot{width:15px;height:15px;border-radius:50%;background:#fff;border:4px solid var(--accent);flex:none;margin-top:3px;z-index:1}
+.tl-item.now .tl-dot{background:var(--accent);box-shadow:0 0 0 6px color-mix(in srgb,var(--accent) 22%,transparent)}
+.tl-item.past{opacity:.55}
+.tl-body{flex:1;min-width:0}
+.tl-body h3{margin:0;font-size:15.5px;line-height:1.4}
+.tl-body p{margin:3px 0 0;color:var(--muted);font-size:13.5px;line-height:1.55}
+.now-tag{font-size:11px;font-weight:800;background:var(--accent);color:#fff;border-radius:999px;padding:2px 9px;margin-left:8px;vertical-align:2px}
+.tl-del{border:0;background:none;color:var(--muted);font-size:17px;padding:2px 5px;flex:none}
+.add-row{display:flex;gap:9px;flex-wrap:wrap;margin-top:16px;padding-top:16px;border-top:1px dashed var(--line)}
+.add-row input{border:1px solid var(--line);border-radius:999px;padding:10px 14px;outline:0;background:#fff;color:var(--ink);min-width:0}
+.add-row input:focus{border-color:var(--accent)}
+.add-row .grow{flex:1 1 180px}
+.todo{display:flex;gap:12px;align-items:center;padding:11px 4px;border-bottom:1px solid #f6e8d8}
+.todo:last-of-type{border-bottom:0}
+.todo input[type=checkbox]{width:21px;height:21px;accent-color:var(--accent);flex:none;cursor:pointer}
+.todo .txt{flex:1;line-height:1.5;min-width:0}
+.todo.done .txt{color:var(--muted);text-decoration:line-through}
+.todo .x{border:0;background:none;color:var(--muted);font-size:17px;padding:2px 5px}
+.ring-wrap{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
+.ring{position:relative;width:132px;height:132px;flex:none}
+.ring svg{transform:rotate(-90deg)}
+.ring .track{stroke:#f3e2cf}.ring .prog{stroke:var(--accent);transition:stroke-dashoffset .6s cubic-bezier(.2,.8,.2,1)}
+.ring-center{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
+.ring-center b{font-size:30px;line-height:1}
+.ring-center span{font-size:12px;color:var(--muted);font-weight:700}
+.ring-copy{flex:1;min-width:170px;line-height:1.7;color:var(--muted)}
+.ring-copy b{color:var(--ink)}
+.weather-now{display:flex;gap:16px;align-items:center}
+.weather-now .big{font-size:44px;font-weight:800;line-height:1}
+.weather-now .desc{font-weight:800;font-size:17px}
+.weather-now .small{color:var(--muted);font-size:13.5px;margin-top:3px;line-height:1.55}
+.honest{margin-top:14px;background:#fff6e8;border:1px dashed #e8c48a;color:#8a5a12;border-radius:12px;padding:11px 14px;font-size:13px;line-height:1.65}
+.notes{width:100%;min-height:130px;border:1px solid var(--line);border-radius:14px;padding:15px 17px;line-height:1.8;outline:0;resize:vertical;background:#fff;color:var(--ink)}
+.notes:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+.empty{border:2px dashed var(--line);border-radius:14px;padding:24px 16px;text-align:center;color:var(--muted);line-height:1.65;background:#fffaf3}
+.empty svg{width:34px;height:34px;opacity:.45;display:block;margin:0 auto 8px}
+.skeleton{height:440px;border-radius:22px;background:linear-gradient(100deg,#f3e2cf 40%,#fbf0e0 50%,#f3e2cf 60%);background-size:200% 100%;animation:sh 1.2s infinite}
+@keyframes sh{to{background-position:-200% 0}}
+dialog{border:0;border-radius:22px;padding:0;width:min(520px,calc(100vw - 32px));box-shadow:0 30px 80px rgba(0,0,0,.28)}
+dialog::backdrop{background:rgba(50,30,15,.45);backdrop-filter:blur(3px)}
+.dlg{padding:24px}.dlg h2{margin:0 0 4px;font-size:21px}.dlg .hint{color:var(--muted);font-size:13.5px;margin:0 0 16px;line-height:1.6}
+.form{display:grid;gap:13px}.form label{font-size:13px;font-weight:800;color:var(--muted);display:grid;gap:6px}
+.form input{border:1px solid var(--line);border-radius:12px;padding:11px 13px;outline:0;background:#fff;color:var(--ink);font-weight:400}
+.form input:focus{border-color:var(--accent)}
+.dlg-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
+.swatches{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.swatch{width:36px;height:36px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px var(--line);padding:0}
+.swatch.sel{box-shadow:0 0 0 3px var(--ink)}
+.toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);background:#33241a;color:#fff;padding:12px 20px;border-radius:999px;font-weight:700;box-shadow:0 16px 40px rgba(0,0,0,.3);transition:.3s;z-index:50;max-width:calc(100vw - 32px);text-align:center}
+.toast.show{transform:translate(-50%,0)}
+.foot{margin-top:20px;color:var(--muted);font-size:13px}
+@media(max-width:920px){.grid{grid-template-columns:1fr}}
+@media(max-width:640px){.wrap{padding:20px 14px 40px}.hero-in{padding:26px 16px 24px}.card{padding:19px 17px}.hero-actions{margin-left:0}.timeline::before{left:53px}.tl-time{width:42px;font-size:13px}}
+</style>
+</head>
+<body>
+<div class="hero">
+  <div class="hero-in">
+    <div class="eyebrow">DAILY BRIEF</div>
+    <div class="hero-row">
+      <div>
+        <h1 id="spaceTitle">每日簡報</h1>
+        <p class="sub" id="spaceSubtitle">先看今天最重要的一件事，再開始。</p>
+      </div>
+      <div class="hero-actions">
+        <button class="btn on-hero" id="clearDemoBtn" type="button">清空示範資料</button>
+        <button class="btn on-hero" id="settingsBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2Z"/></svg>自訂</button>
+      </div>
+    </div>
+    <div class="date-nav">
+      <button type="button" id="prevDay">← 前一天</button>
+      <button type="button" class="today" id="todayBtn">回到今天</button>
+      <button type="button" id="nextDay">後一天 →</button>
+      <input type="date" id="datePicker" aria-label="選擇日期">
+      <strong id="dateBig" style="font-size:17px"></strong>
+    </div>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="banner" id="errorBanner" role="alert"></div>
+  <div class="skeleton" id="skeleton"></div>
+  <div class="grid" id="grid" hidden>
+    <div class="col">
+      <section class="card focus-card">
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/></svg></span><h2>今日焦點</h2><span class="hint">只選一件，做完今天就值得了</span></div>
+        <p class="focus-text" id="focusText"></p>
+        <div class="inline-edit"><input id="focusInput" maxlength="90" placeholder="今天最重要的一件事是…"><button class="btn primary" id="saveFocus" type="button">設定焦點</button></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><h2>今日行程</h2><span class="hint" id="scheduleHint"></span></div>
+        <div id="scheduleBox"></div>
+        <div class="add-row">
+          <input type="time" id="newTime" aria-label="開始時間">
+          <input class="grow" id="newEvent" maxlength="80" placeholder="新增行程，例如：和 Mia 對進度">
+          <input id="newPlace" maxlength="40" placeholder="地點（選填）" style="width:130px">
+          <button class="btn primary" id="addEvent" type="button">加入行程</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></span><h2>今日筆記</h2><span class="hint" id="notesState">自動儲存</span></div>
+        <textarea class="notes" id="notesArea" placeholder="隨手記：想法、提醒、晚上想回顧的事…"></textarea>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="card">
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><h2>完成度</h2></div>
+        <div class="ring-wrap">
+          <div class="ring">
+            <svg width="132" height="132" viewBox="0 0 132 132"><circle class="track" cx="66" cy="66" r="56" fill="none" stroke-width="13"/><circle class="prog" id="ringProg" cx="66" cy="66" r="56" fill="none" stroke-width="13" stroke-linecap="round" stroke-dasharray="351.9" stroke-dashoffset="351.9"/></svg>
+            <div class="ring-center"><div><b id="ringPct">0%</b><br><span>今日待辦</span></div></div>
+          </div>
+          <p class="ring-copy" id="ringCopy"></p>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1.2 1.2L6.5 5M3 12l1.2 1.2L6.5 11M3 18l1.2 1.2L6.5 17"/></svg></span><h2>待辦清單</h2><span class="hint" id="todoHint"></span></div>
+        <div id="todoBox"></div>
+        <div class="add-row" style="border-top:0;margin-top:10px;padding-top:6px">
+          <input class="grow" id="newTodo" maxlength="90" placeholder="新增待辦，按 Enter 加入">
+          <button class="btn primary" id="addTodo" type="button">加入</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="3.5"/><path d="M8 1.5v2M1.5 8h2M3.4 3.4l1.4 1.4M12.6 3.4l-1.4 1.4"/><path d="M10 20h9.5a3.5 3.5 0 0 0 .6-6.95A5.5 5.5 0 0 0 9.6 15 3 3 0 0 0 10 20Z"/></svg></span><h2>天氣</h2><span class="hint">手動填寫</span></div>
+        <div class="weather-now">
+          <div class="big" id="weatherTemp">--°</div>
+          <div><div class="desc" id="weatherDesc">尚未填寫</div><div class="small" id="weatherNote">填了之後，這裡會顯示今天的穿著與出門提醒。</div></div>
+        </div>
+        <div class="inline-edit">
+          <input id="weatherDescInput" maxlength="30" placeholder="天氣描述，例如：晴時多雲" style="flex:1 1 150px">
+          <input id="weatherTempInput" maxlength="8" placeholder="溫度 °C" style="flex:0 1 100px">
+          <input id="weatherNoteInput" maxlength="60" placeholder="提醒，例如：傍晚帶傘" style="flex:1 1 150px">
+          <button class="btn" id="saveWeather" type="button">儲存天氣</button>
+        </div>
+        <div class="honest">誠實說明：這個範本離線運作、沒有即時天氣來源，所以不會假裝知道外面幾度。請自行填寫，或請 Meowse 查好天氣後幫你更新這一欄。</div>
+      </section>
+    </div>
+  </div>
+  <div class="foot" id="modeHint"></div>
+</div>
+
+<dialog id="settingsDialog">
+  <form method="dialog" class="dlg" id="settingsForm">
+    <h2>自訂這個 Space</h2>
+    <p class="hint">標題、副標題與主色會存起來，也可以請 Meowse 幫你改。</p>
+    <div class="form">
+      <label>標題<input id="sTitle" maxlength="60"></label>
+      <label>副標題<input id="sSubtitle" maxlength="120"></label>
+      <label>主色</label>
+      <div class="swatches" id="swatches"></div>
+    </div>
+    <div class="dlg-actions">
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn primary" type="submit">儲存設定</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+/* ---------- Meowse Space bridge + localStorage fallback ---------- */
+const $=s=>document.querySelector(s);
+const pending=new Map();let seq=0,mode="local",items=[],configItem=null;
+let config={title:"每日簡報",subtitle:"先看今天最重要的一件事，再開始。",accent:"#f06423"};
+window.addEventListener("message",e=>{const d=e.data;if(!d||d.meowse!=="space-action-result")return;const p=pending.get(d.id);if(!p)return;pending.delete(d.id);clearTimeout(p.timer);if(d.ok)p.resolve(d.result);else p.reject(new Error(d.error||"Space bridge 回傳錯誤"));});
+function bridge(action,params){return new Promise((resolve,reject)=>{const id="db-"+(++seq)+"-"+Date.now();const wait=window.parent===window?400:2500;const timer=setTimeout(()=>{pending.delete(id);reject(new Error("bridge 逾時"));},wait);pending.set(id,{resolve,reject,timer});try{window.parent.postMessage({meowse:"space-action",id,action,params:params||{}},"*");}catch(err){clearTimeout(timer);pending.delete(id);reject(err);}});}
+const LS_KEY=location.pathname;
+function readLocal(){try{const raw=localStorage.getItem(LS_KEY);return raw?JSON.parse(raw):null;}catch(e){return null;}}
+function writeLocal(patch){try{const cur=readLocal()||{};localStorage.setItem(LS_KEY,JSON.stringify(Object.assign(cur,patch)));}catch(e){if(mode==="local")showError("本機儲存失敗："+e.message);}}
+function parseData(row){try{return row&&row.data?JSON.parse(row.data):{};}catch(e){return{};}}
+function uid(){return "id-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8);}
+async function storeAdd(fields){if(mode==="bridge"){const r=await bridge("add_item",fields);const id=(r&&(r.id||(r.row&&r.row.id)||(r.item&&r.item.id)))||uid();const row=Object.assign({id},fields);items.push(row);return row;}const row=Object.assign({id:uid()},fields);items.push(row);persistLocal();return row;}
+async function storeUpdate(id,fields){if(mode==="bridge")await bridge("update_item",Object.assign({id},fields));const it=items.find(x=>String(x.id)===String(id));if(it)Object.assign(it,fields);if(mode==="local")persistLocal();}
+async function storeDelete(id){if(mode==="bridge")await bridge("delete_item",{id});items=items.filter(x=>String(x.id)!==String(id));if(mode==="local")persistLocal();}
+function persistLocal(){writeLocal({items,config,seeded:1});}
+function showError(msg){const b=$("#errorBanner");b.textContent=msg;b.classList.add("show");}
+function clearError(){$("#errorBanner").classList.remove("show");}
+let toastTimer=null;
+function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove("show"),2600);}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function applyConfig(){document.title=config.title||"每日簡報";$("#spaceTitle").textContent=config.title||"每日簡報";$("#spaceSubtitle").textContent=config.subtitle||"";if(config.accent)document.documentElement.style.setProperty("--accent",config.accent);}
+async function saveConfig(){applyConfig();writeLocal({config,seeded:1});const data=JSON.stringify({title:config.title,subtitle:config.subtitle,accent:config.accent,seeded:1});try{if(configItem)await storeUpdate(configItem.id,{kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data});else configItem=await storeAdd({kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data});}catch(e){showError("設定已存在本機，但寫回 Space 失敗："+e.message);}}
+async function loadStore(seedFn){
+  const local=readLocal();
+  try{const r=await bridge("list_items",{});mode="bridge";items=(r&&r.rows)||[];}
+  catch(e){mode="local";items=(local&&local.items)||[];}
+  configItem=items.find(x=>x.kind==="config")||null;
+  if(configItem){const d=parseData(configItem);if(d.title||d.subtitle||d.accent)config=Object.assign(config,d);}
+  else if(local&&local.config)config=Object.assign(config,local.config);
+  applyConfig();
+  const hasData=items.some(x=>x.kind!=="config");
+  const seededBefore=(local&&local.seeded)||(configItem&&parseData(configItem).seeded);
+  if(!hasData&&!seededBefore){for(const s of seedFn()){try{await storeAdd(s);}catch(e){showError("建立示範資料失敗："+e.message);break;}}writeLocal({seeded:1,config});if(mode==="local")persistLocal();else if(!configItem){try{configItem=await storeAdd({kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data:JSON.stringify(Object.assign({},config,{seeded:1}))});}catch(e){}}}
+  $("#modeHint").textContent=mode==="bridge"?"資料存在 Meowse Space，可以請 Meowse 幫你排今天的行程與待辦。":"目前以本機模式運作（離線可用），資料存在這台裝置的瀏覽器。";
+}
+/* ---------- Dates & demo data ---------- */
+function dstr(offset){const d=new Date();d.setDate(d.getDate()+offset);return d.toISOString().slice(0,10);}
+let viewDate=dstr(0);
+function shiftDate(ds,days){const d=new Date(ds+"T00:00:00");d.setDate(d.getDate()+days);return d.toISOString().slice(0,10);}
+function fmtBig(ds){const d=new Date(ds+"T00:00:00");const wk=["日","一","二","三","四","五","六"][d.getDay()];return (d.getMonth()+1)+" 月 "+d.getDate()+" 日 · 週"+wk+(ds===dstr(0)?"（今天）":"");}
+function seedData(){
+  const today=dstr(0);
+  const brief={kind:"brief",title:"每日簡報 "+today,body:"",status:"",tag:"",due:today,sort:1,data:JSON.stringify({date:today,focus:"把新版首頁的手機版間距調完，交付給 Mia 校對",weatherDesc:"晴時多雲",weatherTemp:"24",weatherNote:"傍晚轉涼，帶一件薄外套",notes:"早上先處理焦點事項，會議前留 15 分鐘看議程。\n晚上想回顧：今天有沒有把最重要的事做完？",demo:1})};
+  const ev=(time,title,place,sort)=>({kind:"schedule",title,body:place,status:"",tag:"",due:today,sort,data:JSON.stringify({date:today,time,place,demo:1})});
+  const td=(title,done,sort)=>({kind:"todo",title,body:"",status:done?"done":"open",tag:"",due:today,sort,data:JSON.stringify({date:today,demo:1})});
+  return[brief,
+    ev("09:00","晨間整理：看簡報、排優先順序","書桌前",1),
+    ev("10:00","產品週會","會議室 A",2),
+    ev("12:30","午餐散步，離開螢幕","附近公園",3),
+    ev("14:00","專注時段：手機版間距調整","勿擾模式",4),
+    ev("16:30","和 Mia 對校對結果","線上",5),
+    ev("18:00","收尾：寫下明天第一件事","",6),
+    td("回覆客戶窗口的報表範例信",true,1),
+    td("把訪談結論整理成一頁摘要",false,2),
+    td("預約下週的牙醫回診",false,3),
+    td("繳信用卡帳單",false,4),
+    td("睡前把手機放到客廳充電",false,5)
+  ];
+}
+/* ---------- Brief state ---------- */
+function briefItem(){return items.find(x=>x.kind==="brief"&&(parseData(x).date===viewDate||x.due===viewDate))||null;}
+function briefData(){const b=briefItem();const d=b?parseData(b):{};return{date:viewDate,focus:d.focus||"",weatherDesc:d.weatherDesc||"",weatherTemp:d.weatherTemp||"",weatherNote:d.weatherNote||"",notes:d.notes||"",demo:d.demo};}
+async function saveBrief(patch){
+  const cur=briefData();const next=Object.assign({},cur,patch);const b=briefItem();
+  const fields={kind:"brief",title:"每日簡報 "+viewDate,body:next.notes,status:"",tag:"",due:viewDate,sort:1,data:JSON.stringify(next)};
+  if(b)await storeUpdate(b.id,fields);else await storeAdd(fields);
+}
+function dayItems(kind){return items.filter(x=>x.kind===kind&&(parseData(x).date===viewDate||x.due===viewDate));}
+function render(){
+  $("#dateBig").textContent=fmtBig(viewDate);$("#datePicker").value=viewDate;
+  const b=briefData();
+  $("#focusText").textContent=b.focus||"還沒設定。想一想：今天做完哪一件事，會覺得這天很值得？";
+  if(document.activeElement!==$("#focusInput"))$("#focusInput").value=b.focus;
+  $("#weatherTemp").textContent=b.weatherTemp?b.weatherTemp+"°":"--°";
+  $("#weatherDesc").textContent=b.weatherDesc||"尚未填寫";
+  $("#weatherNote").textContent=b.weatherNote||"填了之後，這裡會顯示今天的穿著與出門提醒。";
+  if(document.activeElement!==$("#weatherDescInput"))$("#weatherDescInput").value=b.weatherDesc;
+  if(document.activeElement!==$("#weatherTempInput"))$("#weatherTempInput").value=b.weatherTemp;
+  if(document.activeElement!==$("#weatherNoteInput"))$("#weatherNoteInput").value=b.weatherNote;
+  if(document.activeElement!==$("#notesArea"))$("#notesArea").value=b.notes;
+
+  const events=dayItems("schedule").sort((a,b2)=>String(parseData(a).time||"").localeCompare(String(parseData(b2).time||"")));
+  $("#scheduleHint").textContent=events.length?events.length+" 個行程":"";
+  const now=new Date();const nowMin=now.getHours()*60+now.getMinutes();const isToday=viewDate===dstr(0);
+  let nowIdx=-1;
+  if(isToday)events.forEach((e,i)=>{const t=parseData(e).time||"";const m=t.match(/^(\d+):(\d+)/);if(m&&(Number(m[1])*60+Number(m[2]))<=nowMin)nowIdx=i;});
+  $("#scheduleBox").innerHTML=events.length
+    ?'<ol class="timeline">'+events.map((e,i)=>{const d=parseData(e);const cls=isToday?(i===nowIdx?"now":i<nowIdx?"past":""):"";
+      return '<li class="tl-item '+cls+'"><span class="tl-time">'+esc(d.time||"--:--")+'</span><span class="tl-dot"></span><div class="tl-body"><h3>'+esc(e.title)+(i===nowIdx&&isToday?'<span class="now-tag">進行中</span>':"")+"</h3>"+(d.place||e.body?"<p>"+esc(d.place||e.body)+"</p>":"")+'</div><button class="tl-del" data-del-event="'+esc(e.id)+'" type="button" aria-label="刪除行程">×</button></li>';}).join("")+"</ol>"
+    :'<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>這天還沒有行程。<br>空白的一天也很好，或在下方加第一個安排。</div>';
+  document.querySelectorAll("[data-del-event]").forEach(btn=>btn.addEventListener("click",async()=>{
+    try{await storeDelete(btn.dataset.delEvent);render();}catch(e){showError("刪除行程失敗："+e.message);}
+  }));
+
+  const todos=dayItems("todo").sort((a,b2)=>(a.sort||0)-(b2.sort||0));
+  const done=todos.filter(t=>t.status==="done").length;
+  $("#todoHint").textContent=todos.length?("完成 "+done+" / "+todos.length):"";
+  $("#todoBox").innerHTML=todos.length
+    ?todos.map(t=>'<div class="todo'+(t.status==="done"?" done":"")+'"><input type="checkbox" data-todo-check="'+esc(t.id)+'"'+(t.status==="done"?" checked":"")+' aria-label="標記完成"><span class="txt">'+esc(t.title)+'</span><button class="x" data-del-todo="'+esc(t.id)+'" type="button" aria-label="刪除待辦">×</button></div>').join("")
+    :'<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>清單是空的。<br>把腦中盤旋的事寫下來，大腦就不用一直記著。</div>';
+  document.querySelectorAll("[data-todo-check]").forEach(cb=>cb.addEventListener("change",async()=>{
+    try{await storeUpdate(cb.dataset.todoCheck,{status:cb.checked?"done":"open"});if(cb.checked)toast("完成一項，環又往前一點");render();}
+    catch(e){showError("更新待辦失敗："+e.message);}
+  }));
+  document.querySelectorAll("[data-del-todo]").forEach(btn=>btn.addEventListener("click",async()=>{
+    try{await storeDelete(btn.dataset.delTodo);render();}catch(e){showError("刪除待辦失敗："+e.message);}
+  }));
+
+  const pct=todos.length?Math.round(done/todos.length*100):0;
+  $("#ringPct").textContent=pct+"%";
+  $("#ringProg").style.strokeDashoffset=String(351.9*(1-pct/100));
+  $("#ringCopy").innerHTML=!todos.length?"<b>還沒有待辦。</b><br>先寫下三件今天想完成的小事，環就會開始動。"
+    :pct===100?"<b>全部完成，今天收工！</b><br>把明天第一件事寫進筆記，安心休息。"
+    :pct>=50?"<b>過半了，節奏很好。</b><br>剩下 "+(todos.length-done)+" 項，挑最重要的一項先做。"
+    :"<b>才剛開始，沒關係。</b><br>先勾掉最簡單的一項，動起來最重要。";
+}
+/* ---------- Interactions ---------- */
+$("#prevDay").addEventListener("click",()=>{viewDate=shiftDate(viewDate,-1);render();});
+$("#nextDay").addEventListener("click",()=>{viewDate=shiftDate(viewDate,1);render();});
+$("#todayBtn").addEventListener("click",()=>{viewDate=dstr(0);render();});
+$("#datePicker").addEventListener("change",e=>{if(e.target.value){viewDate=e.target.value;render();}});
+$("#saveFocus").addEventListener("click",async()=>{clearError();try{await saveBrief({focus:$("#focusInput").value.trim()});toast("今日焦點已設定");render();}catch(e){showError("儲存焦點失敗："+e.message);}});
+$("#focusInput").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();$("#saveFocus").click();}});
+$("#saveWeather").addEventListener("click",async()=>{clearError();try{await saveBrief({weatherDesc:$("#weatherDescInput").value.trim(),weatherTemp:$("#weatherTempInput").value.trim(),weatherNote:$("#weatherNoteInput").value.trim()});toast("天氣已更新");render();}catch(e){showError("儲存天氣失敗："+e.message);}});
+let notesTimer=null;
+$("#notesArea").addEventListener("input",e=>{$("#notesState").textContent="儲存中…";clearTimeout(notesTimer);notesTimer=setTimeout(async()=>{try{await saveBrief({notes:e.target.value});$("#notesState").textContent="已自動儲存";}catch(err){$("#notesState").textContent="儲存失敗";showError("筆記儲存失敗："+err.message);}},600);});
+$("#addEvent").addEventListener("click",async()=>{
+  const title=$("#newEvent").value.trim();if(!title){toast("先寫行程名稱");return;}
+  clearError();
+  try{await storeAdd({kind:"schedule",title,body:$("#newPlace").value.trim(),status:"",tag:"",due:viewDate,sort:Date.now()%1000000,data:JSON.stringify({date:viewDate,time:$("#newTime").value||"09:00",place:$("#newPlace").value.trim()})});
+    $("#newEvent").value="";$("#newPlace").value="";toast("行程已加入");render();}
+  catch(e){showError("新增行程失敗："+e.message);}
+});
+$("#newEvent").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();$("#addEvent").click();}});
+async function addTodo(){const title=$("#newTodo").value.trim();if(!title)return;clearError();
+  try{await storeAdd({kind:"todo",title,body:"",status:"open",tag:"",due:viewDate,sort:Date.now()%1000000,data:JSON.stringify({date:viewDate})});$("#newTodo").value="";render();}
+  catch(e){showError("新增待辦失敗："+e.message);}}
+$("#addTodo").addEventListener("click",addTodo);
+$("#newTodo").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();addTodo();}});
+/* ---------- Settings / clear demo ---------- */
+const SWATCHES=["#f06423","#e05299","#6d5cff","#0f766e","#2f7fd0","#b7791f","#334155"];
+let pickedAccent=config.accent;
+function renderSwatches(){$("#swatches").innerHTML=SWATCHES.map(c=>'<button type="button" class="swatch'+(c===pickedAccent?" sel":"")+'" data-color="'+c+'" style="background:'+c+'" aria-label="主色 '+c+'"></button>').join("")+'<input type="color" id="accentPicker" value="'+esc(pickedAccent)+'" aria-label="自選主色" style="width:44px;height:36px;border:0;background:none;cursor:pointer">';
+  document.querySelectorAll(".swatch").forEach(b=>b.addEventListener("click",()=>{pickedAccent=b.dataset.color;renderSwatches();}));
+  $("#accentPicker").addEventListener("input",e=>{pickedAccent=e.target.value;document.querySelectorAll(".swatch").forEach(b=>b.classList.toggle("sel",b.dataset.color===pickedAccent));});}
+$("#settingsBtn").addEventListener("click",()=>{$("#sTitle").value=config.title;$("#sSubtitle").value=config.subtitle;pickedAccent=config.accent;renderSwatches();$("#settingsDialog").showModal();});
+$("#settingsForm").addEventListener("submit",async e=>{e.preventDefault();config={title:$("#sTitle").value.trim()||"每日簡報",subtitle:$("#sSubtitle").value.trim(),accent:pickedAccent};await saveConfig();$("#settingsDialog").close();toast("設定已儲存");});
+document.querySelectorAll("[data-close]").forEach(b=>b.addEventListener("click",()=>b.closest("dialog").close()));
+$("#clearDemoBtn").addEventListener("click",async()=>{
+  const demos=items.filter(x=>x.kind!=="config"&&parseData(x).demo);
+  if(!demos.length){toast("目前沒有示範資料");return;}
+  if(!confirm("清空示範的一天（行程、待辦與簡報）？你自己新增的會保留。"))return;
+  clearError();
+  try{
+    if(mode==="bridge"){try{await bridge("clear_demo",{});items=items.filter(x=>x.kind==="config"||!parseData(x).demo);}catch(e){for(const d of demos)await storeDelete(d.id);}}
+    else{items=items.filter(x=>x.kind==="config"||!parseData(x).demo);persistLocal();}
+    writeLocal({seeded:1,config});toast("示範資料已清空，今天由你定義");render();
+  }catch(e){showError("清空失敗："+e.message);}
+});
+/* ---------- Boot ---------- */
+(async()=>{try{await loadStore(seedData);}catch(e){showError("載入失敗："+e.message);}finally{$("#skeleton").hidden=true;$("#grid").hidden=false;render();}})();
+</script>
+</body>
+</html>

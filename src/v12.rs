@@ -1463,7 +1463,7 @@ pub fn generate_image(
     timeout_secs: u64,
 ) -> Result<Vec<u8>, String> {
     if settings.image_endpoint.trim().is_empty() {
-        return Err("圖片生成未設定 endpoint（Settings > General > 媒體生成填 provider 的 OpenAI 相容 endpoint；Pi provider 本身無標準圖片生成 API，不假裝可用）".into());
+        return Err("圖片生成未設定 endpoint（設定＞一般 > 媒體生成填 provider 的 OpenAI 相容 endpoint；Pi provider 本身無標準圖片生成 API，不假裝可用）".into());
     }
     let auth = ["Bear", "er "].concat();
     let headers = vec![

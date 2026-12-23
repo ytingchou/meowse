@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>專案看板</title>
+<style>
+:root{--accent:#6d5cff;--bg:#eef0f7;--ink:#1c2138;--muted:#6b7290;--card:#fff;--line:#dde1ef;--radius:16px;--shadow:0 10px 30px rgba(28,33,56,.10)}
+*{box-sizing:border-box}[hidden]{display:none!important}html,body{margin:0;padding:0}
+body{font-family:"PingFang TC","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;background:radial-gradient(900px 420px at 85% -10%,color-mix(in srgb,var(--accent) 22%,transparent),transparent 60%),radial-gradient(700px 380px at -10% 0%,#ffd9c7 0%,transparent 55%),var(--bg);color:var(--ink);min-height:100vh}
+button{font:inherit;cursor:pointer}input,select,textarea{font:inherit}
+.wrap{max-width:1440px;margin:0 auto;padding:26px 22px 48px}
+header.top{display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.eyebrow{font-size:12px;letter-spacing:.22em;font-weight:800;color:var(--accent);text-transform:uppercase}
+h1{margin:4px 0 4px;font-size:clamp(28px,4vw,42px);letter-spacing:-.02em;line-height:1.1}
+.sub{color:var(--muted);margin:0;font-size:15px}
+.top-actions{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.btn{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:10px 16px;font-weight:700;display:inline-flex;gap:8px;align-items:center;box-shadow:0 2px 10px rgba(28,33,56,.06);transition:.15s}
+.btn:hover{transform:translateY(-1px);box-shadow:var(--shadow)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.ghost{background:transparent;box-shadow:none;color:var(--muted)}
+.btn svg{width:17px;height:17px;flex:none}
+.panel{background:rgba(255,255,255,.82);backdrop-filter:blur(8px);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow)}
+.toolbar{margin-top:22px;padding:16px 18px;display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.progress-box{flex:1 1 260px;min-width:220px}
+.progress-label{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);font-weight:700;margin-bottom:8px}
+.progress-label b{color:var(--ink);font-size:15px}
+.bar{height:12px;background:#e4e7f4;border-radius:999px;overflow:hidden}
+.bar>i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--accent),#ff8a5c);transition:width .5s cubic-bezier(.2,.8,.2,1)}
+.field{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:999px;padding:0 14px;min-height:42px}
+.field svg{width:16px;height:16px;color:var(--muted);flex:none}
+.field input,.field select{border:0;outline:0;background:transparent;color:var(--ink);min-width:0}
+.field input{width:170px}.field select{max-width:150px}
+.board{margin-top:20px;display:grid;grid-template-columns:repeat(4,minmax(240px,1fr));gap:16px;align-items:start}
+.col{border-radius:20px;padding:14px;min-height:300px;border:1px solid transparent;transition:.15s}
+.col[data-col="todo"]{background:#e8eaf6}.col[data-col="doing"]{background:#fff1e2}.col[data-col="review"]{background:#f3e8ff}.col[data-col="done"]{background:#e2f4e8}
+.col.dragover{outline:2px dashed var(--accent);outline-offset:-6px;filter:brightness(1.03)}
+.col-head{display:flex;align-items:center;gap:9px;padding:2px 4px 12px}
+.dot{width:11px;height:11px;border-radius:50%;flex:none}
+.col-head h2{font-size:16px;margin:0}
+.count{background:rgba(255,255,255,.85);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:800;color:var(--muted)}
+.col-head .add{margin-left:auto;border:0;background:rgba(255,255,255,.85);width:30px;height:30px;border-radius:50%;font-size:19px;line-height:1;color:var(--ink)}
+.cards{display:flex;flex-direction:column;gap:12px;min-height:60px}
+.card{background:var(--card);border-radius:var(--radius);padding:14px 14px 12px;box-shadow:0 4px 16px rgba(28,33,56,.08);border:1px solid rgba(28,33,56,.05);cursor:grab;transition:.15s}
+.card:hover{transform:translateY(-2px);box-shadow:0 12px 26px rgba(28,33,56,.14)}
+.card.dragging{opacity:.45;transform:rotate(2deg)}
+.card h3{margin:0 0 6px;font-size:15.5px;line-height:1.35}
+.card p{margin:0;color:var(--muted);font-size:13px;line-height:1.55;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tags{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:9px}
+.tag{font-size:11.5px;font-weight:800;padding:3px 9px;border-radius:999px;background:color-mix(in srgb,var(--accent) 13%,#fff);color:var(--accent)}
+.tag.alt{background:#ffe9dd;color:#c2541f}.tag.alt2{background:#dff2e6;color:#1d7a45}
+.meta{display:flex;align-items:center;gap:10px;margin-top:11px;font-size:12.5px;color:var(--muted);flex-wrap:wrap}
+.avatar{width:26px;height:26px;border-radius:50%;display:inline-grid;place-items:center;color:#fff;font-size:12px;font-weight:800;flex:none}
+.pri{font-weight:800;padding:2px 8px;border-radius:999px;font-size:11.5px}
+.pri.high{background:#ffe1e1;color:#b4232a}.pri.mid{background:#fff0cf;color:#96660a}.pri.low{background:#e6ebff;color:#4256b8}
+.due.overdue{color:#b4232a;font-weight:800}.due.today{color:#c2541f;font-weight:800}
+.card-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:11px;padding-top:10px;border-top:1px dashed var(--line)}
+.mini{white-space:nowrap;border:1px solid var(--line);background:#fbfbfe;border-radius:999px;padding:5px 11px;font-size:12.5px;font-weight:700;color:var(--muted)}
+.mini:hover{color:var(--accent);border-color:var(--accent)}
+.mini.danger:hover{color:#b4232a;border-color:#b4232a}
+.empty{border:2px dashed rgba(28,33,56,.16);border-radius:var(--radius);padding:26px 14px;text-align:center;color:var(--muted);font-size:13.5px;line-height:1.6;background:rgba(255,255,255,.45)}
+.empty svg{width:34px;height:34px;opacity:.5;display:block;margin:0 auto 8px}
+.banner{display:none;margin-top:18px;padding:13px 16px;border-radius:14px;background:#ffe9e9;color:#8c1d24;border:1px solid #f5c2c2;font-weight:700}
+.banner.show{display:block}
+.skeleton{margin-top:20px;display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.skel{height:280px;border-radius:20px;background:linear-gradient(100deg,#e3e6f2 40%,#f4f5fb 50%,#e3e6f2 60%);background-size:200% 100%;animation:sh 1.2s infinite}
+@keyframes sh{to{background-position:-200% 0}}
+dialog{border:0;border-radius:22px;padding:0;width:min(520px,calc(100vw - 32px));box-shadow:0 30px 80px rgba(0,0,0,.28)}
+dialog::backdrop{background:rgba(20,22,40,.45);backdrop-filter:blur(3px)}
+.dlg{padding:24px}.dlg h2{margin:0 0 4px;font-size:21px}.dlg .hint{color:var(--muted);font-size:13.5px;margin:0 0 16px}
+.form{display:grid;gap:13px}.form label{font-size:13px;font-weight:800;color:var(--muted);display:grid;gap:6px}
+.form input,.form select,.form textarea{border:1px solid var(--line);border-radius:12px;padding:11px 13px;outline:0;background:#fff;color:var(--ink);font-weight:400}
+.form input:focus,.form select:focus,.form textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:13px}
+.dlg-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
+.swatches{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.swatch{width:36px;height:36px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px var(--line);padding:0}
+.swatch.sel{box-shadow:0 0 0 3px var(--ink)}
+.toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);background:#1c2138;color:#fff;padding:12px 20px;border-radius:999px;font-weight:700;box-shadow:0 16px 40px rgba(0,0,0,.3);transition:.3s;z-index:50;max-width:calc(100vw - 32px);text-align:center}
+.toast.show{transform:translate(-50%,0)}
+.foot{margin-top:22px;color:var(--muted);font-size:13px;display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+@media(max-width:1020px){.board{grid-template-columns:repeat(2,1fr)}.skeleton{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:640px){.wrap{padding:20px 14px 40px}.board{grid-template-columns:1fr}.skeleton{grid-template-columns:1fr}.field{flex:1 1 100%}.field input{width:100%}.field select{max-width:none;width:100%}.grid2{grid-template-columns:1fr}.top-actions{margin-left:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <div class="eyebrow">Project Board</div>
+      <h1 id="spaceTitle">專案看板</h1>
+      <p class="sub" id="spaceSubtitle">把事情推過終點線 — 拖曳卡片，或用按鈕移欄。</p>
+    </div>
+    <div class="top-actions">
+      <button class="btn ghost" id="clearDemoBtn" type="button">清空示範資料</button>
+      <button class="btn" id="settingsBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2Z"/></svg>自訂</button>
+      <button class="btn primary" id="newCardBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>新增卡片</button>
+    </div>
+  </header>
+
+  <div class="banner" id="errorBanner" role="alert"></div>
+
+  <section class="panel toolbar" aria-label="進度與篩選">
+    <div class="progress-box">
+      <div class="progress-label"><span>整體進度</span><span><b id="progressPct">0%</b> · <span id="progressText">載入中</span></span></div>
+      <div class="bar"><i id="progressBar" style="width:0%"></i></div>
+    </div>
+    <label class="field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="searchInput" type="search" placeholder="搜尋卡片、負責人、標籤…"></label>
+    <label class="field"><select id="ownerFilter" aria-label="依負責人篩選"><option value="">全部負責人</option></select></label>
+    <label class="field"><select id="tagFilter" aria-label="依標籤篩選"><option value="">全部標籤</option></select></label>
+  </section>
+
+  <div class="skeleton" id="skeleton"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
+  <main class="board" id="board" hidden></main>
+
+  <div class="foot"><span id="modeHint"></span><span>小技巧：卡片可直接拖到其他欄；手機上用卡片下方的「← 移欄 / 移欄 →」。</span></div>
+</div>
+
+<dialog id="cardDialog">
+  <form method="dialog" class="dlg" id="cardForm">
+    <h2 id="cardDialogTitle">新增卡片</h2>
+    <p class="hint">標題必填，其餘之後都能再改。</p>
+    <div class="form">
+      <label>標題<input id="fTitle" required maxlength="120" placeholder="例如：完成首頁改版"></label>
+      <label>說明<textarea id="fBody" rows="3" placeholder="背景、驗收標準、連結…"></textarea></label>
+      <div class="grid2">
+        <label>欄位<select id="fStatus"><option value="todo">待處理</option><option value="doing">進行中</option><option value="review">待確認</option><option value="done">完成</option></select></label>
+        <label>優先級<select id="fPriority"><option value="high">高</option><option value="mid" selected>中</option><option value="low">低</option></select></label>
+      </div>
+      <div class="grid2">
+        <label>負責人<input id="fOwner" maxlength="30" placeholder="例如：小庭"></label>
+        <label>到期日<input id="fDue" type="date"></label>
+      </div>
+      <label>標籤（用逗號分隔）<input id="fTags" maxlength="80" placeholder="設計, 前端"></label>
+    </div>
+    <div class="dlg-actions">
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn primary" type="submit">儲存卡片</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settingsDialog">
+  <form method="dialog" class="dlg" id="settingsForm">
+    <h2>自訂這個 Space</h2>
+    <p class="hint">標題、副標題與主色會存起來，也可以請 Meowse 幫你改。</p>
+    <div class="form">
+      <label>標題<input id="sTitle" maxlength="60"></label>
+      <label>副標題<input id="sSubtitle" maxlength="120"></label>
+      <label>主色</label>
+      <div class="swatches" id="swatches"></div>
+    </div>
+    <div class="dlg-actions">
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn primary" type="submit">儲存設定</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+/* ---------- Meowse Space bridge + localStorage fallback ---------- */
+const $=s=>document.querySelector(s);
+const pending=new Map();let seq=0,mode="local",items=[],configItem=null;
+let config={title:"專案看板",subtitle:"把事情推過終點線 — 拖曳卡片，或用按鈕移欄。",accent:"#6d5cff"};
+window.addEventListener("message",e=>{const d=e.data;if(!d||d.meowse!=="space-action-result")return;const p=pending.get(d.id);if(!p)return;pending.delete(d.id);clearTimeout(p.timer);if(d.ok)p.resolve(d.result);else p.reject(new Error(d.error||"Space bridge 回傳錯誤"));});
+function bridge(action,params){return new Promise((resolve,reject)=>{const id="pb-"+(++seq)+"-"+Date.now();const wait=window.parent===window?400:2500;const timer=setTimeout(()=>{pending.delete(id);reject(new Error("bridge 逾時"));},wait);pending.set(id,{resolve,reject,timer});try{window.parent.postMessage({meowse:"space-action",id,action,params:params||{}},"*");}catch(err){clearTimeout(timer);pending.delete(id);reject(err);}});}
+const LS_KEY=location.pathname;
+function readLocal(){try{const raw=localStorage.getItem(LS_KEY);return raw?JSON.parse(raw):null;}catch(e){return null;}}
+function writeLocal(patch){try{const cur=readLocal()||{};localStorage.setItem(LS_KEY,JSON.stringify(Object.assign(cur,patch)));}catch(e){if(mode==="local")showError("本機儲存失敗："+e.message);}}
+function parseData(row){try{return row&&row.data?JSON.parse(row.data):{};}catch(e){return{};}}
+function uid(){return "id-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8);}
+async function storeAdd(fields){if(mode==="bridge"){const r=await bridge("add_item",fields);const id=(r&&(r.id||(r.row&&r.row.id)||(r.item&&r.item.id)))||uid();const row=Object.assign({id},fields);items.push(row);return row;}const row=Object.assign({id:uid()},fields);items.push(row);persistLocal();return row;}
+async function storeUpdate(id,fields){if(mode==="bridge")await bridge("update_item",Object.assign({id},fields));const it=items.find(x=>String(x.id)===String(id));if(it)Object.assign(it,fields);if(mode==="local")persistLocal();}
+async function storeDelete(id){if(mode==="bridge")await bridge("delete_item",{id});items=items.filter(x=>String(x.id)!==String(id));if(mode==="local")persistLocal();}
+function persistLocal(){writeLocal({items,config,seeded:1});}
+function showError(msg){const b=$("#errorBanner");b.textContent=msg;b.classList.add("show");}
+function clearError(){$("#errorBanner").classList.remove("show");}
+let toastTimer=null;
+function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove("show"),2600);}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function applyConfig(){document.title=config.title||"專案看板";$("#spaceTitle").textContent=config.title||"專案看板";$("#spaceSubtitle").textContent=config.subtitle||"";if(config.accent)document.documentElement.style.setProperty("--accent",config.accent);}
+async function saveConfig(){applyConfig();writeLocal({config,seeded:1});const data=JSON.stringify({title:config.title,subtitle:config.subtitle,accent:config.accent,seeded:1});try{if(configItem)await storeUpdate(configItem.id,{kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data});else configItem=await storeAdd({kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data});}catch(e){showError("設定已存在本機，但寫回 Space 失敗："+e.message);}}
+async function loadStore(seedFn){
+  const local=readLocal();
+  try{const r=await bridge("list_items",{});mode="bridge";items=(r&&r.rows)||[];}
+  catch(e){mode="local";items=(local&&local.items)||[];}
+  configItem=items.find(x=>x.kind==="config")||null;
+  if(configItem){const d=parseData(configItem);if(d.title||d.subtitle||d.accent)config=Object.assign(config,d);}
+  else if(local&&local.config)config=Object.assign(config,local.config);
+  applyConfig();
+  const hasData=items.some(x=>x.kind!=="config");
+  const seededBefore=(local&&local.seeded)||(configItem&&parseData(configItem).seeded);
+  if(!hasData&&!seededBefore){const seeds=seedFn();for(const s of seeds){try{await storeAdd(s);}catch(e){showError("建立示範資料失敗："+e.message);break;}}writeLocal({seeded:1,config});if(mode==="local")persistLocal();else if(!configItem){try{configItem=await storeAdd({kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data:JSON.stringify(Object.assign({},config,{seeded:1}))});}catch(e){}}}
+  $("#modeHint").textContent=mode==="bridge"?"資料存在 Meowse Space，Meowse 也能幫你新增或修改卡片。":"目前以本機模式運作（離線可用），資料存在這台裝置的瀏覽器。";
+}
+/* ---------- Demo data ---------- */
+function dstr(offset){const d=new Date();d.setDate(d.getDate()+offset);return d.toISOString().slice(0,10);}
+function seedData(){
+  const mk=(title,body,status,owner,priority,due,tags,sort)=>({kind:"card",title,body,status,tag:tags[0]||"",due,sort,data:JSON.stringify({owner,priority,labels:tags,demo:1})});
+  return[
+    mk("整理使用者訪談結論","把上週 6 場訪談的痛點歸類，挑出前三名做成一頁摘要給團隊看。","todo","小庭","high",dstr(2),["研究"],1),
+    mk("首頁主視覺改版","新版 hero 區與 CTA，先出桌機版，手機版跟著同一套間距系統。","doing","阿哲","high",dstr(1),["設計","前端"],2),
+    mk("結帳流程文案校對","確認錯誤訊息夠白話，不要出現工程術語；順便檢查英文版。","doing","Mia","mid",dstr(3),["文案"],3),
+    mk("API 效能盤點","列出最慢的五支 API，估算快取或索引能省多少時間。","todo","Ken","mid",dstr(5),["後端"],4),
+    mk("新版定價頁確認","等老闆確認年繳折扣後再上線，價格表已排好版。","review","小庭","high",dstr(0),["產品"],5),
+    mk("週報範本更新","把本週數字與下週重點放進新範本，之後每週五直接填。","review","Mia","low",dstr(4),["營運"],6),
+    mk("登入頁錯誤訊息修正","密碼錯誤時給明確提示，已通過測試並上線。","done","阿哲","mid",dstr(-1),["前端"],7),
+    mk("會議室預約表整理","清掉過期預約，補上投影設備說明。","done","Ken","low",dstr(-2),["營運"],8)
+  ];
+}
+/* ---------- Board ---------- */
+const COLS=[{key:"todo",name:"待處理",color:"#6d5cff"},{key:"doing",name:"進行中",color:"#ff8a5c"},{key:"review",name:"待確認",color:"#a259e6"},{key:"done",name:"完成",color:"#2ea36b"}];
+const PRI={high:"高優先",mid:"中優先",low:"低優先"};
+const AV_COLORS=["#6d5cff","#ff8a5c","#2ea36b","#e05299","#2f7fd0","#b7791f"];
+let editingId=null;
+function cards(){return items.filter(x=>x.kind==="card");}
+function cardData(c){return parseData(c);}
+function dueLabel(due){if(!due)return"";const today=dstr(0);const diff=Math.round((new Date(due)-new Date(today))/86400000);if(diff<0)return{cls:"overdue",text:"逾期 "+(-diff)+" 天"};if(diff===0)return{cls:"today",text:"今天到期"};if(diff===1)return{cls:"today",text:"明天到期"};return{cls:"",text:due.slice(5).replace("-","/")+" 到期"};}
+function matches(c){const q=$("#searchInput").value.trim().toLowerCase();const owner=$("#ownerFilter").value;const tag=$("#tagFilter").value;const d=cardData(c);if(owner&&d.owner!==owner)return false;if(tag&&!(d.labels||[]).includes(tag)&&c.tag!==tag)return false;if(!q)return true;return[c.title,c.body,d.owner,(d.labels||[]).join(" ")].join(" ").toLowerCase().includes(q);}
+function refreshFilters(){const owners=[...new Set(cards().map(c=>cardData(c).owner).filter(Boolean))].sort();const tags=[...new Set(cards().flatMap(c=>cardData(c).labels||[]))].sort();const of=$("#ownerFilter"),tf=$("#tagFilter");const ov=of.value,tv=tf.value;of.innerHTML='<option value="">全部負責人</option>'+owners.map(o=>'<option'+(o===ov?" selected":"")+'>'+esc(o)+"</option>").join("");tf.innerHTML='<option value="">全部標籤</option>'+tags.map(t=>'<option'+(t===tv?" selected":"")+'>'+esc(t)+"</option>").join("");}
+function render(){
+  refreshFilters();
+  const all=cards();const done=all.filter(c=>c.status==="done").length;
+  const pct=all.length?Math.round(done/all.length*100):0;
+  $("#progressBar").style.width=pct+"%";$("#progressPct").textContent=pct+"%";
+  $("#progressText").textContent=all.length?("已完成 "+done+" / "+all.length+" 張卡片"):"還沒有卡片，從新增第一張開始";
+  const board=$("#board");board.innerHTML="";
+  COLS.forEach((col,ci)=>{
+    const list=all.filter(c=>c.status===col.key&&matches(c)).sort((a,b)=>(a.sort||0)-(b.sort||0));
+    const sec=document.createElement("section");sec.className="col";sec.dataset.col=col.key;
+    sec.innerHTML='<div class="col-head"><span class="dot" style="background:'+col.color+'"></span><h2>'+col.name+'</h2><span class="count">'+list.length+'</span><button class="add" type="button" aria-label="在'+col.name+'新增卡片">+</button></div>';
+    sec.querySelector(".add").addEventListener("click",()=>openCardDialog(null,col.key));
+    const box=document.createElement("div");box.className="cards";
+    if(!list.length){box.innerHTML='<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18"/></svg>這一欄目前是空的。<br>把卡片拖過來，或點右上角 + 新增。</div>';}
+    list.forEach(c=>{
+      const d=cardData(c);const due=dueLabel(c.due);
+      const el=document.createElement("article");el.className="card";el.draggable=true;el.dataset.id=c.id;
+      const labels=(d.labels&&d.labels.length?d.labels:(c.tag?[c.tag]:[]));
+      el.innerHTML=(labels.length?'<div class="tags">'+labels.map((t,i)=>'<span class="tag'+(i===1?" alt":i===2?" alt2":"")+'">'+esc(t)+"</span>").join("")+"</div>":"")
+        +"<h3>"+esc(c.title)+"</h3>"+(c.body?"<p>"+esc(c.body)+"</p>":"")
+        +'<div class="meta">'+(d.owner?'<span class="avatar" style="background:'+AV_COLORS[[...d.owner].reduce((a,ch)=>a+ch.charCodeAt(0),0)%AV_COLORS.length]+'">'+esc(d.owner.slice(0,1))+"</span><span>"+esc(d.owner)+"</span>":"")
+        +'<span class="pri '+(d.priority||"mid")+'">'+(PRI[d.priority]||PRI.mid)+"</span>"
+        +(due?'<span class="due '+due.cls+'">'+due.text+"</span>":"")+"</div>"
+        +'<div class="card-actions">'
+        +(ci>0?'<button class="mini" data-act="left" type="button">← '+COLS[ci-1].name+"</button>":"")
+        +(ci<COLS.length-1?'<button class="mini" data-act="right" type="button">'+COLS[ci+1].name+" →</button>":"")
+        +'<button class="mini" data-act="edit" type="button">編輯</button><button class="mini danger" data-act="del" type="button">刪除</button></div>';
+      el.addEventListener("dragstart",e=>{el.classList.add("dragging");e.dataTransfer.setData("text/plain",String(c.id));e.dataTransfer.effectAllowed="move";});
+      el.addEventListener("dragend",()=>el.classList.remove("dragging"));
+      el.querySelectorAll("[data-act]").forEach(btn=>btn.addEventListener("click",async()=>{
+        const act=btn.dataset.act;clearError();
+        try{
+          if(act==="edit")openCardDialog(c);
+          else if(act==="del"){if(confirm("刪除卡片「"+c.title+"」？")){await storeDelete(c.id);toast("卡片已刪除");render();}}
+          else{const target=COLS[ci+(act==="left"?-1:1)];await moveCard(c,target.key);}
+        }catch(e){showError("操作失敗："+e.message);}
+      }));
+      box.appendChild(el);
+    });
+    sec.appendChild(box);
+    sec.addEventListener("dragover",e=>{e.preventDefault();sec.classList.add("dragover");});
+    sec.addEventListener("dragleave",()=>sec.classList.remove("dragover"));
+    sec.addEventListener("drop",async e=>{e.preventDefault();sec.classList.remove("dragover");const id=e.dataTransfer.getData("text/plain");const c=cards().find(x=>String(x.id)===id);if(c&&c.status!==col.key){try{await moveCard(c,col.key);}catch(err){showError("移動失敗："+err.message);}}});
+    board.appendChild(sec);
+  });
+}
+async function moveCard(c,status){await storeUpdate(c.id,{status});toast(status==="done"?"完成一張，漂亮！":"已移到「"+COLS.find(x=>x.key===status).name+"」");render();}
+/* ---------- Card dialog ---------- */
+function openCardDialog(card,presetStatus){
+  editingId=card?card.id:null;
+  $("#cardDialogTitle").textContent=card?"編輯卡片":"新增卡片";
+  const d=card?cardData(card):{};
+  $("#fTitle").value=card?card.title:"";$("#fBody").value=card?(card.body||""):"";
+  $("#fStatus").value=card?card.status:(presetStatus||"todo");
+  $("#fPriority").value=d.priority||"mid";$("#fOwner").value=d.owner||"";
+  $("#fDue").value=card?(card.due||""):"";$("#fTags").value=(d.labels||[]).join(", ");
+  $("#cardDialog").showModal();setTimeout(()=>$("#fTitle").focus(),50);
+}
+$("#cardForm").addEventListener("submit",async e=>{
+  e.preventDefault();clearError();
+  const labels=$("#fTags").value.split(/[,，]/).map(s=>s.trim()).filter(Boolean);
+  const old=editingId?cards().find(c=>String(c.id)===String(editingId)):null;
+  const data=Object.assign({},old?cardData(old):{},{owner:$("#fOwner").value.trim(),priority:$("#fPriority").value,labels});
+  if(!old)delete data.demo;
+  const fields={kind:"card",title:$("#fTitle").value.trim(),body:$("#fBody").value.trim(),status:$("#fStatus").value,tag:labels[0]||"",due:$("#fDue").value,sort:old?(old.sort||0):Date.now()%1000000,data:JSON.stringify(data)};
+  try{
+    if(old){await storeUpdate(old.id,fields);toast("卡片已更新");}
+    else{await storeAdd(fields);toast("卡片已新增");}
+    $("#cardDialog").close();render();
+  }catch(err){showError("儲存失敗："+err.message);}
+});
+$("#newCardBtn").addEventListener("click",()=>openCardDialog(null));
+["searchInput","ownerFilter","tagFilter"].forEach(id=>$("#"+id).addEventListener("input",render));
+/* ---------- Settings / clear demo ---------- */
+const SWATCHES=["#6d5cff","#2f7fd0","#2ea36b","#e05299","#ff8a5c","#b7791f","#334155"];
+let pickedAccent=config.accent;
+function renderSwatches(){$("#swatches").innerHTML=SWATCHES.map(c=>'<button type="button" class="swatch'+(c===pickedAccent?" sel":"")+'" data-color="'+c+'" style="background:'+c+'" aria-label="主色 '+c+'"></button>').join("")+'<input type="color" id="accentPicker" value="'+esc(pickedAccent)+'" aria-label="自選主色" style="width:44px;height:36px;border:0;background:none;cursor:pointer">';
+  document.querySelectorAll(".swatch").forEach(b=>b.addEventListener("click",()=>{pickedAccent=b.dataset.color;renderSwatches();}));
+  $("#accentPicker").addEventListener("input",e=>{pickedAccent=e.target.value;document.querySelectorAll(".swatch").forEach(b=>b.classList.toggle("sel",b.dataset.color===pickedAccent));});}
+$("#settingsBtn").addEventListener("click",()=>{$("#sTitle").value=config.title;$("#sSubtitle").value=config.subtitle;pickedAccent=config.accent;renderSwatches();$("#settingsDialog").showModal();});
+$("#settingsForm").addEventListener("submit",async e=>{e.preventDefault();config={title:$("#sTitle").value.trim()||"專案看板",subtitle:$("#sSubtitle").value.trim(),accent:pickedAccent};await saveConfig();$("#settingsDialog").close();toast("設定已儲存");});
+document.querySelectorAll("[data-close]").forEach(b=>b.addEventListener("click",()=>b.closest("dialog").close()));
+$("#clearDemoBtn").addEventListener("click",async()=>{
+  const demos=items.filter(x=>x.kind!=="config"&&parseData(x).demo);
+  if(!demos.length){toast("目前沒有示範資料");return;}
+  if(!confirm("清空 "+demos.length+" 張示範卡片？你自己新增的卡片會保留。"))return;
+  clearError();
+  try{
+    if(mode==="bridge"){try{await bridge("clear_demo",{});items=items.filter(x=>x.kind==="config"||!parseData(x).demo);}catch(e){for(const d of demos)await storeDelete(d.id);}}
+    else{items=items.filter(x=>x.kind==="config"||!parseData(x).demo);persistLocal();}
+    writeLocal({seeded:1,config});toast("示範資料已清空，換你上場");render();
+  }catch(e){showError("清空失敗："+e.message);}
+});
+/* ---------- Boot ---------- */
+(async()=>{try{await loadStore(seedData);}catch(e){showError("載入失敗："+e.message);}finally{$("#skeleton").hidden=true;$("#board").hidden=false;render();}})();
+</script>
+</body>
+</html>

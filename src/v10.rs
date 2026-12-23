@@ -1357,7 +1357,7 @@ fn decode_chunked_bytes(data: &[u8]) -> Vec<u8> {
 /// asset 依本平台檔名挑；SHA256SUMS.txt 一併找（校驗用，找不到誠實標示）。
 pub fn check_update(settings: &UpdateSettings, current: &str) -> Result<Value, String> {
     if !settings.enabled {
-        return Err("版本檢查已關閉（Settings > General 可開啟）".into());
+        return Err("版本檢查已關閉（設定＞一般 可開啟）".into());
     }
     let url = format!("{}/repos/{}/releases/latest", settings.api_base, settings.repo);
     let (_status, body) = http_get_bytes(&url)?;

@@ -740,7 +740,7 @@ pub fn headline(inputs: &StatusInputs) -> Value {
     if inputs.update_available {
         return json!({"kind": "update",
             "label": format!("有新版本 v{}", inputs.update_latest),
-            "detail": "到 Settings > General 查看更新",
+            "detail": "到 設定＞一般 查看更新",
             "tab": "activity", "level": "info"});
     }
     if inputs.subagents_running > 0 {

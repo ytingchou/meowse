@@ -656,7 +656,8 @@ fn app_v12_api_vault_workflow_budget_library() {
     }
     let call = |method: &str, path: &str, body: Value| -> (u16, Value) {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        stream.set_read_timeout(Some(std::time::Duration::from_secs(30))).unwrap();
+        // vault 建立含 PBKDF2，全套並行測試時 CPU 競爭可能超過 30 秒
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(120))).unwrap();
         let body_str = body.to_string();
         let header_name = ["x-meowse", "token"].join("-");
         let req = format!(

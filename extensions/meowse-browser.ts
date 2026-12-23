@@ -1,5 +1,5 @@
 /**
- * Meowse extension version: 0.19.1
+ * Meowse extension version: 0.20.0
  * meowse-browser.ts -- Pi extension: local browser automation via Meowse.
  *
  * Registers browser_* tools that drive the user's own Chrome/Edge through

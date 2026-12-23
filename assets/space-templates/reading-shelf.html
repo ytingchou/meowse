@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>閱讀書架</title>
+<style>
+:root{--accent:#b45309;--bg:#f7f0e3;--ink:#33261a;--muted:#8a7660;--line:#e6d9c2;--card:#fffdf7;--wood:#8a5a3b;--wood-dark:#6f4527;--shadow:0 14px 34px rgba(100,65,25,.15)}
+*{box-sizing:border-box}[hidden]{display:none!important}html,body{margin:0;padding:0}
+body{font-family:"PingFang TC","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;background:radial-gradient(860px 420px at 100% -10%,color-mix(in srgb,var(--accent) 18%,transparent),transparent 58%),var(--bg);color:var(--ink);min-height:100vh}
+button{font:inherit;cursor:pointer}input,select,textarea{font:inherit}
+.wrap{max-width:1180px;margin:0 auto;padding:28px 22px 56px}
+header.top{display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.eyebrow{font-size:12px;letter-spacing:.24em;font-weight:800;color:var(--accent)}
+h1{margin:4px 0;font-family:"Noto Serif TC","Songti TC",serif;font-size:clamp(28px,4.5vw,44px)}
+.sub{color:var(--muted);margin:0}
+.top-actions{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:10px 16px;font-weight:700;display:inline-flex;gap:8px;align-items:center;transition:.15s}
+.btn:hover{transform:translateY(-1px);box-shadow:var(--shadow)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.ghost{background:transparent;box-shadow:none;color:var(--muted)}
+.btn svg{width:17px;height:17px}
+.banner{display:none;margin-top:18px;padding:13px 16px;border-radius:14px;background:#ffe9e9;color:#8c1d24;border:1px solid #f5c2c2;font-weight:700}
+.banner.show{display:block}
+.stats{margin-top:22px;display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);padding:18px 20px}
+.stat .n{font-size:34px;font-weight:800;line-height:1.05;font-family:"Noto Serif TC","Songti TC",serif}
+.stat .l{color:var(--muted);font-size:13px;font-weight:700;margin-top:4px}
+.stat .bar{height:9px;background:#efe3cc;border-radius:999px;overflow:hidden;margin-top:11px}
+.stat .bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#e8a13a);border-radius:999px;transition:width .5s}
+.toolbar{margin-top:20px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tabs{display:flex;gap:6px;background:#efe4cf;border-radius:999px;padding:5px;flex-wrap:wrap}
+.tab{border:0;background:transparent;border-radius:999px;padding:8px 17px;font-weight:800;color:var(--muted);transition:.15s}
+.tab.sel{background:var(--card);color:var(--ink);box-shadow:0 3px 10px rgba(100,65,25,.16)}
+.field{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:0 14px;min-height:42px;margin-left:auto}
+.field svg{width:16px;height:16px;color:var(--muted);flex:none}
+.field input{border:0;outline:0;background:transparent;color:var(--ink);width:180px;min-width:0}
+.shelf{margin-top:24px;background:linear-gradient(180deg,#fdf8ec,#f8efdb);border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow);padding:26px 26px 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:22px}
+.book{display:flex;gap:16px;align-items:flex-start}
+.cover{width:96px;height:136px;flex:none;border-radius:6px 12px 12px 6px;position:relative;color:#fff;padding:13px 11px 11px 16px;display:flex;flex-direction:column;box-shadow:6px 8px 18px rgba(60,38,15,.28),inset 4px 0 8px rgba(0,0,0,.22);transition:.18s;overflow:hidden}
+.book:hover .cover{transform:translateY(-4px) rotate(-1deg)}
+.cover::before{content:"";position:absolute;left:7px;top:0;bottom:0;width:2px;background:rgba(255,255,255,.35)}
+.cover::after{content:"";position:absolute;right:-24px;top:-24px;width:66px;height:66px;border-radius:50%;background:rgba(255,255,255,.16)}
+.cover .ct{font-family:"Noto Serif TC","Songti TC",serif;font-weight:800;font-size:15.5px;line-height:1.45;position:relative;z-index:1;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.cover .ca{margin-top:auto;font-size:11.5px;opacity:.92;position:relative;z-index:1;line-height:1.4}
+.book-main{flex:1;min-width:0;padding-top:2px}
+.book-main h3{margin:0 0 3px;font-size:16.5px;line-height:1.4}
+.book-main .author{color:var(--muted);font-size:13px;margin:0}
+.status-tag{display:inline-block;font-size:11.5px;font-weight:800;border-radius:999px;padding:3px 10px;margin-top:9px}
+.status-tag.want{background:#e8eefc;color:#3457c9}
+.status-tag.reading{background:#fef0dd;color:#b54708}
+.status-tag.done{background:#dcf2e7;color:#12805c}
+.stars{display:flex;gap:2px;margin-top:9px}
+.star{border:0;background:none;padding:1px;cursor:pointer;color:#ddd0b4}
+.star svg{width:19px;height:19px;display:block}
+.star.on{color:#e8a13a}
+.star:hover{transform:scale(1.18)}
+.progress-row{display:flex;align-items:center;gap:9px;margin-top:11px}
+.progress-row .bar{flex:1;height:9px;background:#efe3cc;border-radius:999px;overflow:hidden}
+.progress-row .bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#e8a13a);border-radius:999px;transition:width .4s}
+.progress-row .pct{font-size:12.5px;font-weight:800;color:var(--muted);min-width:38px;text-align:right}
+.pages{font-size:12.5px;color:var(--muted);margin-top:6px}
+.note{font-size:13px;color:var(--muted);line-height:1.6;margin:9px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.book-actions{display:flex;gap:7px;margin-top:12px;flex-wrap:wrap}
+.mini{border:1px solid var(--line);background:#fffaf0;border-radius:999px;padding:6px 13px;font-size:12.5px;font-weight:700;color:var(--muted)}
+.mini:hover{color:var(--accent);border-color:var(--accent)}
+.mini.danger:hover{color:#b4232a;border-color:#b4232a}
+.plank{height:16px;margin:24px -26px 0;background:linear-gradient(180deg,#a06a42,var(--wood) 45%,var(--wood-dark));border-radius:0 0 24px 24px;box-shadow:0 10px 18px rgba(80,50,20,.25)}
+.empty{padding:44px 20px 30px;text-align:center;color:var(--muted);line-height:1.7}
+.empty svg{width:52px;height:52px;opacity:.45;display:block;margin:0 auto 10px}
+.skeleton{height:420px;border-radius:22px;background:linear-gradient(100deg,#ecdfc6 40%,#f8efdb 50%,#ecdfc6 60%);background-size:200% 100%;animation:sh 1.2s infinite;margin-top:22px}
+@keyframes sh{to{background-position:-200% 0}}
+dialog{border:0;border-radius:22px;padding:0;width:min(540px,calc(100vw - 32px));box-shadow:0 30px 80px rgba(0,0,0,.28)}
+dialog::backdrop{background:rgba(55,38,18,.45);backdrop-filter:blur(3px)}
+.dlg{padding:24px}.dlg h2{margin:0 0 4px;font-size:21px}.dlg .hint{color:var(--muted);font-size:13.5px;margin:0 0 16px;line-height:1.6}
+.form{display:grid;gap:13px}.form label{font-size:13px;font-weight:800;color:var(--muted);display:grid;gap:6px}
+.form input,.form select,.form textarea{border:1px solid var(--line);border-radius:12px;padding:11px 13px;outline:0;background:#fff;color:var(--ink);font-weight:400}
+.form input:focus,.form select:focus,.form textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:13px}
+.range-row{display:flex;gap:12px;align-items:center}
+.range-row input[type=range]{flex:1;accent-color:var(--accent)}
+.range-row b{min-width:44px;text-align:right}
+.dlg-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
+.swatches{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.swatch{width:36px;height:36px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px var(--line);padding:0}
+.swatch.sel{box-shadow:0 0 0 3px var(--ink)}
+.cover-pick{display:flex;gap:9px;flex-wrap:wrap}
+.cover-opt{width:42px;height:60px;border-radius:4px 8px 8px 4px;border:3px solid transparent;padding:0;box-shadow:3px 4px 10px rgba(60,38,15,.25)}
+.cover-opt.sel{border-color:var(--ink)}
+.toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);background:#33261a;color:#fff;padding:12px 20px;border-radius:999px;font-weight:700;box-shadow:0 16px 40px rgba(0,0,0,.3);transition:.3s;z-index:50;max-width:calc(100vw - 32px);text-align:center}
+.toast.show{transform:translate(-50%,0)}
+.foot{margin-top:22px;color:var(--muted);font-size:13px;line-height:1.7}
+@media(max-width:820px){.stats{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:640px){.wrap{padding:20px 14px 40px}.grid2{grid-template-columns:1fr}.top-actions{margin-left:0}.field{margin-left:0;flex:1 1 100%}.field input{width:100%}.shelf{padding:20px 16px 8px}.plank{margin:20px -16px 0}.cover{width:80px;height:120px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <div class="eyebrow">READING SHELF</div>
+      <h1 id="spaceTitle">閱讀書架</h1>
+      <p class="sub" id="spaceSubtitle">想讀的、正在讀的、讀完的，都在這面牆上。</p>
+    </div>
+    <div class="top-actions">
+      <button class="btn ghost" id="clearDemoBtn" type="button">清空示範資料</button>
+      <button class="btn" id="settingsBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2Z"/></svg>自訂</button>
+      <button class="btn primary" id="newBookBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>新增書</button>
+    </div>
+  </header>
+
+  <div class="banner" id="errorBanner" role="alert"></div>
+  <div class="skeleton" id="skeleton"></div>
+
+  <div id="main" hidden>
+    <section class="stats" id="stats"></section>
+
+    <div class="toolbar">
+      <div class="tabs" id="statusTabs" role="tablist">
+        <button class="tab sel" data-status="all" type="button">全部</button>
+        <button class="tab" data-status="want" type="button">想讀</button>
+        <button class="tab" data-status="reading" type="button">閱讀中</button>
+        <button class="tab" data-status="done" type="button">讀完</button>
+      </div>
+      <label class="field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="searchInput" type="search" placeholder="搜尋書名、作者…"></label>
+    </div>
+
+    <section class="shelf">
+      <div class="grid" id="bookGrid"></div>
+      <div id="emptyBox"></div>
+      <div class="plank"></div>
+    </section>
+  </div>
+  <div class="foot" id="modeHint"></div>
+</div>
+
+<dialog id="bookDialog">
+  <form method="dialog" class="dlg" id="bookForm">
+    <h2 id="bookDialogTitle">新增書</h2>
+    <p class="hint">先放上書架就好，進度與評分之後慢慢補。</p>
+    <div class="form">
+      <label>書名<input id="fTitle" required maxlength="80" placeholder="例如：原子習慣"></label>
+      <div class="grid2">
+        <label>作者<input id="fAuthor" maxlength="50" placeholder="作者姓名"></label>
+        <label>狀態<select id="fStatus"><option value="want">想讀</option><option value="reading">閱讀中</option><option value="done">讀完</option></select></label>
+      </div>
+      <div class="grid2">
+        <label>總頁數<input id="fPages" type="number" min="0" max="100000" placeholder="320"></label>
+        <label>讀到第幾頁<input id="fCurrent" type="number" min="0" max="100000" placeholder="0"></label>
+      </div>
+      <label>閱讀進度</label>
+      <div class="range-row"><input type="range" id="fProgress" min="0" max="100" value="0"><b id="fProgressLabel">0%</b></div>
+      <label>封面顏色</label>
+      <div class="cover-pick" id="coverPick"></div>
+      <label>一句話筆記<textarea id="fNote" rows="2" maxlength="200" placeholder="為什麼想讀 / 讀完最有感的一句"></textarea></label>
+    </div>
+    <div class="dlg-actions">
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn primary" type="submit">放上書架</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settingsDialog">
+  <form method="dialog" class="dlg" id="settingsForm">
+    <h2>自訂這個 Space</h2>
+    <p class="hint">標題、副標題與主色會存起來，也可以請 Meowse 幫你改。</p>
+    <div class="form">
+      <label>標題<input id="sTitle" maxlength="60"></label>
+      <label>副標題<input id="sSubtitle" maxlength="120"></label>
+      <label>主色</label>
+      <div class="swatches" id="swatches"></div>
+    </div>
+    <div class="dlg-actions">
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn primary" type="submit">儲存設定</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+/* ---------- Meowse Space bridge + localStorage fallback ---------- */
+const $=s=>document.querySelector(s);
+const pending=new Map();let seq=0,mode="local",items=[],configItem=null;
+let config={title:"閱讀書架",subtitle:"想讀的、正在讀的、讀完的，都在這面牆上。",accent:"#b45309"};
+window.addEventListener("message",e=>{const d=e.data;if(!d||d.meowse!=="space-action-result")return;const p=pending.get(d.id);if(!p)return;pending.delete(d.id);clearTimeout(p.timer);if(d.ok)p.resolve(d.result);else p.reject(new Error(d.error||"Space bridge 回傳錯誤"));});
+function bridge(action,params){return new Promise((resolve,reject)=>{const id="rs-"+(++seq)+"-"+Date.now();const wait=window.parent===window?400:2500;const timer=setTimeout(()=>{pending.delete(id);reject(new Error("bridge 逾時"));},wait);pending.set(id,{resolve,reject,timer});try{window.parent.postMessage({meowse:"space-action",id,action,params:params||{}},"*");}catch(err){clearTimeout(timer);pending.delete(id);reject(err);}});}
+const LS_KEY=location.pathname;
+function readLocal(){try{const raw=localStorage.getItem(LS_KEY);return raw?JSON.parse(raw):null;}catch(e){return null;}}
+function writeLocal(patch){try{const cur=readLocal()||{};localStorage.setItem(LS_KEY,JSON.stringify(Object.assign(cur,patch)));}catch(e){if(mode==="local")showError("本機儲存失敗："+e.message);}}
+function parseData(row){try{return row&&row.data?JSON.parse(row.data):{};}catch(e){return{};}}
+function uid(){return "id-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8);}
+async function storeAdd(fields){if(mode==="bridge"){const r=await bridge("add_item",fields);const id=(r&&(r.id||(r.row&&r.row.id)||(r.item&&r.item.id)))||uid();const row=Object.assign({id},fields);items.push(row);return row;}const row=Object.assign({id:uid()},fields);items.push(row);persistLocal();return row;}
+async function storeUpdate(id,fields){if(mode==="bridge")await bridge("update_item",Object.assign({id},fields));const it=items.find(x=>String(x.id)===String(id));if(it)Object.assign(it,fields);if(mode==="local")persistLocal();}
+async function storeDelete(id){if(mode==="bridge")await bridge("delete_item",{id});items=items.filter(x=>String(x.id)!==String(id));if(mode==="local")persistLocal();}
+function persistLocal(){writeLocal({items,config,seeded:1});}
+function showError(msg){const b=$("#errorBanner");b.textContent=msg;b.classList.add("show");}
+function clearError(){$("#errorBanner").classList.remove("show");}
+let toastTimer=null;
+function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove("show"),2600);}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function applyConfig(){document.title=config.title||"閱讀書架";$("#spaceTitle").textContent=config.title||"閱讀書架";$("#spaceSubtitle").textContent=config.subtitle||"";if(config.accent)document.documentElement.style.setProperty("--accent",config.accent);}
+async function saveConfig(){applyConfig();writeLocal({config,seeded:1});const data=JSON.stringify({title:config.title,subtitle:config.subtitle,accent:config.accent,seeded:1});try{if(configItem)await storeUpdate(configItem.id,{kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data});else configItem=await storeAdd({kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data});}catch(e){showError("設定已存在本機，但寫回 Space 失敗："+e.message);}}
+async function loadStore(seedFn){
+  const local=readLocal();
+  try{const r=await bridge("list_items",{});mode="bridge";items=(r&&r.rows)||[];}
+  catch(e){mode="local";items=(local&&local.items)||[];}
+  configItem=items.find(x=>x.kind==="config")||null;
+  if(configItem){const d=parseData(configItem);if(d.title||d.subtitle||d.accent)config=Object.assign(config,d);}
+  else if(local&&local.config)config=Object.assign(config,local.config);
+  applyConfig();
+  const hasData=items.some(x=>x.kind!=="config");
+  const seededBefore=(local&&local.seeded)||(configItem&&parseData(configItem).seeded);
+  if(!hasData&&!seededBefore){for(const s of seedFn()){try{await storeAdd(s);}catch(e){showError("建立示範資料失敗："+e.message);break;}}writeLocal({seeded:1,config});if(mode==="local")persistLocal();else if(!configItem){try{configItem=await storeAdd({kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data:JSON.stringify(Object.assign({},config,{seeded:1}))});}catch(e){}}}
+  $("#modeHint").textContent=mode==="bridge"?"資料存在 Meowse Space，可以請 Meowse 幫你把想讀的書放上書架。":"目前以本機模式運作（離線可用），資料存在這台裝置的瀏覽器。";
+}
+/* ---------- Demo data ---------- */
+const COVER_COLORS=["#7c3aed","#0f766e","#b45309","#be185d","#1d4ed8","#15803d","#334155","#c2410c"];
+function seedData(){
+  const mk=(title,author,status,progress,pages,current,rating,color,note,sort)=>({kind:"book",title,body:note,status,tag:"",due:"",sort,data:JSON.stringify({author,progress,pages,current,rating,color,note,demo:1})});
+  return[
+    mk("原子習慣","詹姆斯・克利爾","reading",62,320,198,5,"#0f766e","環境設計比意志力可靠：讓好習慣顯而易見。",1),
+    mk("深度工作","卡爾・紐波特","reading",34,352,120,4,"#1d4ed8","專注是一種需要排進行事曆的資產。",2),
+    mk("被討厭的勇氣","岸見一郎、古賀史健","done",100,352,352,5,"#be185d","課題分離：別人的評價不是我的功課。",3),
+    mk("人類大歷史","哈拉瑞","done",100,544,544,4,"#b45309","故事讓陌生人能大規模合作。",4),
+    mk("窮查理的普通常識","查理・蒙格","want",0,496,0,0,"#334155","想看多元思維模型怎麼用在決策上。",5),
+    mk("小王子","聖修伯里","want",0,128,0,0,"#7c3aed","重讀一次，看看現在的自己讀到什麼。",6)
+  ];
+}
+/* ---------- Books ---------- */
+const STATUS={want:"想讀",reading:"閱讀中",done:"讀完"};
+let filterStatus="all",editingId=null,pickedColor=COVER_COLORS[0];
+function books(){return items.filter(x=>x.kind==="book").sort((a,b)=>(a.sort||0)-(b.sort||0));}
+function bdata(b){const d=parseData(b);return{author:d.author||"",progress:Number(d.progress)||0,pages:Number(d.pages)||0,current:Number(d.current)||0,rating:Number(d.rating)||0,color:d.color||COVER_COLORS[0],note:d.note||b.body||"",demo:d.demo};}
+function starSVG(){return '<svg viewBox="0 0 24 24" fill="currentColor"><path d="m12 2.5 2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9L12 2.5Z"/></svg>';}
+function render(){
+  const all=books();
+  const want=all.filter(b=>b.status==="want").length;
+  const reading=all.filter(b=>b.status==="reading").length;
+  const done=all.filter(b=>b.status==="done").length;
+  const pagesRead=all.reduce((s,b)=>{const d=bdata(b);return s+(d.current||Math.round(d.pages*d.progress/100));},0);
+  const avgRating=all.filter(b=>bdata(b).rating>0);
+  const avg=avgRating.length?(avgRating.reduce((s,b)=>s+bdata(b).rating,0)/avgRating.length).toFixed(1):"—";
+  $("#stats").innerHTML=
+    '<div class="stat"><div class="n">'+all.length+'</div><div class="l">書架上的書</div><div class="bar"><i style="width:'+(all.length?100:0)+'%"></i></div></div>'
+    +'<div class="stat"><div class="n">'+reading+'</div><div class="l">正在閱讀</div><div class="bar"><i style="width:'+(all.length?Math.round(reading/all.length*100):0)+'%"></i></div></div>'
+    +'<div class="stat"><div class="n">'+done+'</div><div class="l">已讀完 · 想讀 '+want+' 本</div><div class="bar"><i style="width:'+(all.length?Math.round(done/all.length*100):0)+'%"></i></div></div>'
+    +'<div class="stat"><div class="n">'+pagesRead.toLocaleString()+'</div><div class="l">累積讀過的頁數 · 平均評分 '+avg+'</div><div class="bar"><i style="width:'+Math.min(100,Math.round(pagesRead/20))+'%"></i></div></div>';
+
+  const q=$("#searchInput").value.trim().toLowerCase();
+  const list=all.filter(b=>{
+    if(filterStatus!=="all"&&b.status!==filterStatus)return false;
+    if(!q)return true;
+    const d=bdata(b);return[b.title,d.author,d.note].join(" ").toLowerCase().includes(q);
+  });
+  const grid=$("#bookGrid");grid.innerHTML="";
+  $("#emptyBox").innerHTML=list.length?""
+    :'<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>'
+      +(all.length?"這個分類目前沒有書，或搜尋不到。<br>換個分類看看，或新增一本。":"書架還空著。<br>點右上角「新增書」，把下一本想讀的放上來。")+"</div>";
+  list.forEach(b=>{
+    const d=bdata(b);
+    const el=document.createElement("article");el.className="book";
+    el.innerHTML='<div class="cover" style="background:linear-gradient(160deg,'+esc(d.color)+",color-mix(in srgb,"+esc(d.color)+' 62%,#000))"><div class="ct">'+esc(b.title)+'</div><div class="ca">'+esc(d.author||"佚名")+"</div></div>"
+      +'<div class="book-main"><h3>'+esc(b.title)+'</h3><p class="author">'+esc(d.author||"作者未填")+"</p>"
+      +'<span class="status-tag '+esc(b.status)+'">'+(STATUS[b.status]||b.status)+"</span>"
+      +'<div class="stars" role="radiogroup" aria-label="評分">'+[1,2,3,4,5].map(n=>'<button type="button" class="star'+(n<=d.rating?" on":"")+'" data-star="'+n+'" aria-label="'+n+' 顆星">'+starSVG()+"</button>").join("")+"</div>"
+      +(b.status!=="want"
+        ?'<div class="progress-row"><div class="bar"><i style="width:'+d.progress+'%"></i></div><span class="pct">'+d.progress+"%</span></div>"
+          +(d.pages?'<div class="pages">讀到第 '+d.current+" / "+d.pages+" 頁"+(b.status==="reading"&&d.pages>d.current?"，還剩 "+(d.pages-d.current)+" 頁":"")+"</div>":"")
+        :'<div class="pages">還沒開始，挑個安靜的晚上翻開第一頁。</div>')
+      +(d.note?'<p class="note">「'+esc(d.note)+"」</p>":"")
+      +'<div class="book-actions">'
+      +(b.status==="want"?'<button class="mini" data-act="start" type="button">開始閱讀</button>':"")
+      +(b.status==="reading"?'<button class="mini" data-act="plus" type="button">+10 頁</button><button class="mini" data-act="finish" type="button">讀完了</button>':"")
+      +'<button class="mini" data-act="edit" type="button">編輯</button><button class="mini danger" data-act="del" type="button">移除</button></div></div>';
+    el.querySelectorAll("[data-star]").forEach(btn=>btn.addEventListener("click",async()=>{
+      clearError();const rating=Number(btn.dataset.star);
+      try{await storeUpdate(b.id,{data:JSON.stringify(Object.assign({},d,{rating:rating===d.rating?0:rating}))});toast(rating===d.rating?"評分已清除":"評為 "+rating+" 顆星");render();}
+      catch(e){showError("評分失敗："+e.message);}
+    }));
+    el.querySelectorAll("[data-act]").forEach(btn=>btn.addEventListener("click",async()=>{
+      const act=btn.dataset.act;clearError();
+      try{
+        if(act==="edit")openBookDialog(b);
+        else if(act==="del"){if(confirm("把「"+b.title+"」從書架移除？")){await storeDelete(b.id);toast("已移除");render();}}
+        else if(act==="start"){await storeUpdate(b.id,{status:"reading"});toast("開始閱讀「"+b.title+"」");render();}
+        else if(act==="finish"){
+          const next=Object.assign({},d,{progress:100,current:d.pages||d.current});
+          await storeUpdate(b.id,{status:"done",data:JSON.stringify(next)});toast("讀完一本，給它幾顆星吧");render();
+        }else if(act==="plus"){
+          const current=d.pages?Math.min(d.pages,d.current+10):d.current+10;
+          const progress=d.pages?Math.round(current/d.pages*100):Math.min(100,d.progress+3);
+          const next=Object.assign({},d,{current,progress});
+          await storeUpdate(b.id,{status:progress>=100?"done":"reading",data:JSON.stringify(next)});
+          toast(progress>=100?"讀完了，恭喜！":"又前進 10 頁，目前 "+progress+"%");render();
+        }
+      }catch(e){showError("操作失敗："+e.message);}
+    }));
+    grid.appendChild(el);
+  });
+}
+document.querySelectorAll("#statusTabs .tab").forEach(tab=>tab.addEventListener("click",()=>{
+  filterStatus=tab.dataset.status;
+  document.querySelectorAll("#statusTabs .tab").forEach(t=>t.classList.toggle("sel",t===tab));
+  render();
+}));
+$("#searchInput").addEventListener("input",render);
+/* ---------- Book dialog ---------- */
+function renderCoverPick(){
+  $("#coverPick").innerHTML=COVER_COLORS.map(c=>'<button type="button" class="cover-opt'+(c===pickedColor?" sel":"")+'" data-color="'+c+'" style="background:linear-gradient(160deg,'+c+",color-mix(in srgb,"+c+' 62%,#000))" aria-label="封面顏色 '+c+'"></button>').join("");
+  document.querySelectorAll(".cover-opt").forEach(b=>b.addEventListener("click",()=>{pickedColor=b.dataset.color;renderCoverPick();}));
+}
+function syncProgressFromPages(){
+  const pages=Number($("#fPages").value)||0,current=Number($("#fCurrent").value)||0;
+  if(pages>0){const p=Math.min(100,Math.round(current/pages*100));$("#fProgress").value=p;$("#fProgressLabel").textContent=p+"%";}
+}
+function openBookDialog(b){
+  editingId=b?b.id:null;const d=b?bdata(b):null;
+  $("#bookDialogTitle").textContent=b?"編輯書":"新增書";
+  $("#fTitle").value=b?b.title:"";$("#fAuthor").value=d?d.author:"";
+  $("#fStatus").value=b?b.status:"want";
+  $("#fPages").value=d&&d.pages?d.pages:"";$("#fCurrent").value=d&&d.current?d.current:"";
+  $("#fProgress").value=d?d.progress:0;$("#fProgressLabel").textContent=(d?d.progress:0)+"%";
+  $("#fNote").value=d?d.note:"";
+  pickedColor=d?d.color:COVER_COLORS[books().length%COVER_COLORS.length];
+  renderCoverPick();$("#bookDialog").showModal();setTimeout(()=>$("#fTitle").focus(),50);
+}
+$("#fProgress").addEventListener("input",e=>{
+  $("#fProgressLabel").textContent=e.target.value+"%";
+  const pages=Number($("#fPages").value)||0;
+  if(pages>0)$("#fCurrent").value=Math.round(pages*Number(e.target.value)/100);
+});
+["fPages","fCurrent"].forEach(id=>$("#"+id).addEventListener("input",syncProgressFromPages));
+$("#bookForm").addEventListener("submit",async e=>{
+  e.preventDefault();clearError();
+  const title=$("#fTitle").value.trim();
+  let status=$("#fStatus").value;
+  let progress=Number($("#fProgress").value)||0;
+  const pages=Number($("#fPages").value)||0;let current=Number($("#fCurrent").value)||0;
+  if(status==="done"){progress=100;if(pages)current=pages;}
+  if(status==="want"){progress=0;current=0;}
+  if(progress>=100&&status==="reading")status="done";
+  const old=editingId?books().find(b=>String(b.id)===String(editingId)):null;
+  const data=Object.assign({},old?bdata(old):{rating:0},{author:$("#fAuthor").value.trim(),progress,pages,current,color:pickedColor,note:$("#fNote").value.trim()});
+  if(!old)delete data.demo;
+  try{
+    if(old){await storeUpdate(old.id,{title,body:data.note,status,data:JSON.stringify(data)});toast("書已更新");}
+    else{await storeAdd({kind:"book",title,body:data.note,status,tag:"",due:"",sort:Date.now()%1000000,data:JSON.stringify(data)});toast("已放上書架");}
+    $("#bookDialog").close();render();
+  }catch(err){showError("儲存失敗："+err.message);}
+});
+$("#newBookBtn").addEventListener("click",()=>openBookDialog(null));
+/* ---------- Settings / clear demo ---------- */
+const SWATCHES=["#b45309","#0f766e","#7c3aed","#be185d","#1d4ed8","#15803d","#334155"];
+let pickedAccent=config.accent;
+function renderSwatches(){$("#swatches").innerHTML=SWATCHES.map(c=>'<button type="button" class="swatch'+(c===pickedAccent?" sel":"")+'" data-color="'+c+'" style="background:'+c+'" aria-label="主色 '+c+'"></button>').join("")+'<input type="color" id="accentPicker" value="'+esc(pickedAccent)+'" aria-label="自選主色" style="width:44px;height:36px;border:0;background:none;cursor:pointer">';
+  document.querySelectorAll("#swatches .swatch").forEach(b=>b.addEventListener("click",()=>{pickedAccent=b.dataset.color;renderSwatches();}));
+  $("#accentPicker").addEventListener("input",e=>{pickedAccent=e.target.value;document.querySelectorAll("#swatches .swatch").forEach(b=>b.classList.toggle("sel",b.dataset.color===pickedAccent));});}
+$("#settingsBtn").addEventListener("click",()=>{$("#sTitle").value=config.title;$("#sSubtitle").value=config.subtitle;pickedAccent=config.accent;renderSwatches();$("#settingsDialog").showModal();});
+$("#settingsForm").addEventListener("submit",async e=>{e.preventDefault();config={title:$("#sTitle").value.trim()||"閱讀書架",subtitle:$("#sSubtitle").value.trim(),accent:pickedAccent};await saveConfig();$("#settingsDialog").close();toast("設定已儲存");});
+document.querySelectorAll("[data-close]").forEach(b=>b.addEventListener("click",()=>b.closest("dialog").close()));
+$("#clearDemoBtn").addEventListener("click",async()=>{
+  const demos=items.filter(x=>x.kind!=="config"&&parseData(x).demo);
+  if(!demos.length){toast("目前沒有示範資料");return;}
+  if(!confirm("清空 "+demos.length+" 本示範書目？你自己新增的會保留。"))return;
+  clearError();
+  try{
+    if(mode==="bridge"){try{await bridge("clear_demo",{});items=items.filter(x=>x.kind==="config"||!parseData(x).demo);}catch(e){for(const d of demos)await storeDelete(d.id);}}
+    else{items=items.filter(x=>x.kind==="config"||!parseData(x).demo);persistLocal();}
+    writeLocal({seeded:1,config});toast("示範資料已清空，書架由你佈置");render();
+  }catch(e){showError("清空失敗："+e.message);}
+});
+/* ---------- Boot ---------- */
+(async()=>{try{await loadStore(seedData);}catch(e){showError("載入失敗："+e.message);}finally{$("#skeleton").hidden=true;$("#main").hidden=false;render();}})();
+</script>
+</body>
+</html>

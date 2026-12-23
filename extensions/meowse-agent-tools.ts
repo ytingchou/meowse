@@ -1,5 +1,5 @@
 /**
- * Meowse extension version: 0.19.1
+ * Meowse extension version: 0.20.0
  * meowse-agent-tools.ts -- Pi extension: schedule + memory tools via Meowse.
  *
  * Tools: schedule_create/list/update/delete/run_now, memory_search/save/forget,
@@ -363,6 +363,21 @@ export default function (pi: any): void {
   reg("meowse_avatar_set", "修改頭像",
     "對話式修改助理 avatar（本地 SVG 貓，離線可用）。color: orange/gray/black/white/pink/blue/mint/purple；bg: soft/sky/mint/pink/lavender/gray；accessory: none/sunglasses/bow/hat/scarf；expression: default/happy/sleepy；reset=true 還原預設。預設出預覽卡等使用者確認套用，使用者明說直接換才 apply=true。不要只口頭答應。",
     { color: "string?", bg: "string?", accessory: "string?", expression: "string?", reset: "boolean?", apply: "boolean?" });
+  reg("meowse_skill_reload", "重新載入技能",
+    "重新掃描並驗證全部技能（SKILL.md），錯誤會浮現。進行中對話下一回合即生效，不用重啟 Meowse、不用開新對話。使用者改了技能或說 reload skill 時用。",
+    {});
+  reg("meowse_space_template_list", "列 Space 範本",
+    "列出預置 Space 範本（專案看板/會議紀錄/每日簡報/待辦追蹤/習慣花園/閱讀書架）。建立前先查，不要捏造 key。",
+    {});
+  reg("meowse_space_template_create", "用範本建立 Space",
+    "用預置範本一鍵建立 Space（含示範資料，可一鍵清空）。template: project-board/meeting-notes/daily-brief/todo-focus/habit-garden/reading-shelf；name 選填（檔名）。",
+    { template: "string", name: "string?" });
+  reg("meowse_space_customize", "自訂 Space 設定",
+    "修改 Space 標題/副標題/主色（accent 為 #rrggbb）。path 如 workspace/spaces/project-board.html。使用者在對話說改標題/換顏色就用這個，不要只口頭答應。",
+    { path: "string", title: "string?", subtitle: "string?", accent: "string?" });
+  reg("meowse_space_share", "分享 Space 給對方助理",
+    "把 Space 打包分享給已連線的對方助理（connectionId 先 meowse_network_list 查；includeRecords 預設 false 只分享版面設定）。分享規則為先問我時會出確認卡，不要假裝已送出；對方收到後需預覽確認才匯入，不會自動安裝。",
+    { path: "string", connectionId: "string", includeRecords: "boolean?" });
   reg("meowse_network_list", "列出助理連線",
     "列出 Meowse Network 已連線的對方助理（id/主人/助理名/分享規則）。傳訊息前先查，不要捏造 id。",
     {});

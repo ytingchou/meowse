@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>會議紀錄</title>
+<style>
+:root{--accent:#0f766e;--bg:#f6f1e7;--paper:#fffdf8;--ink:#2b2620;--muted:#7d7466;--line:#e7ddcb;--amber:#d97706;--shadow:0 12px 32px rgba(80,60,20,.12)}
+*{box-sizing:border-box}[hidden]{display:none!important}html,body{margin:0;padding:0}
+body{font-family:"PingFang TC","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;background:radial-gradient(800px 400px at 100% -10%,color-mix(in srgb,var(--accent) 16%,transparent),transparent 60%),var(--bg);color:var(--ink);min-height:100vh}
+button{font:inherit;cursor:pointer}input,select,textarea{font:inherit}
+.wrap{max-width:1280px;margin:0 auto;padding:26px 22px 48px}
+header.top{display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.eyebrow{font-size:12px;letter-spacing:.24em;font-weight:800;color:var(--accent)}
+h1{margin:4px 0;font-family:"Noto Serif TC","Songti TC",serif;font-size:clamp(28px,4vw,42px);letter-spacing:.01em}
+.sub{color:var(--muted);margin:0}
+.top-actions{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:999px;padding:10px 16px;font-weight:700;display:inline-flex;gap:8px;align-items:center;box-shadow:0 2px 10px rgba(80,60,20,.08);transition:.15s}
+.btn:hover{transform:translateY(-1px);box-shadow:var(--shadow)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.ghost{background:transparent;box-shadow:none;color:var(--muted)}
+.btn svg{width:17px;height:17px}
+.banner{display:none;margin-top:18px;padding:13px 16px;border-radius:14px;background:#ffe9e9;color:#8c1d24;border:1px solid #f5c2c2;font-weight:700}
+.banner.show{display:block}
+.layout{margin-top:22px;display:grid;grid-template-columns:330px 1fr;gap:20px;align-items:start}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow)}
+.list-panel{padding:16px;position:sticky;top:18px}
+.search{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:0 14px;min-height:42px;background:#fff;margin-bottom:14px}
+.search svg{width:16px;height:16px;color:var(--muted);flex:none}
+.search input{border:0;outline:0;background:transparent;width:100%;min-width:0;color:var(--ink)}
+.mitem{width:100%;text-align:left;border:1px solid transparent;background:transparent;border-radius:14px;padding:13px 14px;display:block;transition:.15s}
+.mitem:hover{background:#f7efdd}
+.mitem.sel{background:color-mix(in srgb,var(--accent) 10%,#fff);border-color:color-mix(in srgb,var(--accent) 35%,#fff)}
+.mitem h3{margin:0 0 5px;font-size:15.5px;line-height:1.4}
+.mitem .when{font-size:12.5px;color:var(--accent);font-weight:800}
+.mitem .peek{font-size:13px;color:var(--muted);margin-top:5px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.mitem .chips{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.chip{font-size:11.5px;font-weight:800;border-radius:999px;padding:2px 9px;background:#f3e8d2;color:#8a5a12}
+.chip.teal{background:color-mix(in srgb,var(--accent) 13%,#fff);color:var(--accent)}
+.detail{padding:26px 28px}
+.detail-head{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start;border-bottom:2px solid var(--line);padding-bottom:18px}
+.detail-head h2{font-family:"Noto Serif TC","Songti TC",serif;font-size:clamp(22px,3vw,30px);margin:0 0 8px;line-height:1.3}
+.when-big{color:var(--accent);font-weight:800;font-size:14px}
+.attendees{color:var(--muted);font-size:14px;margin-top:4px}
+.detail-actions{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.mini{border:1px solid var(--line);background:#fff;border-radius:999px;padding:7px 14px;font-size:13px;font-weight:700;color:var(--muted)}
+.mini:hover{color:var(--accent);border-color:var(--accent)}
+.mini.danger:hover{color:#b4232a;border-color:#b4232a}
+section.block{margin-top:24px}
+.block-head{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.block-head .icon{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 13%,#fff);color:var(--accent);flex:none}
+.block-head .icon svg{width:18px;height:18px}
+.block-head h3{margin:0;font-size:17px}
+.block-head .hint{color:var(--muted);font-size:13px}
+.block-head .spacer{margin-left:auto}
+.agenda{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.agenda li{display:flex;gap:11px;align-items:flex-start;background:#fbf6ea;border:1px solid var(--line);border-radius:12px;padding:11px 14px;line-height:1.55}
+.agenda .no{width:24px;height:24px;border-radius:50%;background:var(--accent);color:#fff;font-size:12.5px;font-weight:800;display:grid;place-items:center;flex:none;margin-top:1px}
+.notes{width:100%;min-height:170px;border:1px solid var(--line);border-radius:14px;padding:16px 18px;line-height:1.85;background:repeating-linear-gradient(#fffdf8,#fffdf8 31px,#f3ead6 32px);outline:0;resize:vertical;color:var(--ink)}
+.notes:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+.extract-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.extract-bar .tip{color:var(--muted);font-size:13px}
+.extract-bar code{background:#f3e8d2;border-radius:6px;padding:1px 7px;font-family:inherit;font-weight:800;color:#8a5a12}
+.decisions{display:grid;gap:9px}
+.decision{display:flex;gap:11px;align-items:flex-start;background:color-mix(in srgb,var(--accent) 7%,#fff);border:1px solid color-mix(in srgb,var(--accent) 28%,#fff);border-radius:12px;padding:12px 14px;line-height:1.6}
+.decision svg{width:19px;height:19px;color:var(--accent);flex:none;margin-top:2px}
+.decision .x,.action .x{margin-left:auto;border:0;background:none;color:var(--muted);font-size:17px;line-height:1;padding:2px 4px;flex:none}
+.actions{display:grid;gap:9px}
+.action{display:flex;gap:11px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:11px 14px;flex-wrap:wrap}
+.action input[type=checkbox]{width:19px;height:19px;accent-color:var(--accent);flex:none;cursor:pointer}
+.action .txt{flex:1 1 180px;line-height:1.5}
+.action.done .txt{color:var(--muted);text-decoration:line-through}
+.action .who{font-weight:800;font-size:13px;background:#f3e8d2;color:#8a5a12;border-radius:999px;padding:3px 11px}
+.action .due{font-size:13px;color:var(--muted);font-weight:700}
+.action .due.overdue{color:#b4232a}
+.add-row{display:flex;gap:9px;flex-wrap:wrap;margin-top:12px}
+.add-row input{border:1px solid var(--line);border-radius:999px;padding:10px 15px;outline:0;background:#fff;color:var(--ink);min-width:0}
+.add-row input:focus{border-color:var(--accent)}
+.add-row .grow{flex:1 1 220px}
+.empty{border:2px dashed var(--line);border-radius:14px;padding:24px 16px;text-align:center;color:var(--muted);line-height:1.65;background:#fbf6ea}
+.empty svg{width:34px;height:34px;opacity:.45;display:block;margin:0 auto 8px}
+.skeleton{height:420px;border-radius:20px;background:linear-gradient(100deg,#ece2cd 40%,#f8f2e2 50%,#ece2cd 60%);background-size:200% 100%;animation:sh 1.2s infinite;margin-top:22px}
+@keyframes sh{to{background-position:-200% 0}}
+dialog{border:0;border-radius:22px;padding:0;width:min(540px,calc(100vw - 32px));box-shadow:0 30px 80px rgba(0,0,0,.28)}
+dialog::backdrop{background:rgba(40,32,18,.45);backdrop-filter:blur(3px)}
+.dlg{padding:24px}.dlg h2{margin:0 0 4px;font-size:21px}.dlg .hint{color:var(--muted);font-size:13.5px;margin:0 0 16px;line-height:1.6}
+.form{display:grid;gap:13px}.form label{font-size:13px;font-weight:800;color:var(--muted);display:grid;gap:6px}
+.form input,.form textarea{border:1px solid var(--line);border-radius:12px;padding:11px 13px;outline:0;background:#fff;color:var(--ink);font-weight:400}
+.form input:focus,.form textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:13px}
+.dlg-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
+.swatches{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.swatch{width:36px;height:36px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px var(--line);padding:0}
+.swatch.sel{box-shadow:0 0 0 3px var(--ink)}
+.toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);background:#2b2620;color:#fff;padding:12px 20px;border-radius:999px;font-weight:700;box-shadow:0 16px 40px rgba(0,0,0,.3);transition:.3s;z-index:50;max-width:calc(100vw - 32px);text-align:center}
+.toast.show{transform:translate(-50%,0)}
+.foot{margin-top:20px;color:var(--muted);font-size:13px}
+@media(max-width:900px){.layout{grid-template-columns:1fr}.list-panel{position:static}.detail{padding:20px 18px}}
+@media(max-width:640px){.wrap{padding:20px 14px 40px}.grid2{grid-template-columns:1fr}.top-actions{margin-left:0}.detail-actions{margin-left:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <div class="eyebrow">MEETING NOTES</div>
+      <h1 id="spaceTitle">會議紀錄</h1>
+      <p class="sub" id="spaceSubtitle">議程、決策與待辦，一場會議一頁講清楚。</p>
+    </div>
+    <div class="top-actions">
+      <button class="btn ghost" id="clearDemoBtn" type="button">清空示範資料</button>
+      <button class="btn" id="settingsBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2Z"/></svg>自訂</button>
+      <button class="btn primary" id="newMeetingBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>新增會議</button>
+    </div>
+  </header>
+
+  <div class="banner" id="errorBanner" role="alert"></div>
+  <div class="skeleton" id="skeleton"></div>
+
+  <div class="layout" id="layout" hidden>
+    <aside class="panel list-panel">
+      <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="searchInput" type="search" placeholder="搜尋會議、與會者…"></label>
+      <div id="meetingList"></div>
+    </aside>
+    <main class="panel detail" id="detail"></main>
+  </div>
+  <div class="foot" id="modeHint"></div>
+</div>
+
+<dialog id="meetingDialog">
+  <form method="dialog" class="dlg" id="meetingForm">
+    <h2 id="meetingDialogTitle">新增會議</h2>
+    <p class="hint">先填基本資料，議程與筆記進去再慢慢補。</p>
+    <div class="form">
+      <label>會議名稱<input id="fTitle" required maxlength="100" placeholder="例如：產品週會"></label>
+      <div class="grid2">
+        <label>日期<input id="fDate" type="date"></label>
+        <label>時間<input id="fTime" type="time"></label>
+      </div>
+      <label>與會者（用逗號分隔）<input id="fAttendees" maxlength="120" placeholder="小庭, 阿哲, Mia"></label>
+      <label>議程（一行一項）<textarea id="fAgenda" rows="4" placeholder="回顧上週進度&#10;討論新版上線時程"></textarea></label>
+    </div>
+    <div class="dlg-actions">
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn primary" type="submit">儲存會議</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settingsDialog">
+  <form method="dialog" class="dlg" id="settingsForm">
+    <h2>自訂這個 Space</h2>
+    <p class="hint">標題、副標題與主色會存起來，也可以請 Meowse 幫你改。</p>
+    <div class="form">
+      <label>標題<input id="sTitle" maxlength="60"></label>
+      <label>副標題<input id="sSubtitle" maxlength="120"></label>
+      <label>主色</label>
+      <div class="swatches" id="swatches"></div>
+    </div>
+    <div class="dlg-actions">
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn primary" type="submit">儲存設定</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+/* ---------- Meowse Space bridge + localStorage fallback ---------- */
+const $=s=>document.querySelector(s);
+const pending=new Map();let seq=0,mode="local",items=[],configItem=null;
+let config={title:"會議紀錄",subtitle:"議程、決策與待辦，一場會議一頁講清楚。",accent:"#0f766e"};
+window.addEventListener("message",e=>{const d=e.data;if(!d||d.meowse!=="space-action-result")return;const p=pending.get(d.id);if(!p)return;pending.delete(d.id);clearTimeout(p.timer);if(d.ok)p.resolve(d.result);else p.reject(new Error(d.error||"Space bridge 回傳錯誤"));});
+function bridge(action,params){return new Promise((resolve,reject)=>{const id="mn-"+(++seq)+"-"+Date.now();const wait=window.parent===window?400:2500;const timer=setTimeout(()=>{pending.delete(id);reject(new Error("bridge 逾時"));},wait);pending.set(id,{resolve,reject,timer});try{window.parent.postMessage({meowse:"space-action",id,action,params:params||{}},"*");}catch(err){clearTimeout(timer);pending.delete(id);reject(err);}});}
+const LS_KEY=location.pathname;
+function readLocal(){try{const raw=localStorage.getItem(LS_KEY);return raw?JSON.parse(raw):null;}catch(e){return null;}}
+function writeLocal(patch){try{const cur=readLocal()||{};localStorage.setItem(LS_KEY,JSON.stringify(Object.assign(cur,patch)));}catch(e){if(mode==="local")showError("本機儲存失敗："+e.message);}}
+function parseData(row){try{return row&&row.data?JSON.parse(row.data):{};}catch(e){return{};}}
+function uid(){return "id-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8);}
+async function storeAdd(fields){if(mode==="bridge"){const r=await bridge("add_item",fields);const id=(r&&(r.id||(r.row&&r.row.id)||(r.item&&r.item.id)))||uid();const row=Object.assign({id},fields);items.push(row);return row;}const row=Object.assign({id:uid()},fields);items.push(row);persistLocal();return row;}
+async function storeUpdate(id,fields){if(mode==="bridge")await bridge("update_item",Object.assign({id},fields));const it=items.find(x=>String(x.id)===String(id));if(it)Object.assign(it,fields);if(mode==="local")persistLocal();}
+async function storeDelete(id){if(mode==="bridge")await bridge("delete_item",{id});items=items.filter(x=>String(x.id)!==String(id));if(mode==="local")persistLocal();}
+function persistLocal(){writeLocal({items,config,seeded:1});}
+function showError(msg){const b=$("#errorBanner");b.textContent=msg;b.classList.add("show");}
+function clearError(){$("#errorBanner").classList.remove("show");}
+let toastTimer=null;
+function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove("show"),2600);}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function applyConfig(){document.title=config.title||"會議紀錄";$("#spaceTitle").textContent=config.title||"會議紀錄";$("#spaceSubtitle").textContent=config.subtitle||"";if(config.accent)document.documentElement.style.setProperty("--accent",config.accent);}
+async function saveConfig(){applyConfig();writeLocal({config,seeded:1});const data=JSON.stringify({title:config.title,subtitle:config.subtitle,accent:config.accent,seeded:1});try{if(configItem)await storeUpdate(configItem.id,{kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data});else configItem=await storeAdd({kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data});}catch(e){showError("設定已存在本機，但寫回 Space 失敗："+e.message);}}
+async function loadStore(seedFn){
+  const local=readLocal();
+  try{const r=await bridge("list_items",{});mode="bridge";items=(r&&r.rows)||[];}
+  catch(e){mode="local";items=(local&&local.items)||[];}
+  configItem=items.find(x=>x.kind==="config")||null;
+  if(configItem){const d=parseData(configItem);if(d.title||d.subtitle||d.accent)config=Object.assign(config,d);}
+  else if(local&&local.config)config=Object.assign(config,local.config);
+  applyConfig();
+  const hasData=items.some(x=>x.kind!=="config");
+  const seededBefore=(local&&local.seeded)||(configItem&&parseData(configItem).seeded);
+  if(!hasData&&!seededBefore){for(const s of seedFn()){try{await storeAdd(s);}catch(e){showError("建立示範資料失敗："+e.message);break;}}writeLocal({seeded:1,config});if(mode==="local")persistLocal();else if(!configItem){try{configItem=await storeAdd({kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data:JSON.stringify(Object.assign({},config,{seeded:1}))});}catch(e){}}}
+  $("#modeHint").textContent=mode==="bridge"?"資料存在 Meowse Space，Meowse 也能幫你整理會議紀錄。":"目前以本機模式運作（離線可用），資料存在這台裝置的瀏覽器。";
+}
+/* ---------- Demo data ---------- */
+function dstr(offset){const d=new Date();d.setDate(d.getDate()+offset);return d.toISOString().slice(0,10);}
+function seedData(){
+  const mk=(title,date,time,attendees,agenda,notes,decisions,actions,sort)=>({kind:"meeting",title,body:notes,status:"",tag:"",due:date,sort,data:JSON.stringify({date,time,attendees,agenda,notes,decisions,actions,demo:1})});
+  return[
+    mk("產品週會",dstr(0),"10:00",["小庭","阿哲","Mia","Ken"],
+      ["回顧上週上線成果","新版首頁進度與卡點","下週排程確認"],
+      "上週結帳流程改版上線後，轉換率有小幅提升，客服詢問量下降。\n首頁改版桌機版已完成，手機版間距還要再調。\n決策：新版首頁下週三上線，先開 10% 流量觀察。\n待辦：阿哲補齊手機版間距，週五前給 Mia 校對。\nTODO 確認監控儀表板有沒有接上新版事件。",
+      ["新版首頁下週三上線，先開 10% 流量觀察兩天再全開"],
+      [{text:"補齊手機版間距並交付校對",owner:"阿哲",due:dstr(2),done:false},{text:"整理上週轉換率數字做成一頁圖",owner:"Mia",due:dstr(1),done:true}],
+      3),
+    mk("客戶需求訪談 — 電商團隊",dstr(-2),"14:30",["小庭","Mia"],
+      ["目前出貨流程的痛點","最想要的報表功能","導入時程與窗口"],
+      "客戶每天手動對帳約兩小時，最痛的是退貨狀態要跨三個系統查。\n他們希望有每日彙總報表，寄到信箱就好，不用登入。\n決策：先做每日彙總信，退貨整合排進下一季評估。",
+      ["先交付每日彙總信，退貨整合下一季再評估"],
+      [{text:"寄訪談摘要與報表範例給客戶窗口",owner:"小庭",due:dstr(1),done:false}],
+      2),
+    mk("季度規劃討論",dstr(-6),"09:30",["小庭","阿哲","Ken","老闆"],
+      ["本季目標回顧","下季三個候選主題","人力配置"],
+      "本季目標大致達成，效能專案延後兩週。\n下季候選：搜尋體驗、會員制度、後台改版。\n決策：下季主題選搜尋體驗，會員制度先做使用者研究。\n待辦：Ken 盤點搜尋現況與量測方式。",
+      ["下季主題定為搜尋體驗","會員制度先做使用者研究，不急著開發"],
+      [{text:"盤點搜尋現況與量測方式",owner:"Ken",due:dstr(3),done:false},{text:"安排會員制度訪談名單",owner:"Mia",due:dstr(-1),done:false}],
+      1)
+  ];
+}
+/* ---------- Meetings ---------- */
+let selectedId=null,editingId=null;
+function meetings(){return items.filter(x=>x.kind==="meeting").sort((a,b)=>String(b.due||"").localeCompare(String(a.due||""))||(b.sort||0)-(a.sort||0));}
+function mdata(m){const d=parseData(m);return{date:d.date||m.due||"",time:d.time||"",attendees:d.attendees||[],agenda:d.agenda||[],notes:d.notes!=null?d.notes:(m.body||""),decisions:d.decisions||[],actions:d.actions||[],demo:d.demo};}
+async function saveMeeting(m,patch){const d=Object.assign(mdata(m),patch);await storeUpdate(m.id,{title:m.title,body:d.notes,due:d.date,data:JSON.stringify(d)});}
+function fmtDate(ds){if(!ds)return"未定日期";const d=new Date(ds+"T00:00:00");if(isNaN(d))return ds;const wk=["日","一","二","三","四","五","六"][d.getDay()];return d.getFullYear()+"/"+(d.getMonth()+1)+"/"+d.getDate()+"（週"+wk+"）";}
+function renderList(){
+  const q=$("#searchInput").value.trim().toLowerCase();
+  const list=meetings().filter(m=>{if(!q)return true;const d=mdata(m);return[m.title,d.attendees.join(" "),d.notes].join(" ").toLowerCase().includes(q);});
+  const box=$("#meetingList");
+  if(!list.length){box.innerHTML='<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>找不到會議。<br>點右上角「新增會議」開第一場。</div>';return;}
+  box.innerHTML="";
+  list.forEach(m=>{
+    const d=mdata(m);const open=d.actions.filter(a=>!a.done).length;
+    const b=document.createElement("button");b.type="button";b.className="mitem"+(String(m.id)===String(selectedId)?" sel":"");
+    b.innerHTML='<div class="when">'+esc(fmtDate(d.date))+(d.time?" · "+esc(d.time):"")+"</div><h3>"+esc(m.title)+'</h3><div class="peek">'+esc(d.notes.split("\n")[0]||"尚無筆記")+'</div><div class="chips"><span class="chip teal">決策 '+d.decisions.length+'</span><span class="chip">待辦未完 '+open+"</span></div>";
+    b.addEventListener("click",()=>{selectedId=m.id;renderList();renderDetail();});
+    box.appendChild(b);
+  });
+}
+const ICONS={
+  agenda:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>',
+  notes:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  decision:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+  action:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'
+};
+function renderDetail(){
+  const box=$("#detail");
+  const m=meetings().find(x=>String(x.id)===String(selectedId))||meetings()[0];
+  if(!m){box.innerHTML='<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg>還沒有任何會議。<br>新增第一場，把議程先寫下來，開會就不會散。</div>';return;}
+  selectedId=m.id;const d=mdata(m);const today=dstr(0);
+  box.innerHTML=
+    '<div class="detail-head"><div><div class="when-big">'+esc(fmtDate(d.date))+(d.time?" · "+esc(d.time):"")+"</div><h2>"+esc(m.title)+"</h2>"
+    +(d.attendees.length?'<div class="attendees">與會：'+esc(d.attendees.join("、"))+"</div>":"")
+    +'</div><div class="detail-actions"><button class="mini" id="editMeeting" type="button">編輯基本資料</button><button class="mini danger" id="deleteMeeting" type="button">刪除會議</button></div></div>'
+
+    +'<section class="block"><div class="block-head"><span class="icon">'+ICONS.agenda+"</span><h3>議程</h3></div>"
+    +(d.agenda.length?'<ol class="agenda">'+d.agenda.map((a,i)=>'<li><span class="no">'+(i+1)+"</span><span>"+esc(a)+"</span></li>").join("")+"</ol>"
+      :'<div class="empty">還沒有議程。點「編輯基本資料」補上今天要談的幾件事。</div>')
+    +"</section>"
+
+    +'<section class="block"><div class="block-head"><span class="icon">'+ICONS.notes+'</span><h3>筆記</h3><span class="hint" id="notesState">自動儲存</span></div>'
+    +'<textarea class="notes" id="notesArea" placeholder="邊開會邊記。想被整理出來的行，開頭寫「決策：」「待辦：」或 TODO，再按下面的萃取按鈕。">'+esc(d.notes)+"</textarea>"
+    +'<div class="extract-bar"><button class="btn primary" id="extractBtn" type="button">一鍵萃取決策與待辦</button>'
+    +'<span class="tip">掃描筆記中以 <code>決策：</code> <code>待辦：</code> <code>TODO</code> 開頭的行，自動搬進下方兩個區（重複的會跳過）。</span></div></section>'
+
+    +'<section class="block"><div class="block-head"><span class="icon">'+ICONS.decision+"</span><h3>決策</h3><span class=\"hint\">"+d.decisions.length+" 項</span></div>"
+    +(d.decisions.length?'<div class="decisions">'+d.decisions.map((x,i)=>'<div class="decision">'+ICONS.decision+"<span>"+esc(x)+'</span><button class="x" data-del-decision="'+i+'" type="button" aria-label="刪除決策">×</button></div>').join("")+"</div>"
+      :'<div class="empty">還沒有決策。開完會至少留下一句「我們決定了什麼」。</div>')
+    +'<div class="add-row"><input class="grow" id="newDecision" placeholder="新增決策，例如：下週三上線"><button class="btn" id="addDecision" type="button">加入決策</button></div></section>'
+
+    +'<section class="block"><div class="block-head"><span class="icon">'+ICONS.action+"</span><h3>待辦</h3><span class=\"hint\">未完成 "+d.actions.filter(a=>!a.done).length+" / "+d.actions.length+"</span></div>"
+    +(d.actions.length?'<div class="actions">'+d.actions.map((a,i)=>'<div class="action'+(a.done?" done":"")+'"><input type="checkbox" data-action-check="'+i+'"'+(a.done?" checked":"")+' aria-label="標記完成"><span class="txt">'+esc(a.text)+"</span>"
+      +(a.owner?'<span class="who">'+esc(a.owner)+"</span>":"")
+      +(a.due?'<span class="due'+(!a.done&&a.due<today?" overdue":"")+'">'+(!a.done&&a.due<today?"已逾期 · ":"")+esc(a.due.slice(5).replace("-","/"))+"</span>":"")
+      +'<button class="x" data-del-action="'+i+'" type="button" aria-label="刪除待辦">×</button></div>').join("")+"</div>"
+      :'<div class="empty">還沒有待辦。沒有負責人與期限的結論，通常不會發生。</div>')
+    +'<div class="add-row"><input class="grow" id="newActionText" placeholder="新增待辦事項"><input id="newActionOwner" placeholder="負責人" style="width:110px"><input id="newActionDue" type="date"><button class="btn" id="addAction" type="button">加入待辦</button></div></section>';
+
+  const rerender=()=>{renderList();renderDetail();};
+  $("#editMeeting").addEventListener("click",()=>openMeetingDialog(m));
+  $("#deleteMeeting").addEventListener("click",async()=>{if(!confirm("刪除會議「"+m.title+"」？筆記與待辦會一起消失。"))return;try{await storeDelete(m.id);selectedId=null;toast("會議已刪除");rerender();}catch(e){showError("刪除失敗："+e.message);}});
+  let notesTimer=null;
+  $("#notesArea").addEventListener("input",e=>{
+    $("#notesState").textContent="儲存中…";clearTimeout(notesTimer);
+    notesTimer=setTimeout(async()=>{try{await saveMeeting(m,{notes:e.target.value});$("#notesState").textContent="已自動儲存";renderList();}catch(err){$("#notesState").textContent="儲存失敗";showError("筆記儲存失敗："+err.message);}},600);
+  });
+  $("#extractBtn").addEventListener("click",async()=>{
+    clearError();
+    const notes=$("#notesArea").value;
+    const decisions=[...d.decisions];const actions=d.actions.map(a=>Object.assign({},a));
+    let addedD=0,addedA=0;
+    notes.split(/\r?\n/).forEach(raw=>{
+      const line=raw.trim().replace(/^[-*•]\s*/,"");
+      let mm=line.match(/^決策\s*[:：]\s*(.+)$/);
+      if(mm){const t=mm[1].trim();if(t&&!decisions.includes(t)){decisions.push(t);addedD++;}return;}
+      mm=line.match(/^(?:待辦\s*[:：]|TODO\s*[:：]?)\s*(.+)$/i);
+      if(mm){const t=mm[1].trim();if(t&&!actions.some(a=>a.text===t)){actions.push({text:t,owner:"",due:"",done:false});addedA++;}}
+    });
+    if(!addedD&&!addedA){toast("沒有找到新的決策或待辦行");return;}
+    try{await saveMeeting(m,{notes,decisions,actions});toast("萃取完成：決策 +"+addedD+"、待辦 +"+addedA);rerender();}
+    catch(e){showError("萃取儲存失敗："+e.message);}
+  });
+  $("#addDecision").addEventListener("click",async()=>{
+    const t=$("#newDecision").value.trim();if(!t)return;
+    try{await saveMeeting(m,{decisions:[...d.decisions,t]});rerender();}catch(e){showError("新增決策失敗："+e.message);}
+  });
+  $("#newDecision").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();$("#addDecision").click();}});
+  $("#addAction").addEventListener("click",async()=>{
+    const t=$("#newActionText").value.trim();if(!t){toast("先寫待辦內容");return;}
+    try{await saveMeeting(m,{actions:[...d.actions,{text:t,owner:$("#newActionOwner").value.trim(),due:$("#newActionDue").value,done:false}]});rerender();}
+    catch(e){showError("新增待辦失敗："+e.message);}
+  });
+  box.querySelectorAll("[data-del-decision]").forEach(b=>b.addEventListener("click",async()=>{
+    const next=d.decisions.filter((_,i)=>i!==Number(b.dataset.delDecision));
+    try{await saveMeeting(m,{decisions:next});rerender();}catch(e){showError("刪除失敗："+e.message);}
+  }));
+  box.querySelectorAll("[data-del-action]").forEach(b=>b.addEventListener("click",async()=>{
+    const next=d.actions.filter((_,i)=>i!==Number(b.dataset.delAction));
+    try{await saveMeeting(m,{actions:next});rerender();}catch(e){showError("刪除失敗："+e.message);}
+  }));
+  box.querySelectorAll("[data-action-check]").forEach(cb=>cb.addEventListener("change",async()=>{
+    const next=d.actions.map((a,i)=>i===Number(cb.dataset.actionCheck)?Object.assign({},a,{done:cb.checked}):a);
+    try{await saveMeeting(m,{actions:next});if(cb.checked)toast("待辦完成，記得跟大家說一聲");rerender();}catch(e){showError("更新失敗："+e.message);}
+  }));
+}
+function render(){renderList();renderDetail();}
+/* ---------- Meeting dialog ---------- */
+function openMeetingDialog(m){
+  editingId=m?m.id:null;const d=m?mdata(m):null;
+  $("#meetingDialogTitle").textContent=m?"編輯會議":"新增會議";
+  $("#fTitle").value=m?m.title:"";$("#fDate").value=d?d.date:dstr(0);$("#fTime").value=d?d.time:"";
+  $("#fAttendees").value=d?d.attendees.join(", "):"";$("#fAgenda").value=d?d.agenda.join("\n"):"";
+  $("#meetingDialog").showModal();setTimeout(()=>$("#fTitle").focus(),50);
+}
+$("#meetingForm").addEventListener("submit",async e=>{
+  e.preventDefault();clearError();
+  const attendees=$("#fAttendees").value.split(/[,，、]/).map(s=>s.trim()).filter(Boolean);
+  const agenda=$("#fAgenda").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  const title=$("#fTitle").value.trim(),date=$("#fDate").value,time=$("#fTime").value;
+  try{
+    if(editingId){
+      const m=meetings().find(x=>String(x.id)===String(editingId));
+      const d=Object.assign(mdata(m),{date,time,attendees,agenda});
+      await storeUpdate(m.id,{title,due:date,data:JSON.stringify(d)});selectedId=m.id;toast("會議已更新");
+    }else{
+      const row=await storeAdd({kind:"meeting",title,body:"",status:"",tag:"",due:date,sort:Date.now()%1000000,data:JSON.stringify({date,time,attendees,agenda,notes:"",decisions:[],actions:[]})});
+      selectedId=row.id;toast("會議已建立，開始記筆記吧");
+    }
+    $("#meetingDialog").close();render();
+  }catch(err){showError("儲存失敗："+err.message);}
+});
+$("#newMeetingBtn").addEventListener("click",()=>openMeetingDialog(null));
+$("#searchInput").addEventListener("input",renderList);
+/* ---------- Settings / clear demo ---------- */
+const SWATCHES=["#0f766e","#1d4ed8","#b45309","#be185d","#6d28d9","#334155","#15803d"];
+let pickedAccent=config.accent;
+function renderSwatches(){$("#swatches").innerHTML=SWATCHES.map(c=>'<button type="button" class="swatch'+(c===pickedAccent?" sel":"")+'" data-color="'+c+'" style="background:'+c+'" aria-label="主色 '+c+'"></button>').join("")+'<input type="color" id="accentPicker" value="'+esc(pickedAccent)+'" aria-label="自選主色" style="width:44px;height:36px;border:0;background:none;cursor:pointer">';
+  document.querySelectorAll(".swatch").forEach(b=>b.addEventListener("click",()=>{pickedAccent=b.dataset.color;renderSwatches();}));
+  $("#accentPicker").addEventListener("input",e=>{pickedAccent=e.target.value;document.querySelectorAll(".swatch").forEach(b=>b.classList.toggle("sel",b.dataset.color===pickedAccent));});}
+$("#settingsBtn").addEventListener("click",()=>{$("#sTitle").value=config.title;$("#sSubtitle").value=config.subtitle;pickedAccent=config.accent;renderSwatches();$("#settingsDialog").showModal();});
+$("#settingsForm").addEventListener("submit",async e=>{e.preventDefault();config={title:$("#sTitle").value.trim()||"會議紀錄",subtitle:$("#sSubtitle").value.trim(),accent:pickedAccent};await saveConfig();$("#settingsDialog").close();toast("設定已儲存");});
+document.querySelectorAll("[data-close]").forEach(b=>b.addEventListener("click",()=>b.closest("dialog").close()));
+$("#clearDemoBtn").addEventListener("click",async()=>{
+  const demos=items.filter(x=>x.kind!=="config"&&parseData(x).demo);
+  if(!demos.length){toast("目前沒有示範資料");return;}
+  if(!confirm("清空 "+demos.length+" 場示範會議？你自己新增的會保留。"))return;
+  clearError();
+  try{
+    if(mode==="bridge"){try{await bridge("clear_demo",{});items=items.filter(x=>x.kind==="config"||!parseData(x).demo);}catch(e){for(const d of demos)await storeDelete(d.id);}}
+    else{items=items.filter(x=>x.kind==="config"||!parseData(x).demo);persistLocal();}
+    writeLocal({seeded:1,config});selectedId=null;toast("示範資料已清空");render();
+  }catch(e){showError("清空失敗："+e.message);}
+});
+/* ---------- Boot ---------- */
+(async()=>{try{await loadStore(seedData);const first=meetings()[0];selectedId=first?first.id:null;}catch(e){showError("載入失敗："+e.message);}finally{$("#skeleton").hidden=true;$("#layout").hidden=false;render();}})();
+</script>
+</body>
+</html>

@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>待辦追蹤</title>
+<style>
+:root{--accent:#7c3aed;--bg:#f4f2fb;--ink:#241d3a;--muted:#7a7396;--line:#e3def2;--card:#fff;--red:#d92d20;--amber:#b54708;--green:#12805c;--shadow:0 12px 32px rgba(60,40,120,.11)}
+*{box-sizing:border-box}[hidden]{display:none!important}html,body{margin:0;padding:0}
+body{font-family:"PingFang TC","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;background:radial-gradient(820px 400px at 100% -10%,color-mix(in srgb,var(--accent) 17%,transparent),transparent 60%),var(--bg);color:var(--ink);min-height:100vh}
+button{font:inherit;cursor:pointer}input,select,textarea{font:inherit}
+.wrap{max-width:920px;margin:0 auto;padding:28px 22px 52px}
+header.top{display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.eyebrow{font-size:12px;letter-spacing:.24em;font-weight:800;color:var(--accent)}
+h1{margin:4px 0;font-size:clamp(28px,4.5vw,42px);letter-spacing:-.02em}
+.sub{color:var(--muted);margin:0}
+.top-actions{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:10px 16px;font-weight:700;display:inline-flex;gap:8px;align-items:center;transition:.15s}
+.btn:hover{transform:translateY(-1px);box-shadow:var(--shadow)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.ghost{background:transparent;box-shadow:none;color:var(--muted)}
+.btn svg{width:17px;height:17px}
+.banner{display:none;margin-top:18px;padding:13px 16px;border-radius:14px;background:#ffe9e9;color:#8c1d24;border:1px solid #f5c2c2;font-weight:700}
+.banner.show{display:block}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow)}
+.summary{margin-top:22px;padding:22px 24px;display:flex;gap:24px;align-items:center;flex-wrap:wrap}
+.big-num{font-size:52px;font-weight:800;line-height:1;letter-spacing:-.03em}
+.big-num small{font-size:16px;color:var(--muted);font-weight:700}
+.summary-copy{flex:1;min-width:220px}
+.summary-copy p{margin:0 0 10px;color:var(--muted);line-height:1.65}
+.summary-copy p b{color:var(--ink)}
+.bar{height:13px;background:#e9e4f7;border-radius:999px;overflow:hidden}
+.bar>i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--accent),#ec4899);transition:width .5s cubic-bezier(.2,.8,.2,1)}
+.stat-chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.stat{font-size:12.5px;font-weight:800;border-radius:999px;padding:4px 12px;background:#f0ecfb;color:var(--accent)}
+.stat.red{background:#ffe7e4;color:var(--red)}.stat.amber{background:#fef0dd;color:var(--amber)}.stat.green{background:#dcf2e7;color:var(--green)}
+.quick{margin-top:18px;padding:16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;border:2px solid color-mix(in srgb,var(--accent) 35%,#fff)}
+.quick .bolt{width:38px;height:38px;border-radius:12px;background:var(--accent);color:#fff;display:grid;place-items:center;flex:none}
+.quick .bolt svg{width:20px;height:20px}
+.quick input[type=text]{flex:1 1 220px;border:0;outline:0;font-size:16.5px;color:var(--ink);min-width:0;background:transparent}
+.quick input[type=text]::placeholder{color:#a79fc0}
+.quick select,.quick input[type=date]{border:1px solid var(--line);border-radius:999px;padding:9px 12px;background:#fff;color:var(--ink);outline:0}
+.filters{margin-top:18px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.field{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:999px;padding:0 14px;min-height:42px}
+.field svg{width:16px;height:16px;color:var(--muted);flex:none}
+.field input,.field select{border:0;outline:0;background:transparent;color:var(--ink);min-width:0}
+.field input{width:190px}
+.toggle{display:inline-flex;align-items:center;gap:8px;font-weight:700;color:var(--muted);font-size:14px;cursor:pointer}
+.toggle input{width:18px;height:18px;accent-color:var(--accent)}
+.group{margin-top:26px}
+.group-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.group-head .gicon{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;flex:none}
+.group-head .gicon svg{width:17px;height:17px}
+.group-head h2{margin:0;font-size:17px}
+.group-head .count{font-size:12.5px;font-weight:800;color:var(--muted);background:#fff;border:1px solid var(--line);border-radius:999px;padding:2px 11px}
+.g-overdue .gicon{background:#ffe7e4;color:var(--red)}
+.g-today .gicon{background:color-mix(in srgb,var(--accent) 14%,#fff);color:var(--accent)}
+.g-upcoming .gicon{background:#fef0dd;color:var(--amber)}
+.g-later .gicon{background:#e8eefc;color:#3457c9}
+.g-done .gicon{background:#dcf2e7;color:var(--green)}
+.tasks{display:grid;gap:10px}
+.task{display:flex;gap:13px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;box-shadow:0 3px 12px rgba(60,40,120,.05);transition:.15s;flex-wrap:wrap}
+.task:hover{transform:translateY(-1px);box-shadow:var(--shadow)}
+.task .check{width:26px;height:26px;border-radius:50%;border:2.5px solid #c9c2e4;background:#fff;display:grid;place-items:center;flex:none;padding:0;color:#fff;transition:.15s}
+.task .check svg{width:15px;height:15px;opacity:0}
+.task.done .check{background:var(--green);border-color:var(--green)}
+.task.done .check svg{opacity:1}
+.task .main{flex:1 1 200px;min-width:0}
+.task h3{margin:0;font-size:15.5px;line-height:1.45}
+.task.done h3{color:var(--muted);text-decoration:line-through}
+.task p{margin:3px 0 0;color:var(--muted);font-size:13px;line-height:1.55}
+.task .meta{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+.pri{font-size:11.5px;font-weight:800;border-radius:999px;padding:3px 10px}
+.pri.high{background:#ffe7e4;color:var(--red)}.pri.mid{background:#fef0dd;color:var(--amber)}.pri.low{background:#e8eefc;color:#3457c9}
+.tag{font-size:11.5px;font-weight:800;border-radius:999px;padding:3px 10px;background:#f0ecfb;color:var(--accent)}
+.due{font-size:12.5px;font-weight:800;color:var(--muted)}
+.due.overdue{color:var(--red)}.due.today{color:var(--accent)}
+.mini{border:1px solid var(--line);background:#fbf9ff;border-radius:999px;padding:6px 13px;font-size:12.5px;font-weight:700;color:var(--muted)}
+.mini:hover{color:var(--accent);border-color:var(--accent)}
+.mini.danger:hover{color:var(--red);border-color:var(--red)}
+.empty{border:2px dashed var(--line);border-radius:16px;padding:26px 16px;text-align:center;color:var(--muted);line-height:1.65;background:rgba(255,255,255,.6)}
+.empty svg{width:36px;height:36px;opacity:.45;display:block;margin:0 auto 8px}
+.all-clear{margin-top:26px;padding:34px 20px;text-align:center}
+.all-clear svg{width:54px;height:54px;color:var(--green);margin-bottom:10px}
+.all-clear h2{margin:0 0 6px;font-size:22px}
+.all-clear p{margin:0;color:var(--muted);line-height:1.65}
+.skeleton{height:420px;border-radius:22px;background:linear-gradient(100deg,#e6e0f5 40%,#f4f0fc 50%,#e6e0f5 60%);background-size:200% 100%;animation:sh 1.2s infinite;margin-top:22px}
+@keyframes sh{to{background-position:-200% 0}}
+dialog{border:0;border-radius:22px;padding:0;width:min(520px,calc(100vw - 32px));box-shadow:0 30px 80px rgba(0,0,0,.28)}
+dialog::backdrop{background:rgba(35,25,70,.45);backdrop-filter:blur(3px)}
+.dlg{padding:24px}.dlg h2{margin:0 0 4px;font-size:21px}.dlg .hint{color:var(--muted);font-size:13.5px;margin:0 0 16px}
+.form{display:grid;gap:13px}.form label{font-size:13px;font-weight:800;color:var(--muted);display:grid;gap:6px}
+.form input,.form select,.form textarea{border:1px solid var(--line);border-radius:12px;padding:11px 13px;outline:0;background:#fff;color:var(--ink);font-weight:400}
+.form input:focus,.form select:focus,.form textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:13px}
+.dlg-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
+.swatches{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.swatch{width:36px;height:36px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px var(--line);padding:0}
+.swatch.sel{box-shadow:0 0 0 3px var(--ink)}
+.toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);background:#241d3a;color:#fff;padding:12px 20px;border-radius:999px;font-weight:700;box-shadow:0 16px 40px rgba(0,0,0,.3);transition:.3s;z-index:50;max-width:calc(100vw - 32px);text-align:center}
+.toast.show{transform:translate(-50%,0)}
+.foot{margin-top:22px;color:var(--muted);font-size:13px}
+@media(max-width:640px){.wrap{padding:20px 14px 40px}.grid2{grid-template-columns:1fr}.top-actions{margin-left:0}.field{flex:1 1 100%}.field input{width:100%}.quick input[type=text]{flex:1 1 100%;order:-1}.summary{padding:19px 18px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <div class="eyebrow">TODO FOCUS</div>
+      <h1 id="spaceTitle">待辦追蹤</h1>
+      <p class="sub" id="spaceSubtitle">先處理逾期的，再專心今天的。</p>
+    </div>
+    <div class="top-actions">
+      <button class="btn ghost" id="clearDemoBtn" type="button">清空示範資料</button>
+      <button class="btn" id="settingsBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2Z"/></svg>自訂</button>
+    </div>
+  </header>
+
+  <div class="banner" id="errorBanner" role="alert"></div>
+  <div class="skeleton" id="skeleton"></div>
+
+  <div id="main" hidden>
+    <section class="panel summary">
+      <div class="big-num"><span id="pctNum">0%</span><br><small>整體完成度</small></div>
+      <div class="summary-copy">
+        <p id="summaryText">載入中…</p>
+        <div class="bar"><i id="progressBar" style="width:0%"></i></div>
+        <div class="stat-chips" id="statChips"></div>
+      </div>
+    </section>
+
+    <section class="panel quick" aria-label="快速新增">
+      <span class="bolt"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2Z"/></svg></span>
+      <input type="text" id="quickTitle" maxlength="100" placeholder="快速新增：寫下要做的事，按 Enter 就好">
+      <select id="quickPriority" aria-label="優先級"><option value="high">高優先</option><option value="mid" selected>中優先</option><option value="low">低優先</option></select>
+      <input type="date" id="quickDue" aria-label="到期日">
+      <button class="btn primary" id="quickAdd" type="button">加入</button>
+    </section>
+
+    <div class="filters">
+      <label class="field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="searchInput" type="search" placeholder="搜尋任務、標籤…"></label>
+      <label class="field"><select id="tagFilter" aria-label="依標籤篩選"><option value="">全部標籤</option></select></label>
+      <label class="field"><select id="priFilter" aria-label="依優先級篩選"><option value="">全部優先級</option><option value="high">高優先</option><option value="mid">中優先</option><option value="low">低優先</option></select></label>
+      <label class="toggle"><input type="checkbox" id="showDone" checked>顯示已完成</label>
+    </div>
+
+    <div id="groups"></div>
+  </div>
+  <div class="foot" id="modeHint"></div>
+</div>
+
+<dialog id="taskDialog">
+  <form method="dialog" class="dlg" id="taskForm">
+    <h2 id="taskDialogTitle">編輯任務</h2>
+    <p class="hint">補上期限與標籤，之後就不用靠腦袋記。</p>
+    <div class="form">
+      <label>任務<input id="fTitle" required maxlength="100"></label>
+      <label>備註<textarea id="fBody" rows="3" placeholder="細節、連結、注意事項…"></textarea></label>
+      <div class="grid2">
+        <label>優先級<select id="fPriority"><option value="high">高</option><option value="mid">中</option><option value="low">低</option></select></label>
+        <label>到期日<input id="fDue" type="date"></label>
+      </div>
+      <label>標籤（用逗號分隔）<input id="fTags" maxlength="80" placeholder="工作, 家裡"></label>
+    </div>
+    <div class="dlg-actions">
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn primary" type="submit">儲存任務</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settingsDialog">
+  <form method="dialog" class="dlg" id="settingsForm">
+    <h2>自訂這個 Space</h2>
+    <p class="hint">標題、副標題與主色會存起來，也可以請 Meowse 幫你改。</p>
+    <div class="form">
+      <label>標題<input id="sTitle" maxlength="60"></label>
+      <label>副標題<input id="sSubtitle" maxlength="120"></label>
+      <label>主色</label>
+      <div class="swatches" id="swatches"></div>
+    </div>
+    <div class="dlg-actions">
+      <button class="btn ghost" type="button" data-close>取消</button>
+      <button class="btn primary" type="submit">儲存設定</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+/* ---------- Meowse Space bridge + localStorage fallback ---------- */
+const $=s=>document.querySelector(s);
+const pending=new Map();let seq=0,mode="local",items=[],configItem=null;
+let config={title:"待辦追蹤",subtitle:"先處理逾期的，再專心今天的。",accent:"#7c3aed"};
+window.addEventListener("message",e=>{const d=e.data;if(!d||d.meowse!=="space-action-result")return;const p=pending.get(d.id);if(!p)return;pending.delete(d.id);clearTimeout(p.timer);if(d.ok)p.resolve(d.result);else p.reject(new Error(d.error||"Space bridge 回傳錯誤"));});
+function bridge(action,params){return new Promise((resolve,reject)=>{const id="tf-"+(++seq)+"-"+Date.now();const wait=window.parent===window?400:2500;const timer=setTimeout(()=>{pending.delete(id);reject(new Error("bridge 逾時"));},wait);pending.set(id,{resolve,reject,timer});try{window.parent.postMessage({meowse:"space-action",id,action,params:params||{}},"*");}catch(err){clearTimeout(timer);pending.delete(id);reject(err);}});}
+const LS_KEY=location.pathname;
+function readLocal(){try{const raw=localStorage.getItem(LS_KEY);return raw?JSON.parse(raw):null;}catch(e){return null;}}
+function writeLocal(patch){try{const cur=readLocal()||{};localStorage.setItem(LS_KEY,JSON.stringify(Object.assign(cur,patch)));}catch(e){if(mode==="local")showError("本機儲存失敗："+e.message);}}
+function parseData(row){try{return row&&row.data?JSON.parse(row.data):{};}catch(e){return{};}}
+function uid(){return "id-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8);}
+async function storeAdd(fields){if(mode==="bridge"){const r=await bridge("add_item",fields);const id=(r&&(r.id||(r.row&&r.row.id)||(r.item&&r.item.id)))||uid();const row=Object.assign({id},fields);items.push(row);return row;}const row=Object.assign({id:uid()},fields);items.push(row);persistLocal();return row;}
+async function storeUpdate(id,fields){if(mode==="bridge")await bridge("update_item",Object.assign({id},fields));const it=items.find(x=>String(x.id)===String(id));if(it)Object.assign(it,fields);if(mode==="local")persistLocal();}
+async function storeDelete(id){if(mode==="bridge")await bridge("delete_item",{id});items=items.filter(x=>String(x.id)!==String(id));if(mode==="local")persistLocal();}
+function persistLocal(){writeLocal({items,config,seeded:1});}
+function showError(msg){const b=$("#errorBanner");b.textContent=msg;b.classList.add("show");}
+function clearError(){$("#errorBanner").classList.remove("show");}
+let toastTimer=null;
+function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove("show"),2600);}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function applyConfig(){document.title=config.title||"待辦追蹤";$("#spaceTitle").textContent=config.title||"待辦追蹤";$("#spaceSubtitle").textContent=config.subtitle||"";if(config.accent)document.documentElement.style.setProperty("--accent",config.accent);}
+async function saveConfig(){applyConfig();writeLocal({config,seeded:1});const data=JSON.stringify({title:config.title,subtitle:config.subtitle,accent:config.accent,seeded:1});try{if(configItem)await storeUpdate(configItem.id,{kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data});else configItem=await storeAdd({kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data});}catch(e){showError("設定已存在本機，但寫回 Space 失敗："+e.message);}}
+async function loadStore(seedFn){
+  const local=readLocal();
+  try{const r=await bridge("list_items",{});mode="bridge";items=(r&&r.rows)||[];}
+  catch(e){mode="local";items=(local&&local.items)||[];}
+  configItem=items.find(x=>x.kind==="config")||null;
+  if(configItem){const d=parseData(configItem);if(d.title||d.subtitle||d.accent)config=Object.assign(config,d);}
+  else if(local&&local.config)config=Object.assign(config,local.config);
+  applyConfig();
+  const hasData=items.some(x=>x.kind!=="config");
+  const seededBefore=(local&&local.seeded)||(configItem&&parseData(configItem).seeded);
+  if(!hasData&&!seededBefore){for(const s of seedFn()){try{await storeAdd(s);}catch(e){showError("建立示範資料失敗："+e.message);break;}}writeLocal({seeded:1,config});if(mode==="local")persistLocal();else if(!configItem){try{configItem=await storeAdd({kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data:JSON.stringify(Object.assign({},config,{seeded:1}))});}catch(e){}}}
+  $("#modeHint").textContent=mode==="bridge"?"資料存在 Meowse Space，可以請 Meowse 幫你新增或整理任務。":"目前以本機模式運作（離線可用），資料存在這台裝置的瀏覽器。";
+}
+/* ---------- Demo data ---------- */
+function dstr(offset){const d=new Date();d.setDate(d.getDate()+offset);return d.toISOString().slice(0,10);}
+function seedData(){
+  const mk=(title,body,priority,due,tags,done,sort)=>({kind:"task",title,body,status:done?"done":"open",tag:tags[0]||"",due,sort,data:JSON.stringify({priority,labels:tags,demo:1})});
+  return[
+    mk("回覆客戶窗口的報表範例信","附上每日彙總信的範例截圖，確認收件名單。","high",dstr(-1),["工作"],false,1),
+    mk("把訪談結論整理成一頁摘要","痛點前三名 + 建議下一步，給團隊週會看。","high",dstr(0),["工作"],false,2),
+    mk("繳信用卡帳單","確認自動扣款有沒有成功，沒有就手動繳。","mid",dstr(0),["家裡","財務"],false,3),
+    mk("預約牙醫回診","上次醫生說三個月後回診，挑週六早上。","low",dstr(0),["健康"],false,4),
+    mk("準備下週簡報初稿","先列大綱與三張關鍵圖，細節之後補。","high",dstr(2),["工作"],false,5),
+    mk("訂週末去台南的車票","去程早一點，回程避開尖峰。","mid",dstr(3),["旅行"],false,6),
+    mk("整理桌面檔案到 D 槽","會議記錄與暫存檔分類，桌面只留進行中的。","low",dstr(6),["整理"],false,7),
+    mk("晨間運動 20 分鐘","","mid",dstr(0),["健康"],true,8),
+    mk("把週報寄給主管","","mid",dstr(-1),["工作"],true,9)
+  ];
+}
+/* ---------- Tasks ---------- */
+const PRI={high:"高優先",mid:"中優先",low:"低優先"};
+const PRI_ORDER={high:0,mid:1,low:2};
+let editingId=null;
+function tasks(){return items.filter(x=>x.kind==="task");}
+function tdata(t){return parseData(t);}
+function groupOf(t){
+  if(t.status==="done")return"done";
+  if(!t.due)return"later";
+  const today=dstr(0);
+  if(t.due<today)return"overdue";
+  if(t.due===today)return"today";
+  const diff=Math.round((new Date(t.due)-new Date(today))/86400000);
+  return diff<=7?"upcoming":"later";
+}
+const GROUPS=[
+  {key:"overdue",name:"逾期",icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 8v5M12 16.5h.01"/><path d="M10.3 3.8 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/></svg>'},
+  {key:"today",name:"今天",icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'},
+  {key:"upcoming",name:"即將到來（7 天內）",icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>'},
+  {key:"later",name:"之後 / 未排期",icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'},
+  {key:"done",name:"已完成",icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>'}
+];
+function dueLabel(t){
+  if(!t.due)return{cls:"",text:"未排期"};
+  const today=dstr(0);const diff=Math.round((new Date(t.due)-new Date(today))/86400000);
+  if(t.status!=="done"&&diff<0)return{cls:"overdue",text:"逾期 "+(-diff)+" 天"};
+  if(diff===0)return{cls:"today",text:"今天到期"};
+  if(diff===1)return{cls:"",text:"明天到期"};
+  return{cls:"",text:t.due.slice(5).replace("-","/")+" 到期"};
+}
+function matches(t){
+  const q=$("#searchInput").value.trim().toLowerCase();const tag=$("#tagFilter").value;const pri=$("#priFilter").value;const d=tdata(t);
+  if(tag&&!(d.labels||[]).includes(tag)&&t.tag!==tag)return false;
+  if(pri&&(d.priority||"mid")!==pri)return false;
+  if(!q)return true;
+  return[t.title,t.body,(d.labels||[]).join(" ")].join(" ").toLowerCase().includes(q);
+}
+function refreshTagFilter(){
+  const tags=[...new Set(tasks().flatMap(t=>tdata(t).labels||[]))].sort();
+  const sel=$("#tagFilter");const v=sel.value;
+  sel.innerHTML='<option value="">全部標籤</option>'+tags.map(t=>'<option'+(t===v?" selected":"")+">"+esc(t)+"</option>").join("");
+}
+function render(){
+  refreshTagFilter();
+  const all=tasks();const done=all.filter(t=>t.status==="done").length;
+  const pct=all.length?Math.round(done/all.length*100):0;
+  $("#pctNum").textContent=pct+"%";$("#progressBar").style.width=pct+"%";
+  const counts={overdue:0,today:0,upcoming:0,later:0,done:0};
+  all.forEach(t=>counts[groupOf(t)]++);
+  $("#summaryText").innerHTML=!all.length?"<b>清單是空的。</b>在下方快速新增，把腦中盤旋的事先寫下來。"
+    :counts.overdue?"<b>有 "+counts.overdue+" 件逾期了。</b>先處理最舊的那件，或誠實地重新排期，不要讓它繼續壓著你。"
+    :counts.today?"<b>今天有 "+counts.today+" 件要做。</b>挑最重要的一件先開始，完成的感覺會帶動下一件。"
+    :"<b>今天沒有到期任務。</b>可以提前處理即將到來的，或好好休息。";
+  $("#statChips").innerHTML=
+    (counts.overdue?'<span class="stat red">逾期 '+counts.overdue+"</span>":"")
+    +'<span class="stat">今天 '+counts.today+"</span>"
+    +'<span class="stat amber">即將到來 '+counts.upcoming+"</span>"
+    +'<span class="stat green">已完成 '+counts.done+" / "+all.length+"</span>";
+
+  const showDone=$("#showDone").checked;
+  const box=$("#groups");box.innerHTML="";
+  const visible=all.filter(matches);
+  if(!visible.length){
+    box.innerHTML='<div class="panel all-clear"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m8 12.5 2.5 2.5L16 9.5"/></svg><h2>'+(all.length?"找不到符合的任務":"全部清空，腦袋也清空")+"</h2><p>"+(all.length?"換個關鍵字，或清除篩選條件再看看。":"在上方快速新增第一件要做的事，或享受一下空白。")+"</p></div>";
+    return;
+  }
+  GROUPS.forEach(g=>{
+    if(g.key==="done"&&!showDone)return;
+    const list=visible.filter(t=>groupOf(t)===g.key)
+      .sort((a,b)=>(PRI_ORDER[tdata(a).priority||"mid"]-PRI_ORDER[tdata(b).priority||"mid"])||String(a.due||"9999").localeCompare(String(b.due||"9999"))||(a.sort||0)-(b.sort||0));
+    if(!list.length)return;
+    const sec=document.createElement("section");sec.className="group g-"+g.key;
+    sec.innerHTML='<div class="group-head"><span class="gicon">'+g.icon+"</span><h2>"+g.name+'</h2><span class="count">'+list.length+" 件</span></div>";
+    const listBox=document.createElement("div");listBox.className="tasks";
+    list.forEach(t=>{
+      const d=tdata(t);const due=dueLabel(t);
+      const el=document.createElement("article");el.className="task"+(t.status==="done"?" done":"");
+      el.innerHTML='<button class="check" type="button" aria-label="'+(t.status==="done"?"取消完成":"標記完成")+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></button>'
+        +'<div class="main"><h3>'+esc(t.title)+"</h3>"+(t.body?"<p>"+esc(t.body)+"</p>":"")+"</div>"
+        +'<div class="meta"><span class="pri '+(d.priority||"mid")+'">'+(PRI[d.priority]||PRI.mid)+"</span>"
+        +(d.labels||[]).map(x=>'<span class="tag">'+esc(x)+"</span>").join("")
+        +'<span class="due '+due.cls+'">'+due.text+"</span></div>"
+        +'<button class="mini" data-act="edit" type="button">編輯</button><button class="mini danger" data-act="del" type="button">刪除</button>';
+      el.querySelector(".check").addEventListener("click",async()=>{
+        clearError();
+        try{await storeUpdate(t.id,{status:t.status==="done"?"open":"done"});if(t.status!=="done")toast("完成一件，往前一步");render();}
+        catch(e){showError("更新失敗："+e.message);}
+      });
+      el.querySelector('[data-act="edit"]').addEventListener("click",()=>openTaskDialog(t));
+      el.querySelector('[data-act="del"]').addEventListener("click",async()=>{
+        if(!confirm("刪除任務「"+t.title+"」？"))return;
+        try{await storeDelete(t.id);toast("任務已刪除");render();}catch(e){showError("刪除失敗："+e.message);}
+      });
+      listBox.appendChild(el);
+    });
+    sec.appendChild(listBox);box.appendChild(sec);
+  });
+}
+/* ---------- Quick add & edit ---------- */
+async function quickAdd(){
+  const title=$("#quickTitle").value.trim();if(!title){toast("先寫下要做的事");$("#quickTitle").focus();return;}
+  clearError();
+  try{
+    await storeAdd({kind:"task",title,body:"",status:"open",tag:"",due:$("#quickDue").value||dstr(0),sort:Date.now()%1000000,data:JSON.stringify({priority:$("#quickPriority").value,labels:[]})});
+    $("#quickTitle").value="";toast("已加入清單");render();$("#quickTitle").focus();
+  }catch(e){showError("新增失敗："+e.message);}
+}
+$("#quickAdd").addEventListener("click",quickAdd);
+$("#quickTitle").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();quickAdd();}});
+function openTaskDialog(t){
+  editingId=t.id;const d=tdata(t);
+  $("#fTitle").value=t.title;$("#fBody").value=t.body||"";$("#fPriority").value=d.priority||"mid";
+  $("#fDue").value=t.due||"";$("#fTags").value=(d.labels||[]).join(", ");
+  $("#taskDialog").showModal();setTimeout(()=>$("#fTitle").focus(),50);
+}
+$("#taskForm").addEventListener("submit",async e=>{
+  e.preventDefault();clearError();
+  const t=tasks().find(x=>String(x.id)===String(editingId));if(!t)return;
+  const labels=$("#fTags").value.split(/[,，]/).map(s=>s.trim()).filter(Boolean);
+  const data=Object.assign({},tdata(t),{priority:$("#fPriority").value,labels});
+  try{
+    await storeUpdate(t.id,{title:$("#fTitle").value.trim(),body:$("#fBody").value.trim(),due:$("#fDue").value,tag:labels[0]||"",data:JSON.stringify(data)});
+    $("#taskDialog").close();toast("任務已更新");render();
+  }catch(err){showError("儲存失敗："+err.message);}
+});
+["searchInput","tagFilter","priFilter","showDone"].forEach(id=>$("#"+id).addEventListener("input",render));
+/* ---------- Settings / clear demo ---------- */
+const SWATCHES=["#7c3aed","#6d5cff","#ec4899","#0f766e","#2f7fd0","#f06423","#334155"];
+let pickedAccent=config.accent;
+function renderSwatches(){$("#swatches").innerHTML=SWATCHES.map(c=>'<button type="button" class="swatch'+(c===pickedAccent?" sel":"")+'" data-color="'+c+'" style="background:'+c+'" aria-label="主色 '+c+'"></button>').join("")+'<input type="color" id="accentPicker" value="'+esc(pickedAccent)+'" aria-label="自選主色" style="width:44px;height:36px;border:0;background:none;cursor:pointer">';
+  document.querySelectorAll(".swatch").forEach(b=>b.addEventListener("click",()=>{pickedAccent=b.dataset.color;renderSwatches();}));
+  $("#accentPicker").addEventListener("input",e=>{pickedAccent=e.target.value;document.querySelectorAll(".swatch").forEach(b=>b.classList.toggle("sel",b.dataset.color===pickedAccent));});}
+$("#settingsBtn").addEventListener("click",()=>{$("#sTitle").value=config.title;$("#sSubtitle").value=config.subtitle;pickedAccent=config.accent;renderSwatches();$("#settingsDialog").showModal();});
+$("#settingsForm").addEventListener("submit",async e=>{e.preventDefault();config={title:$("#sTitle").value.trim()||"待辦追蹤",subtitle:$("#sSubtitle").value.trim(),accent:pickedAccent};await saveConfig();$("#settingsDialog").close();toast("設定已儲存");});
+document.querySelectorAll("[data-close]").forEach(b=>b.addEventListener("click",()=>b.closest("dialog").close()));
+$("#clearDemoBtn").addEventListener("click",async()=>{
+  const demos=items.filter(x=>x.kind!=="config"&&parseData(x).demo);
+  if(!demos.length){toast("目前沒有示範資料");return;}
+  if(!confirm("清空 "+demos.length+" 件示範任務？你自己新增的會保留。"))return;
+  clearError();
+  try{
+    if(mode==="bridge"){try{await bridge("clear_demo",{});items=items.filter(x=>x.kind==="config"||!parseData(x).demo);}catch(e){for(const d of demos)await storeDelete(d.id);}}
+    else{items=items.filter(x=>x.kind==="config"||!parseData(x).demo);persistLocal();}
+    writeLocal({seeded:1,config});toast("示範資料已清空");render();
+  }catch(e){showError("清空失敗："+e.message);}
+});
+/* ---------- Boot ---------- */
+$("#quickDue").value=dstr(0);
+(async()=>{try{await loadStore(seedData);}catch(e){showError("載入失敗："+e.message);}finally{$("#skeleton").hidden=true;$("#main").hidden=false;render();}})();
+</script>
+</body>
+</html>

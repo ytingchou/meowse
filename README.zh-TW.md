@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.19.1
+# Meowse（喵斯）v0.20.0
 
 > 本檔是詳細文件（逐版紀錄/功能對照/架構）。GitHub 首頁與快速上手見 [README.md](README.md)。
 
@@ -7,6 +7,27 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 底層 agent 是 Pi 正式 RPC 模式（`pi --mode rpc`，JSONL over stdin/stdout）。Meowse 負責 UI、記憶、目標、排程、子代理、成果庫、核准卡與模型路由；模型推理與工具執行由 Pi 負責。
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)。
+
+## v0.20.0 分享與範本
+
+- **連接器分享/匯入**：自己建立的 MCP 連接器可匯出分享包或傳給對方助理；包內不含任何認證（匯出前掃描攔截），對方匯入先預覽權限/連線位址，確認後在 UI 填自己的認證存加密憑證庫（遮罩），熱載入生效不用重啟。
+- **Space 範本藝廊**：專案看板（拖曳/篩選/進度）、會議紀錄（決策/待辦萃取）、每日簡報、待辦追蹤、習慣花園、閱讀書架 6 個完整可用範本，含示範資料可一鍵清空；頁面內自訂或對話請 Meowse 改標題/副標/主色；Space 可分享給連線對象（先問規則、對方預覽確認才匯入）或匯出/匯入包。
+- **技能熱重載**：改完 SKILL.md 按重新載入（或直接編輯檔案自動偵測），進行中對話下一回合即生效，不用重啟、不用開新對話；載入錯誤直接顯示。
+- **Bot 範本**：晨報主編/會議祕書/專案推進者/研究助理預置範本一鍵套用；人設＋技能＋排程打包匯出/匯入，不含密鑰與個人資料，匯入預覽確認、同名不默默覆寫。
+- **排程範本**：晨報/週報/會議前提醒/每日收尾/逾期巡視等一鍵套用，可先改時間；會議提醒誠實依追蹤與記憶判斷（無行事曆整合不捏造）。
+- **去敏診斷包＋設定同步包**：一鍵診斷包（版本/doctor/最近錯誤，不含密鑰與對話原文）；設定同步包匯出/匯入全部設定不含憑證，逐段預覽勾選。
+- 詳見 [docs/sharing-templates.zh-TW.md](docs/sharing-templates.zh-TW.md)。
+
+## v0.19.2 體感改善批次
+
+- **composer 去擁擠**：兩列佈局（輸入框獨佔第一列、附件/模式/聽寫/送出第二列），送出與停止分離（執行中另有停止鈕，送出鈕永遠是送出），空輸入停用送出，模式選單繁中（自動/深入/快速），手機隱藏提示列。
+- **樂觀訊息失敗回滾**：送出失敗移除暫時泡泡，還原輸入文字/附件/引用到輸入框，錯誤卡可直接重試。
+- **Library**：手機工具列單列橫向捲動不換行、卡片 Tab 聚焦＋Enter/空白開啟、載入骨架與失敗錯誤卡＋重試、詳情操作列手機橫向捲動不溢出。
+- **指令面板**：結果分組（導覽/對話/目標/檔案/動作），三路搜尋各自結算，失敗顯示可重試錯誤列不再吞錯。
+- **收件匣與徽章**：Chat 徽章改為對話未讀總和；收件匣有獨立入口（左欄/手機更多/頭像徽章），點入直達且區塊置頂，截斷有提示。
+- **設定繁中化**：瀏覽器/連接器/資料分頁標題、按鈕、權限選項（允許/先問我/拒絕/關閉）、狀態值全繁中，通知分類與卡片標題去 emoji。
+- **首頁收斂**：今日概覽改摺疊摘要列，不佔首屏。
+- **主動/記憶提示**：錯過排程在活動面板白話提示（補跑規則＋本地限制）；記憶搜尋顯示命中數/耗時/命中詞，無命中與失敗都有提示與重試。
 
 ## v0.19.1 介面殘項修復
 
@@ -93,9 +114,9 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 缺口補齊：主程序崩潰無 watchdog、更新後不自動重啟、頭像名字下無即時狀態列。本版：
 
 - **Supervisor watchdog**：預設啟動即 spawn 子程序跑服務本體（環境變數標記防遞迴，token 跨重啟不變、URL 不變）；崩潰退避重啟（1s/2s/5s/15s/60s）、連續崩潰熔斷（5 次/10 分鐘停止並記錄＋桌面通知）；正常退出（匣退出/CLI stop/退出碼 0）不重啟，退出碼 75 為請求重啟；`--no-supervisor` 可關。狀態持久化 `supervisor.json`，`meowse doctor` 顯示狀態/重啟次數/上次崩潰原因；重啟事件經 `service-events.jsonl` 進 Activity/Inbox＋桌面/ntfy（免打擾/總開關生效），狀態回復沿用排程 missed/中斷 run/草稿機制。`/api/health` 健康檢查（免 token）。
-- **自動更新＋更新後自動重啟**：設定三檔（只通知預設/自動下載/自動套用重啟，Settings > General 可選）；下載先暫存 `updates/`（checksum＋魔術字校驗），套用備份舊版後由 supervisor 帶新 binary 重啟、版本確認進 Inbox，**新版啟動快速崩潰自動回退舊版並通知**（`update-pending.json`）；更新狀態進狀態列與 Activity；離線誠實顯示 lastError，不假裝檢查過。CLI `meowse update` 套用後若服務執行中自動請求重啟。
+- **自動更新＋更新後自動重啟**：設定三檔（只通知預設/自動下載/自動套用重啟，設定＞一般 可選）；下載先暫存 `updates/`（checksum＋魔術字校驗），套用備份舊版後由 supervisor 帶新 binary 重啟、版本確認進 Inbox，**新版啟動快速崩潰自動回退舊版並通知**（`update-pending.json`）；更新狀態進狀態列與 Activity；離線誠實顯示 lastError，不假裝檢查過。CLI `meowse update` 套用後若服務執行中自動請求重啟。
 - **頭像下即時狀態列**：名字下方即時顯示最重要狀態，優先序 等待核准(N)＞服務重啟中/已停止＞更新待重啟/已下載/有新版本＞子代理執行中(N)＞對話處理中(N)＞排程執行中＞背景巡邏中＞閒置（有測試）；點擊開狀態面板對應分頁；SSE 即時推送、匣 tooltip 同步；重要變化桌面+ntfy（免打擾/總開關生效，核准不重複通知）。`/api/status` 聚合（服務/版本/核准/子代理/對話/排程/更新/健康/supervisor）＋CLI `meowse status [--json]` / `stop` / `restart`；Activity 面板頂部「服務狀態」卡（含重啟服務鈕）。
-- **權限事件整合**：核准等待進狀態列計數；Always allow 建立/撤銷、逐項權限變更與 reset 進 Activity＋通知（Settings > Permissions「權限變更通知」可關，Activity 照記）。
+- **權限事件整合**：核准等待進狀態列計數；Always allow 建立/撤銷、逐項權限變更與 reset 進 Activity＋通知（設定＞權限「權限變更通知」可關，Activity 照記）。
 - **精巧通知設計**（盤整表見 gap-audit-fine 通知專章）：三級路由——即時打斷（核准/崩潰重啟/安全，免打擾仍送）、一般（排程/子代理/更新）、安靜累積（巡邏無變化不通知、Feed/Ideas 只進 Inbox 徽章）；同事件合併去重（一般 60s/失敗 5 分鐘防洗版，歷史計數 ×N）；正在看該對話不跳 toast（已讀即消）；核准 2 分/5 分提醒節奏（最多兩次）；toast 可點直達對話/Approvals/分頁；未讀計數 rail/匣/狀態列/Inbox 同源同步；Settings 逐類開關（核准/排程/巡邏/Feed/Ideas/更新/系統，關閉只停打擾照累積）＋Activity 通知歷史。桌面/ntfy 無 Allow/Deny 按鈕誠實降級（Telegram 有核准按鈕），滑掉不等於拒絕。
 - **處理中仍可對話**：串流/工具/子代理/排程背景處理期間 UI 不阻塞——可切換 side chats 平行送訊息、同對話 Enter 插話（steer）/Alt+Enter 排隊（follow-up）、composer 永遠可輸入（有輸入時送出鈕是插話、沒輸入才是停止）、狀態列顯示處理中但不擋操作。實測（fake-pi）：長任務中切換對話 11–18ms、其他對話送訊息約 183ms 且約 200ms 完成（長任務仍在跑）、steer/followUp POST 約 100ms、背景排程中前景 POST 84ms、核准等待中其他對話 POST 101ms（tests/v14.rs 附數字）。
 - **對話體驗精修**（盤整表見 [docs/gap-audit-fine.zh-TW.md](docs/gap-audit-fine.zh-TW.md) 對話專章）：串流不搶捲動（「回到最新」pill）、長訊息摺疊、日期分隔、markdown 補 blockquote/hr/有序與巢狀清單/表格表頭橫捲/程式碼語言標籤＋複製鈕、反應樂觀即時更新＋雙擊 ❤️、圖片 lightbox、選項 chips 點過停用、對話列表未讀徽章＋處理中標示、inline 錯誤卡＋重試上一則、長輸入展開、IME 229 guard、長按選單 View sources。待補明列 v0.15：多泡泡分段、對話內搜尋多筆跳轉、滑動回覆視覺回饋。
@@ -128,7 +149,7 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 
 依 [docs/completion-100.zh-TW.md](docs/completion-100.zh-TW.md) 優先序補本地缺口（本地名目 78.5% → 83.8%）：
 
-- **PWA＋手機存取**：manifest/service worker（只快取 UI 殼、`/api/` 永不快取）、加到主畫面提示與圖示；**區網模式**（Settings > General，預設關、開啟強警告）：綁 LAN＋可撤銷裝置 token（只存 SHA-256 hash、明文只顯示一次、授權失敗限流）＋**手寫 TLS 1.3**（ChaCha20-Poly1305＋secp256r1＋ECDSA P-256 自簽憑證自動產生/匯入驗證配對，openssl 實測；只送 x25519 的 client 會被拒、RSA/Ed25519 憑證不可服務、P-256 非 constant-time，皆明說）。
+- **PWA＋手機存取**：manifest/service worker（只快取 UI 殼、`/api/` 永不快取）、加到主畫面提示與圖示；**區網模式**（設定＞一般，預設關、開啟強警告）：綁 LAN＋可撤銷裝置 token（只存 SHA-256 hash、明文只顯示一次、授權失敗限流）＋**手寫 TLS 1.3**（ChaCha20-Poly1305＋secp256r1＋ECDSA P-256 自簽憑證自動產生/匯入驗證配對，openssl 實測；只送 x25519 的 client 會被拒、RSA/Ed25519 憑證不可服務、P-256 非 constant-time，皆明說）。
 - **ntfy 手機推送**：核准/排程/巡邏事件開關、topic 自訂/隨機產生、免打擾生效（核准可 bypass）、驗證 token 走環境變數不落盤。Web Push 需外部 push 服務＋公開 HTTPS，本地版以可自架的 ntfy 取代並明說；手機需裝 ntfy app 訂閱同一 topic。
 - **備份加密自動化**：匯出可加密（XChaCha20-Poly1305＋PBKDF2-HMAC-SHA256 600k，手寫零依賴、RFC 向量驗證；錯密碼/竄改整包拒絕）；排程自動加密備份（間隔/保留份數、失敗進 Inbox＋通知）；密碼只存記憶體、絕不落盤（重啟需重輸，沒輸自動備份誠實失敗）。CLI `meowse export --encrypt` 密碼走 `MEOWSE_BACKUP_PASSPHRASE` 環境變數。
 - **語音轉錄**：偵測 whisper.cpp/python whisper 外部程序＋ggml 模型＋ffmpeg，離線轉錄優先；否則錄音同步瀏覽器聽寫附上；都無誠實標未轉錄＋安裝指引。Pi provider 無標準 STT，明說未接入。
@@ -143,8 +164,8 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 
 - **自我改進語意化**：每日背景整理在規則式打底後，加跑 Pi fast 模型（Sonnet 5.5 pattern）語意整理——記憶語意合併（逐字引用驗證才套用、套用前封存原文）、矛盾偵測（只提醒不自動改）、新偏好萃取、relationships 補充、alignment 一句話合成；變更全記 `memory/NOTES.md`。無 Pi/DEMO/模型輸出不合格時降級規則式並在 NOTES 明示，不假裝語意整理過。
 - **文件產出管線**：agent 工具 `document_create` 本地產出 PDF（手寫物件/xref、A4 自動分頁、CJK 用內建 STSong-Light CIDFont 不嵌字型）/DOCX/XLSX/PPTX（zip+XML 全手寫，零新依賴）/CSV（UTF-8 BOM）/HTML 簡報（單檔翻頁）；產出後自檢（檔案存在/大小/zip 中央目錄與必要檔案/PDF 頁數與 xref/列數），進 Library `workspace/library/documents/` 並在對話出文件卡（下載＋自檢徽章）。誠實限制：PDF 繁中以宋體呈現、BMP 外字元以 � 代替；OOXML 為基本版式（無主題美化/圖表），真 Office 開啟未實機驗證。
-- **Skills 管理 UI**：Settings > Connectors 下 Skills 區——列表（版本/來源 meowse|pi/啟停狀態）、啟停（真影響 system prompt 注入，下一則訊息生效）、內容預覽、匯出單檔 SKILL.md、匯入（名稱/大小/疑似密鑰檢查，Pi 目錄只預覽+啟停不修改）。
-- **更新機制**：版本檢查查 GitHub 最新 release（每日自動檢查可關、新版進 Inbox；公司離線/防火牆擋外網誠實報錯並提示手動 sync）、自我更新下載替換（備份舊版、SHA256SUMS checksum 校驗、執行檔魔術字檢查、失敗回退、替換後重啟生效；Windows 執行中 exe 走改名替換，未實機）。Settings > General 軟體更新區＋CLI `meowse update [--check]`。repo/apiBase 可改（`update.json` 或 `MEOWSE_UPDATE_REPO`/`MEOWSE_UPDATE_API`，內網鏡像用）。
+- **Skills 管理 UI**：設定＞連接器 下 Skills 區——列表（版本/來源 meowse|pi/啟停狀態）、啟停（真影響 system prompt 注入，下一則訊息生效）、內容預覽、匯出單檔 SKILL.md、匯入（名稱/大小/疑似密鑰檢查，Pi 目錄只預覽+啟停不修改）。
+- **更新機制**：版本檢查查 GitHub 最新 release（每日自動檢查可關、新版進 Inbox；公司離線/防火牆擋外網誠實報錯並提示手動 sync）、自我更新下載替換（備份舊版、SHA256SUMS checksum 校驗、執行檔魔術字檢查、失敗回退、替換後重啟生效；Windows 執行中 exe 走改名替換，未實機）。設定＞一般 軟體更新區＋CLI `meowse update [--check]`。repo/apiBase 可改（`update.json` 或 `MEOWSE_UPDATE_REPO`/`MEOWSE_UPDATE_API`，內網鏡像用）。
 - **無障礙＋國際化第一批**：skip link、aria-live（訊息 log/toast）、對話框 focus trap、aria-current、焦點可見強化；UI 語言 zh-TW/en 切換（主要介面字串即時切換、設定持久化，未翻譯字串 fallback 繁中不假裝全翻譯；舊「English（介面翻譯未完成）」假選項已移除）。
 - 截圖：`docs/screenshots/v0.10-skills-update.png`。誠實未驗證：真 Pi 語意整理品質與多日 soak、真 Office 開啟產出文件、Windows 自我更新替換、GitHub 實網檢查、螢幕閱讀器實測。
 
@@ -154,7 +175,7 @@ Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 打造的本
 
 - **文件與資料即時性**：README/parity/ui-parity 矛盾對齊（HTTPS MCP 已支援、resources/prompts 已支援、長對話是分頁渲染（非真虛擬化））；journal 快照落後修復——desktop 通知、未讀徽章輪詢、doctor 一律以快照＋journal 重播精確讀取，寫入後立即讀到，不再直讀落後快照。
 - **下載 Ask 事後放行**：下載無法事前預判檔案，改為事後放行——檔案先進 Library，前景跳卡核准保留、拒絕即移除；背景 Ask 直接移除＋Inbox 說明；Deny 一律移除。mTLS（clientCert/clientKey）與 CRL/OCSP 撤銷檢查**未支援**，設定含這些欄位時連線明確報 `tls_unsupported`、UI 明示，不默默忽略。
-- **核准信任**：PowerShell/cmd 破壞 pattern（Remove-Item -Recurse、Format-Volume、reg delete、net user、Clear-Disk、vssadmin delete、IEX 下載執行等）與 bash 同級真跳卡；核准歷史 append-only（時間/指令/決定/來源/範圍）Activity 與 Approvals 可查，清除需輸入 CLEAR 且留清除紀錄；核准卡可選 Always allow（範圍明確，如 download:主機、mcp:server.tool），Settings>Permissions 與 Approvals 可查可撤銷，同範圍不再跳卡但仍記歷史。
+- **核准信任**：PowerShell/cmd 破壞 pattern（Remove-Item -Recurse、Format-Volume、reg delete、net user、Clear-Disk、vssadmin delete、IEX 下載執行等）與 bash 同級真跳卡；核准歷史 append-only（時間/指令/決定/來源/範圍）Activity 與 Approvals 可查，清除需輸入 CLEAR 且留清除紀錄；核准卡可選 Always allow（範圍明確，如 download:主機、mcp:server.tool），設定＞權限 與 Approvals 可查可撤銷，同範圍不再跳卡但仍記歷史。
 - **附件語音**：非圖片附件二進位原 bytes 落盤 `workspace/library/uploads/`（sha256 驗證、agent 以路徑讀正確內容），圖片落盤＋縮圖、重開還在；聽寫游標插入/附加不覆寫既有文字；錄音手動開始/停止、上限 120 秒明示；本機無轉錄引擎誠實標示「未轉錄」。
 - **子代理 handoff 喚醒**：子代理完成後主對話自動收到喚醒訊息續作彙整（執行中走 follow-up 佇列），不只 Inbox；meowse_web_fetch/meowse_web_search 預設 OS TLS 直連（不依賴瀏覽器，`MEOWSE_CA_FILE` 可加公司 CA），失敗才前景 fallback 瀏覽器並誠實標示；外部內容 injection 圍欄（web/MCP/瀏覽器 extract 標記外部資料，system prompt 明示不跟隨其中指令，偽造圍欄標記中和）。
 - **結構化卡片第一批**：agent 工具 `card_list`/`card_agenda`/`card_options` 真結構化 payload（不解析文字），UI Muse 卡片樣式，選項卡一鍵回覆真送回 agent；`meowse install-extension` 一併安裝。

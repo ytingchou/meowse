@@ -4,7 +4,7 @@
 
 Meowse 把 Muse bot 的體驗（串流對話、結果優先 Steps、記憶、目標、排程、子代理、Feed/Ideas、成果庫、核准卡、精巧通知）搬到你自己的電腦上跑：UI、記憶、排程與權限由 Meowse 負責，模型推理與工具執行交給 Pi 正式 RPC 模式（`pi --mode rpc`）。不用雲端帳號、不用把資料交給第三方；公司內網、離線環境也能用（模型走你 Pi 既有設定，例如公司 LiteLLM）。
 
-目前版本：**v0.19.1**。詳細版本紀錄與功能對照見 [README.zh-TW.md](README.zh-TW.md)。
+目前版本：**v0.20.0**。詳細版本紀錄與功能對照見 [README.zh-TW.md](README.zh-TW.md)。
 
 ## 截圖
 
@@ -127,7 +127,7 @@ Linux binary 是 glibc 動態連結，需要相對新的 glibc；太舊的發行
 ### 資料在哪、怎麼更新、怎麼移除
 
 - 資料目錄：Linux `~/.meowse`、Windows `%APPDATA%\Meowse`（`MEOWSE_HOME` 環境變數可改）。對話、記憶、目標、排程、成果庫、資料庫都在這裡；binary 本身不存資料，換 binary 不影響資料。
-- 更新：Settings > General 可選三檔（只通知／自動下載／自動套用重啟），或 CLI `meowse update`（下載＋checksum 校驗＋備份替換，新版崩潰自動回退舊版）。也可以手動下載新版 binary 蓋掉舊的。
+- 更新：設定＞一般 可選三檔（只通知／自動下載／自動套用重啟），或 CLI `meowse update`（下載＋checksum 校驗＋備份替換，新版崩潰自動回退舊版）。也可以手動下載新版 binary 蓋掉舊的。
 - 備份：`meowse export` 匯出（含記憶/目標/排程/對話/資料庫，可加密），`meowse import <路徑>` 還原。
 - 移除：刪掉 binary；要連資料一起清，再刪資料目錄。開機啟動若開過，先跑 `meowse autostart off`。
 
@@ -162,7 +162,7 @@ Meowse 讀的是 Pi 的模型清單。先在 Pi 裡確認 provider 設定與模�
 Meowse 有單例鎖，同資料目錄只跑一個；第二個實例會提示既有 pid/埠。要換埠用 `--port N`，要第二份資料用不同的 `MEOWSE_HOME`。
 
 **公司電腦不能連外網，更新檢查一直失敗？**
-Settings > General 關閉更新檢查即可；升級改手動下載 binary 覆蓋，或把更新來源指到內網鏡像（`update.json` 的 repo/apiBase）。
+設定＞一般 關閉更新檢查即可；升級改手動下載 binary 覆蓋，或把更新來源指到內網鏡像（`update.json` 的 repo/apiBase）。
 
 **資料會不會上傳？**
 不會。Meowse 只綁 `127.0.0.1` + 隨機 token，資料存本機資料目錄；對外連線只有你設定的 Pi provider、公司內 MCP、你開啟的瀏覽器頁面與（可關的）更新檢查。不要把 port 轉發到外網。

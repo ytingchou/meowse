@@ -107,8 +107,8 @@ fn extension_schema_hardened_and_counts() {
         assert!(v162::schema_risk_scan(src).is_empty(), "{} schema 風險", name);
         total += v162::count_tools(src);
     }
-    // agent-tools 60 + browser 13 + mcp 6，approval 無工具
-    assert_eq!(total, 83, "工具總數");
+    // agent-tools 69 + browser 13 + mcp 6，approval 無工具（v0.20 新增 5 個 meowse_ 工具）
+    assert_eq!(total, 88, "工具總數");
     for (name, src) in v162::EXTENSIONS.iter().skip(1) {
         assert!(src.contains("additionalProperties: false"), "{} 頂層應明示", name);
         assert!(src.contains("additionalProperties: true"), "{} object 欄位應明示", name);
@@ -125,7 +125,7 @@ fn doctor_lines_and_uninstall() {
     // 未安裝
     let lines = v162::extension_doctor_lines(&dir);
     assert!(lines.iter().any(|l| l.contains("meowse-approval.ts：未安裝")), "{:?}", lines);
-    assert!(lines.iter().any(|l| l.contains("工具總數") && l.contains("83")), "{:?}", lines);
+    assert!(lines.iter().any(|l| l.contains("工具總數") && l.contains("88")), "{:?}", lines);
     let (lines, removed, failed) = v162::uninstall_extensions(&dir);
     assert_eq!((removed, failed), (0, 0));
     assert!(lines.iter().all(|l| l.contains("未安裝")));
