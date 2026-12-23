@@ -223,7 +223,7 @@ process.exit(failed ? 1 : 0);
     let dir = temp_home("node-ext");
     let file = dir.join("check.mjs");
     std::fs::write(&file, script).unwrap();
-    match std::process::Command::new("node").arg(&file).output() {
+    match std::process::Command::new("node").arg(&file).env("MEOWSE_LOCAL_APPROVAL", "1").output() {
         Ok(out) => {
             assert!(out.status.success(),
                 "extension handler 驗證失敗：{}",
@@ -314,6 +314,8 @@ fn v09_download_posthoc_ask_deny_background() {
     let auth = util::new_id("auth");
     let app = App::new(home.clone(), auth.clone(), true);
     let port = start_server(app.clone());
+    // v0.18 權限簡化後本地預設放行；本測試驗事後卡，先開啟本地核准
+    http_req(port, "PUT", "/api/config", &auth, Some(json!({"localApproval": true})));
     let chat_id = make_chat(port, &auth);
     let dl_dir = home.join("workspace/library/downloads");
     std::fs::create_dir_all(&dl_dir).unwrap();

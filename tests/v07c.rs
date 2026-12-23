@@ -256,6 +256,8 @@ fn v07c_approval_notify_inbox_fallback_and_pending_sync() {
     let space_path = "workspace/spaces/v07c-note.html";
     http_req(port, "POST", "/api/spaces/file", &auth,
         Some(json!({"path": space_path, "content": "<h1>hi</h1>"})));
+    // v0.18 權限簡化後本地預設放行；本測試驗核准卡，先開啟本地核准
+    http_req(port, "PUT", "/api/config", &auth, Some(json!({"localApproval": true})));
     http_req(port, "PUT", "/api/permissions", &auth, Some(json!({"permissions": {
         "connectors": {}, "websites": {},
         "spaces": {space_path: "ask"}, "schedules": {}}})));
@@ -351,7 +353,7 @@ fn v07c_ui_contracts() {
         // quick-chat fragment 聚焦
         "#quick-chat",
         // Permissions 語意文案
-        "Spaces Ask：讀取放行", "Schedules Ask：不自動執行",
+        "本地危險指令核准", "助理連線分享規則",
         // Space bridge 來源驗證
         "e.source!==frame.contentWindow", "space-state-result",
         // 語音真上傳

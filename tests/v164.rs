@@ -153,7 +153,7 @@ fn frontend_running_state_guards_present() {
         "async function reconcileRunning",
         "sse.onopen=()=>{guard(reconcileRunning())}",
         "case \"delta\":if(mine&&state.running)",
-        "case \"tool\":if(mine&&state.running&&d.step)",
+        "case \"thinking\": case \"tool\": break",
         "markListRunning(d.chatId,!!d.running)",
     ] {
         assert!(html.contains(needle), "index.html 缺少守衛：{}", needle);

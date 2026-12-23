@@ -368,6 +368,11 @@ fn mcp_api_approval_flow() {
     assert_eq!(status, 403, "background: {}", v);
     assert_eq!(v["errorKind"], "background_denied");
 
+    // v0.18 權限簡化：本地預設放行；此測試驗核准卡路徑，先開啟本地核准
+    let (status, _) = http_req(port, "PUT", "/api/config", auth(),
+        Some(json!({"localApproval": true})));
+    assert_eq!(status, 200);
+
     // 寫工具 ask：背景 thread 呼叫，主 thread 從 doctor 拿 pending help 後核准
     let caller = std::thread::spawn(move || {
         http_req(

@@ -502,7 +502,7 @@ fn v08c_ui_and_extension_shape() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let ui = std::fs::read_to_string(root.join("assets/index.html")).unwrap();
     for needle in ["View sources", "data-sources", "msgShown", "libShown",
-                   "feedShown", "loadEarlier", "已阻擋 blocked", "unblock",
+                   "feedShown", "loadEarlier", "已阻擋", "unblock",
                    "自我改進（每日整理）", "siNotes", "content-visibility"] {
         assert!(ui.contains(needle), "UI 缺 {}", needle);
     }

@@ -1,5 +1,5 @@
 /**
- * Meowse extension version: 0.17.2
+ * Meowse extension version: 0.19.1
  * meowse-agent-tools.ts -- Pi extension: schedule + memory tools via Meowse.
  *
  * Tools: schedule_create/list/update/delete/run_now, memory_search/save/forget,
@@ -357,6 +357,18 @@ export default function (pi: any): void {
   reg("memory_correct", "糾正記憶",
     "糾正一條記憶 claim（需 claimId 先 memory_explain 查 + text 新事實）。舊 claim 標 superseded 保留出處鏈，新 claim 生效。",
     { claimId: "string", text: "string" });
+  reg("meowse_avatar_get", "看目前頭像",
+    "讀目前 avatar 設定（color/bg/accessory/expression）。使用者要改頭像前先看現況。",
+    {});
+  reg("meowse_avatar_set", "修改頭像",
+    "對話式修改助理 avatar（本地 SVG 貓，離線可用）。color: orange/gray/black/white/pink/blue/mint/purple；bg: soft/sky/mint/pink/lavender/gray；accessory: none/sunglasses/bow/hat/scarf；expression: default/happy/sleepy；reset=true 還原預設。預設出預覽卡等使用者確認套用，使用者明說直接換才 apply=true。不要只口頭答應。",
+    { color: "string?", bg: "string?", accessory: "string?", expression: "string?", reset: "boolean?", apply: "boolean?" });
+  reg("meowse_network_list", "列出助理連線",
+    "列出 Meowse Network 已連線的對方助理（id/主人/助理名/分享規則）。傳訊息前先查，不要捏造 id。",
+    {});
+  reg("meowse_network_send", "傳訊息給對方助理",
+    "傳訊息/提問/傳話/協調/待辦給已連線的對方助理（connectionId 先 meowse_network_list 查；kind: message/question/relay/coordination/todo/request）。分享規則為先問我時會出確認卡等主人核准，不要假裝已送出。",
+    { connectionId: "string", text: "string", kind: "string?" });
   reg("document_create", "產出文件",
     "產出文件進 Library 並出文件卡（Meowse 自檢格式）。format: pdf/docx/xlsx/csv/pptx/html，title 必填。內容：sections [{heading,paragraphs[],bullets[]}]、tables [{title,headers[],rows[[]]}]、slides [{title,bullets[],notes}]，依 format 擇用。要報告/簡報/試算表就用這個，不要貼文字假裝交付。",
     { format: "string", title: "string", body: "string?", sections: "array?", tables: "array?", slides: "array?" });

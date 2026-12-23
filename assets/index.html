@@ -77,7 +77,20 @@ a{color:var(--accent)} .muted{color:var(--muted);font-size:13px}.small{font-size
 .seg button.active{background:var(--surface);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .pill{font-size:11.5px;border:1px solid var(--border);border-radius:999px;padding:1px 8px;color:var(--muted)}
 .pill.ok{color:var(--ok);border-color:var(--ok)} .pill.warn{color:var(--warn);border-color:var(--warn)} .pill.bad{color:var(--danger);border-color:var(--danger)}
-.empty{text-align:center;color:var(--muted);padding:56px 20px}
+.empty,.lib-empty{border:1.5px dashed var(--border);border-radius:16px;padding:40px 20px;text-align:center;color:var(--muted);margin-top:16px}
+.empty strong,.lib-empty strong{display:block;color:var(--text);font-size:15.5px;margin-bottom:6px}
+.empty .row,.lib-empty .row{justify-content:center;margin-top:14px}
+.error-card{border:1px solid var(--danger);border-radius:16px;padding:22px;text-align:center;color:var(--muted);margin-top:16px;background:var(--surface)}
+.error-card strong{display:block;color:var(--danger);font-size:15.5px;margin-bottom:6px}
+.error-card .row{justify-content:center;margin-top:14px}
+button[data-busy="1"]{opacity:.55;pointer-events:none}
+.goal-more{display:none!important}
+.set-group>summary{cursor:pointer;font-weight:650;padding:2px 0}
+.set-nav{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 4px}
+.doctor-row{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--border);font-size:13.5px}
+.doctor-row:last-child{border-bottom:0}
+.doctor-row .k{flex:0 0 128px;color:var(--muted)}
+.doctor-row .v{flex:1;min-width:0;overflow-wrap:anywhere}
 .skel{height:16px;border-radius:8px;background:linear-gradient(90deg,var(--muted-bg),var(--hover),var(--muted-bg));margin:10px 0;animation:pulse 1.4s infinite}
 @keyframes pulse{50%{opacity:.5}}
 /* ---- chat column ---- */
@@ -85,6 +98,20 @@ a{color:var(--accent)} .muted{color:var(--muted);font-size:13px}.small{font-size
 #avatarBtn{display:inline-flex;flex-direction:column;align-items:center;gap:3px;padding:4px 14px;border-radius:16px}
 .avatar{width:46px;height:46px;border-radius:50%;background:var(--accent-soft);display:flex;align-items:center;justify-content:center;font-size:25px;border:1px solid var(--border)}
 .avatar.sm{width:30px;height:30px;font-size:16px;flex:0 0 30px}
+.avatar{overflow:hidden;padding:0}
+.avatar svg{width:100%;height:100%;display:block}
+.avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.avatar .cat{transform-origin:50% 62%;animation:avBreathe 3.6s ease-in-out infinite}
+.avatar .eye{transform-origin:center;transform-box:fill-box;animation:avBlink 4.8s infinite}
+@keyframes avBreathe{0%,100%{transform:scale(1)}50%{transform:scale(1.035)}}
+@keyframes avBlink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.08)}}
+.avatar[data-avstate="working"]{animation:avWork 1.1s ease-in-out infinite;box-shadow:0 0 0 0 var(--accent-soft)}
+@keyframes avWork{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.5px)}}
+.avatar[data-avstate="approval"]{animation:avWiggle 1.6s ease-in-out infinite}
+@keyframes avWiggle{0%,100%{transform:rotate(0)}25%{transform:rotate(-4deg)}75%{transform:rotate(4deg)}}
+.avatar.av-pop{animation:avPop .55s ease}
+@keyframes avPop{40%{transform:scale(1.14)}}
+@media (prefers-reduced-motion:reduce){.avatar,.avatar .cat,.avatar .eye{animation:none!important}}
 #assistantName{font-weight:600;font-size:14.5px}
 #statusLine{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);line-height:1.3;max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #statusLine .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:0 0 7px}
@@ -144,9 +171,9 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 .msg-actions button{padding:3px 8px;color:var(--muted);font-size:12.5px;border-radius:8px}
 .reactions{display:flex;gap:4px;margin-top:4px}
 .reactions span{border:1px solid var(--border);border-radius:999px;padding:0 8px;font-size:13px;background:var(--surface)}
-.steps{border:1px solid var(--border);border-radius:12px;padding:8px 13px;margin:8px 0;background:var(--muted-bg);font-size:13.5px;color:var(--muted)}
-.steps summary{cursor:pointer;color:var(--text)}
-.steps li{margin:3px 0}.steps .err{color:var(--danger)}
+/* v0.18 結果優先：不呈現工具步驟/thinking，只顯示處理中活動指示 */
+.activity{display:inline-flex;align-items:center;gap:8px;color:var(--muted);font-size:13.5px;padding:6px 2px}
+.activity .typing{padding:0}
 .help-card{border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px;margin:12px 0;background:var(--surface);max-width:760px}
 .help-card h3{margin:0 0 6px;font-size:15.5px}
 .typing{display:inline-flex;gap:4px;padding:8px 2px}.typing i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:pulse 1.2s infinite}
@@ -208,15 +235,15 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 .menu{position:fixed;background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow);padding:6px;z-index:80;min-width:190px}
 .menu button{display:flex;width:100%;text-align:left;padding:8px 12px;border-radius:9px;gap:9px;align-items:center}
 .menu button.danger{color:var(--danger)}
-#toasts{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:100;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
-.toast{background:var(--text);color:var(--bg);border-radius:999px;padding:9px 18px;font-size:14px;box-shadow:var(--shadow);max-width:88vw}
+#toasts{position:fixed;bottom:calc(110px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:100;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
+.toast{pointer-events:auto;background:var(--text);color:var(--bg);border-radius:999px;padding:9px 18px;font-size:14px;box-shadow:var(--shadow);max-width:88vw}
 .toast.error{background:var(--danger);color:#fff}
 .reaction-tray{display:flex;gap:2px;padding:4px}
 .reaction-tray button{font-size:20px;padding:5px 8px;border-radius:50%}
 /* feed / ideas / goals / library */
 .kicker{color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
 .feed-card h2{font-size:20px;margin:4px 0 8px;line-height:1.35}
-.card-actions{display:flex;gap:4px;margin-top:12px;border-top:1px solid var(--border);padding-top:10px}
+.card-actions{display:flex;flex-wrap:wrap;gap:4px;margin-top:12px;border-top:1px solid var(--border);padding-top:10px}
 .card-actions button{padding:5px 12px;color:var(--muted);border-radius:999px;font-size:13.5px;display:inline-flex;gap:6px;align-items:center}
 .card-actions button.loved{color:#d6336c}
 .idea-card{transition:transform .18s,opacity .18s;touch-action:pan-y}
@@ -263,8 +290,6 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 .lib-list [data-libmenu]{position:static;flex:0 0 auto}
 .lib-list .pin-mark{position:static;flex:0 0 auto}
 .lib-list [data-libcheck]{position:static;flex:0 0 auto}
-.lib-empty{border:1.5px dashed var(--border);border-radius:16px;padding:40px 20px;text-align:center;color:var(--muted);margin-top:16px}
-.lib-empty strong{display:block;color:var(--text);font-size:15.5px;margin-bottom:6px}
 #libUsage{margin-top:14px}
 /* v0.17.1 Library 詳情：選取 item 後整頁切換（不再貼在列表下方）。
    標題列（返回/名稱/徽章/上一個下一個/關閉）＋操作列一排可見＋
@@ -358,6 +383,10 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
   #setNav{width:100%;flex:0 0 auto;display:flex;overflow-x:auto;padding:12px;gap:4px}
   #setNav h2{display:none} #setNav button{width:auto;white-space:nowrap}
   #mobileHead{display:flex!important}
+  .goal-card .card-actions .goal-secondary{display:none}
+  .goal-card .card-actions .goal-more{display:inline-flex!important}
+  .goal-card .card-actions{gap:2px}
+  .subgoal{margin-left:12px}
 }
 #mobileHead{display:none;align-items:center;gap:4px;padding:8px 10px 0}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
@@ -452,9 +481,44 @@ kbd{background:var(--muted-bg);border:1px solid var(--border);border-bottom-widt
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 let token=new URLSearchParams(location.search).get("token")||"";
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-async function api(path,opt={}){const r=await fetch(path,{...opt,headers:{"Content-Type":"application/json","x-meowse-token":token,...(opt.headers||{})}});
-  const t=await r.text();let d;try{d=JSON.parse(t)}catch(e){d={ok:false,error:t}}
-  if(!r.ok)throw new Error(d.error||("HTTP "+r.status));return d}
+/* v0.19.1 統一防重複送出：記住觸發按鈕/開關，api 進行中停用它，
+   同一按鈕的第二次點擊在 capture 階段就擋下（async handler 不會重跑）。
+   導覽/分頁/送出（停止）鈕不擋，切換與停止永遠可用。 */
+let lastTrigger=null;
+const triggerExempt=el=>!el||el.id==="sendBtn"||el.hasAttribute("data-nav")||
+  el.hasAttribute("data-setpane")||el.hasAttribute("data-sptab")||
+  el.closest("#modalOverlay")||el.closest("#palette");
+document.addEventListener("click",e=>{
+  const b=e.target.closest("button");
+  if(b&&b.dataset.busy==="1"){e.preventDefault();e.stopPropagation();return}
+  if(b&&!triggerExempt(b))lastTrigger=b;
+},true);
+document.addEventListener("change",e=>{
+  const el=e.target;
+  if(el&&(el.tagName==="SELECT"||(el.tagName==="INPUT"&&el.type==="checkbox"))&&!triggerExempt(el))lastTrigger=el;
+},true);
+function busyStart(el){
+  if(!el||triggerExempt(el)||!el.isConnected)return null;
+  el.dataset.busyCount=String((+el.dataset.busyCount||0)+1);
+  el.dataset.busy="1";el.setAttribute("aria-busy","true");
+  if("disabled" in el)el.disabled=true;
+  return el;
+}
+function busyEnd(el){
+  if(!el)return;
+  const n=(+el.dataset.busyCount||1)-1;
+  if(n>0){el.dataset.busyCount=String(n);return}
+  delete el.dataset.busyCount;delete el.dataset.busy;el.removeAttribute("aria-busy");
+  if("disabled" in el&&el.isConnected)el.disabled=false;
+}
+async function api(path,opt={}){
+  const busyEl=busyStart(lastTrigger);
+  try{
+    const r=await fetch(path,{...opt,headers:{"Content-Type":"application/json","x-meowse-token":token,...(opt.headers||{})}});
+    const t=await r.text();let d;try{d=JSON.parse(t)}catch(e){d={ok:false,error:t}}
+    if(!r.ok)throw new Error(d.error||("HTTP "+r.status));return d;
+  }finally{busyEnd(busyEl)}
+}
 const get=p=>api(p), post=(p,b)=>api(p,{method:"POST",body:JSON.stringify(b||{})}),
       patch=(p,b)=>api(p,{method:"PATCH",body:JSON.stringify(b||{})}),
       put=(p,b)=>api(p,{method:"PUT",body:JSON.stringify(b||{})}),
@@ -524,9 +588,70 @@ const I={
  music:'<path d="M9 18V6l10-2v11"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="15" r="2.5"/>',
 };
 const icon=(n,sz)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" ${sz?`width="${sz}" height="${sz}"`:""} aria-hidden="true">${I[n]||""}</svg>`;
-const state={view:"chat",chats:[],chatId:null,chat:null,running:false,streamText:"",thinkingText:"",streamSteps:[],
-  identity:{assistantName:"喵斯",assistantEmoji:"🐱",theme:"light"},config:{},status:null,replyTo:null,attachments:[],
-  spTab:"activity",setPane:"general",libSection:"all",libSort:"mtime",libGrid:true,libSelect:false,libSelected:new Set(),
+/* v0.18 animated avatar：本地 SVG 貓（離線、不依賴雲端生圖），
+   spec={color,bg,accessory:none|sunglasses|bow|hat|scarf,expression:default|happy|sleepy,image?}
+   閒置呼吸+眨眼、working 上下律動、approval 輕晃、完成 pop；reduced-motion 由 CSS 停用 */
+const AV_COLORS={orange:"#f5a623",gray:"#9aa3ad",black:"#3a3f47",white:"#eef0f2",pink:"#f4a7c3",blue:"#7fb2e5",mint:"#8fd0b2",purple:"#b79ce0"};
+const AV_BGS={soft:"#fdeeda",sky:"#e3eefb",mint:"#e2f4ea",pink:"#fde7f0",lavender:"#eee9fb",gray:"#eef0f2"};
+function avatarSpec(){return (state.identity&&state.identity.avatar)||{}}
+function avatarSvg(spec){
+  const fur=AV_COLORS[spec.color]||spec.color||AV_COLORS.orange;
+  const bg=AV_BGS[spec.bg]||spec.bg||AV_BGS.soft;
+  const dark="#33302b";
+  const eyes=spec.expression==="sleepy"
+    ?`<path d="M32 56q5 4 10 0M58 56q5 4 10 0" stroke="${dark}" stroke-width="3" fill="none" stroke-linecap="round"/>`
+    :spec.expression==="happy"
+    ?`<path d="M32 58q5-6 10 0M58 58q5-6 10 0" stroke="${dark}" stroke-width="3" fill="none" stroke-linecap="round"/>`
+    :`<ellipse class="eye" cx="37" cy="56" rx="4" ry="5.5" fill="${dark}"/><ellipse class="eye" cx="63" cy="56" rx="4" ry="5.5" fill="${dark}"/>`;
+  const acc=spec.accessory==="sunglasses"
+    ?`<rect x="24" y="48" width="22" height="14" rx="6" fill="#222"/><rect x="54" y="48" width="22" height="14" rx="6" fill="#222"/><path d="M46 53h8M24 52l-8-4M76 52l8-4" stroke="#222" stroke-width="3.5" stroke-linecap="round"/>`
+    :spec.accessory==="bow"
+    ?`<path d="M68 22l14-8v18zM68 22L54 14v18z" fill="#e5537a"/><circle cx="68" cy="23" r="5" fill="#c93a63"/>`
+    :spec.accessory==="hat"
+    ?`<path d="M28 34a24 18 0 0 1 44 0z" fill="#3f6fb5"/><rect x="20" y="32" width="60" height="7" rx="3.5" fill="#33598f"/>`
+    :spec.accessory==="scarf"
+    ?`<path d="M26 82q24 10 48 0l-3 12q-21 8-42 0z" fill="#c94f4f"/><rect x="62" y="88" width="10" height="16" rx="3" fill="#b03f3f"/>`
+    :"";
+  return `<svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" fill="${esc(bg)}"/><g class="cat">
+    <path d="M26 40L20 16l22 12zM74 40l6-24-22 12z" fill="${esc(fur)}"/>
+    <path d="M28 36L24 22l13 8zM72 36l4-14-13 8z" fill="#f7c8c8"/>
+    <ellipse cx="50" cy="60" rx="30" ry="27" fill="${esc(fur)}"/>
+    <ellipse cx="50" cy="72" rx="15" ry="11" fill="#fff8ef"/>
+    ${eyes}
+    <path d="M46 66h8l-4 5z" fill="#e57a8a"/>
+    <path d="M50 71q0 5-6 5M50 71q0 5 6 5" stroke="${dark}" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+    <path d="M14 64h16M16 74l14-3M86 64H70M84 74l-14-3" stroke="${dark}" stroke-width="2" stroke-linecap="round" opacity=".55"/>
+    ${acc}</g></svg>`;
+}
+function avatarHtml(cls,avState,spec){
+  const sp=spec||avatarSpec();
+  const inner=sp.image?`<img src="${esc(sp.image)}" alt="">`:avatarSvg(sp);
+  return `<span class="avatar ${cls||""}" data-avstate="${avState||currentAvatarState()}">${inner}</span>`;
+}
+function currentAvatarState(){
+  const svc=state.status&&state.status.service;
+  if(svc&&svc.pendingApprovals>0)return "approval";
+  if(state.running)return "working";
+  return "idle";
+}
+function syncAvatarState(){
+  const st=currentAvatarState();
+  $$(".avatar[data-avstate]").forEach(el=>el.dataset.avstate=st);
+}
+function avatarPop(){
+  const el=$("#avatarCircle");if(!el)return;
+  el.classList.remove("av-pop");void el.offsetWidth;el.classList.add("av-pop");
+  setTimeout(()=>el.classList.remove("av-pop"),600);
+}
+function renderHeaderAvatar(){
+  const el=$("#avatarCircle");if(!el)return;
+  const sp=avatarSpec();
+  el.innerHTML=sp.image?`<img src="${esc(sp.image)}" alt="">`:avatarSvg(sp);
+  el.dataset.avstate=currentAvatarState();
+}
+const state={view:"chat",chats:[],chatId:null,chat:null,running:false,streamText:"",
+  identity:{assistantName:"喵斯",assistantEmoji:"🐱",theme:"light",avatar:{}},config:{},status:null,replyTo:null,attachments:[],
+  spTab:"activity",setPane:"general",setSeq:0,spSeq:0,libSection:"all",libSort:"mtime",libGrid:true,libSelect:false,libSelected:new Set(),
   libDetail:null,libDetailSeq:0,libListScroll:0,libDbs:[],libDbPending:"",
   expandedMsgs:new Set(),lastSentText:"",nearBottom:true,
   spaces:[],dbName:"",dbSql:"",goalFilter:"active",overview:null,helps:new Map(),feed:[],ideas:[],goals:[],tracking:[],msgShown:60,libShown:80,feedShown:30};
@@ -534,25 +659,25 @@ const TABS=[["chat","Chat","chat"],["feed","Feed","feed"],["ideas","Ideas","idea
 /* v0.10 i18n 第一批：主要介面字串 zh-TW/en 切換（設定持久化於 config.language）。
    未翻譯字串 fallback 繁中原文，不假裝全翻譯。 */
 const I18N={
- "zh-TW":{chats:"對話",newChat:"＋ 新對話",searchChats:"搜尋對話",search:"Search",browser:"瀏覽器",menu:"選單",
+ "zh-TW":{chats:"對話",newChat:"＋ 新對話",searchChats:"搜尋對話",search:"搜尋",browser:"瀏覽器",menu:"選單",
   send:"送出",attach:"附件",dictate:"聽寫",modelMode:"模型模式",messageInput:"訊息輸入",
   placeholder:"傳訊息給喵斯…",settings:"設定",statusPanel:"開啟狀態面板",chatList:"開啟對話列表",
-  appearance:"Appearance 外觀",mode:"模式",light:"淺色",dark:"深色",system:"系統",accent:"主題色",
-  language:"Language 語言",languageNote:"介面語言（主要介面字串即時切換；回覆語言由 SOUL.md 決定）",
-  usage:"Usage 用量",proactive:"主動與通知",desktop:"桌面常駐（系統匣／快捷鍵／原生通知）",
+  appearance:"外觀",mode:"模式",light:"淺色",dark:"深色",system:"系統",accent:"主題色",
+  language:"語言",languageNote:"介面語言（主要介面字串即時切換；回覆語言由 SOUL.md 決定）",
+  usage:"用量",proactive:"主動與通知",desktop:"桌面常駐（系統匣／快捷鍵／原生通知）",
   engine:"Meowse 引擎（Pi）",update:"軟體更新",checkUpdate:"檢查更新",applyUpdate:"下載並更新",
-  skills:"Skills",skillsNote:"已安裝技能（Meowse + Pi skills 目錄）。停用後不注入 system prompt，下一則訊息起生效。",
-  preview:"預覽",exportSkill:"匯出",importSkill:"匯入 Skill",enabled:"啟用",disabled:"停用",
-  saved:"已儲存",download:"下載",openInLibrary:"在 Library 查看",docCheck:"自檢通過",
+  skills:"技能",skillsNote:"已安裝技能（Meowse + Pi skills 目錄）。停用後不注入 system prompt，下一則訊息起生效。",
+  preview:"預覽",exportSkill:"匯出",importSkill:"匯入技能",enabled:"啟用",disabled:"停用",
+  saved:"已儲存",download:"下載",openInLibrary:"在收藏庫查看",docCheck:"自檢通過",
   skipToInput:"跳到訊息輸入",mainNav:"主導覽",tabs:"分頁",
-  feedSub:"喵斯依你的 brief 在背景寫的短帖。新帖靜默出現，不打擾聊天。",
-  feedBriefEmpty:"尚未設定 brief。寫下你想看什麼（主題、來源、語氣），喵斯就會照著寫。",
+  feedSub:"喵斯依你的需求 在背景寫的短帖。新帖靜默出現，不打擾聊天。",
+  feedBriefEmpty:"尚未設定需求。寫下你想看什麼（主題、來源、語氣），喵斯就會照著寫。",
   edit:"編輯",generate:"產生",searchPosts:"搜尋過去帖子",saveGenerate:"儲存並產生",cancel:"取消",
   discuss:"討論",delete:"刪除",loadMore:"載入更多",noPosts:"還沒有帖子。寫好 brief 後按產生。",
   ideasSub:"喵斯依你的記憶與目標策展的建議。右滑執行、左滑略過（手機）。",
-  goalsSub:"拖曳卡片排序；子目標巢狀一層。",active:"進行中",done:"已完成",all:"全部",
+  goalsSub:"拖曳卡片或用上移／下移排序；子目標巢狀一層。",active:"進行中",done:"已完成",all:"全部",
   noGoals:"還沒有目標。在聊天裡說「幫我建立目標…」，或在下方新增。",
-  tracking:"追蹤事項 Tracking",trackingSub:"有期限、要盯著的事（獨立於目標）；逾期會在首頁與 Activity 標示。",
+  tracking:"追蹤事項",trackingSub:"有期限、要盯著的事（獨立於目標）；逾期會在首頁與活動面板標示。",
   noTracking:"尚無追蹤事項。在聊天裡說「追蹤這件事，期限…」，或在下方新增。",
   newTracking:"新追蹤",dueOptional:"期限（選填）",addTracking:"新增追蹤",
   newGoal:"新目標",goalTitle:"目標標題",goalDetail:"詳情（選填）",createGoal:"建立目標",
@@ -560,23 +685,23 @@ const I18N={
   restore:"還原",purge:"永久刪除",trashEmpty:"回收桶是空的",searchFiles:"搜尋檔案",
   sortRecent:"最近修改",sortName:"名稱",sortSize:"大小",finish:"完成",
   libEmpty:"這裡還沒有檔案。喵斯的交付物會出現在 Library。",
-  setGeneral:"General 一般",setBrowser:"Browser 瀏覽器",setConnectors:"Connectors 連接器",
-  setPermissions:"Permissions 權限",setData:"Data Controls 資料",setHelp:"Help & Support 說明",setLegal:"Legal info 法務",
-  close:"關閉",save:"儲存",timezone:"Timezone 時區",ntfy:"手機推送（ntfy）",lan:"區網存取（手機連入）",
+  setGeneral:"一般",setBrowser:"瀏覽器",setConnectors:"連接器",
+  setPermissions:"權限",setData:"資料",setHelp:"說明與支援",setLegal:"法務資訊",
+  close:"關閉",save:"儲存",timezone:"時區",ntfy:"手機推送（ntfy）",lan:"區網存取（手機連入）",
   voiceTranscribe:"語音轉錄",backup:"備份加密與自動備份",installApp:"加到主畫面（PWA）",
-  vault:"加密憑證庫",telegram:"Telegram 通道",workflow:"工作流 Workflows",budget:"用量預算",
-  mediaGen:"媒體生成",security:"安全（閒置鎖定/token）",rename:"改名",unzip:"解包 ZIP",
+  vault:"加密憑證庫",telegram:"Telegram 通道",workflow:"工作流",setNetwork:"連線",budget:"用量預算",
+  mediaGen:"媒體生成",security:"安全（閒置鎖定）",rename:"改名",unzip:"解包",
   usageStats:"用量統計",runIdea:"一鍵執行",editLog:"編輯日誌",deleteLog:"刪除日誌",
   citationNote:"引用校驗",subagentProgress:"子代理進度",lockTitle:"Meowse 已鎖定",
   unlock:"解鎖",masterPass:"主密碼",ttsVoice:"朗讀聲音",ttsRate:"朗讀速度"},
- "en":{chats:"Chats",newChat:"+ New chat",searchChats:"Search chats",search:"Search",browser:"Browser",menu:"Menu",
+ "en":{chats:"Chats",newChat:"+ New chat",searchChats:"Search chats",search:"搜尋",browser:"Browser",menu:"Menu",
   send:"Send",attach:"Attach",dictate:"Dictate",modelMode:"Model mode",messageInput:"Message input",
   placeholder:"Message Meowse…",settings:"Settings",statusPanel:"Open status panel",chatList:"Open chat list",
   appearance:"Appearance",mode:"Mode",light:"Light",dark:"Dark",system:"System",accent:"Accent color",
   language:"Language",languageNote:"Interface language (main UI strings switch instantly; reply language follows SOUL.md)",
   usage:"Usage",proactive:"Proactive & notifications",desktop:"Desktop residency (tray / hotkey / native notifications)",
   engine:"Meowse engine (Pi)",update:"Software update",checkUpdate:"Check for updates",applyUpdate:"Download & update",
-  skills:"Skills",skillsNote:"Installed skills (Meowse + Pi skills folders). Disabled skills are not injected into the system prompt (applies from the next message).",
+  skills:"技能",skillsNote:"Installed skills (Meowse + Pi skills folders). Disabled skills are not injected into the system prompt (applies from the next message).",
   preview:"Preview",exportSkill:"Export",importSkill:"Import skill",enabled:"Enabled",disabled:"Disabled",
   saved:"Saved",download:"Download",openInLibrary:"View in Library",docCheck:"Self-check passed",
   skipToInput:"Skip to message input",mainNav:"Main navigation",tabs:"Tabs",
@@ -585,7 +710,7 @@ const I18N={
   edit:"Edit",generate:"Generate",searchPosts:"Search past posts",saveGenerate:"Save & generate",cancel:"Cancel",
   discuss:"Discuss",delete:"Delete",loadMore:"Load more",noPosts:"No posts yet. Write a brief, then Generate.",
   ideasSub:"Suggestions curated from your memory and goals. Swipe right to run, left to skip (mobile).",
-  goalsSub:"Drag cards to reorder; subgoals nest one level.",active:"Active",done:"Done",all:"All",
+  goalsSub:"Drag cards or use move up/down to reorder; subgoals nest one level.",active:"Active",done:"Done",all:"All",
   noGoals:"No goals yet. Say \u201ccreate a goal\u2026\u201d in chat, or add one below.",
   tracking:"Tracking",trackingSub:"Dated items to keep an eye on (separate from goals); overdue shows on Home and Activity.",
   noTracking:"No tracked items yet. Say \u201ctrack this, due\u2026\u201d in chat, or add one below.",
@@ -596,7 +721,7 @@ const I18N={
   sortRecent:"Recently modified",sortName:"Name",sortSize:"Size",finish:"Done",
   libEmpty:"No files here yet. Meowse deliverables appear in Library.",
   setGeneral:"General",setBrowser:"Browser",setConnectors:"Connectors",
-  setPermissions:"Permissions",setData:"Data Controls",setHelp:"Help & Support",setLegal:"Legal info",
+  setPermissions:"Permissions",setNetwork:"Connections",setData:"Data Controls",setHelp:"Help & Support",setLegal:"Legal info",
   close:"Close",save:"Save",timezone:"Timezone",ntfy:"Phone push (ntfy)",lan:"LAN access (phone)",
   voiceTranscribe:"Voice transcription",backup:"Encrypted & auto backup",installApp:"Add to Home Screen (PWA)",
   vault:"Encrypted vault",telegram:"Telegram channel",workflow:"Workflows",budget:"Usage budget",
@@ -699,16 +824,119 @@ function showMenu(x,y,items){
   openMenuEl=el;return el;
 }
 function modal(html){$("#modalBox").innerHTML=html;$("#modalOverlay").classList.add("open")}
-function closeModal(){$("#modalOverlay").classList.remove("open")}
+/* v0.19.1：對話框 Promise 必 resolve——Esc / 點遮罩 = 取消（fallback），
+   流程永不懸掛。modalPending 存 {res,fallback,trigger}。 */
+let modalPending=null;
+function settleModal(value){
+  const p=modalPending;modalPending=null;
+  $("#modalOverlay").classList.remove("open");
+  if(p){if(p.trigger)lastTrigger=p.trigger;p.res(value)}
+}
+function closeModal(){settleModal(modalPending?modalPending.fallback:undefined)}
 $("#modalOverlay").addEventListener("click",e=>{if(e.target.id==="modalOverlay")closeModal()});
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&$("#modalOverlay").classList.contains("open")){e.preventDefault();closeModal()}
+});
 function confirmDialog(title,body,okLabel){
   return new Promise(res=>{
-    modal(`<h2>${esc(title)}</h2><p class="muted">${esc(body)}</p>
+    modalPending={res,fallback:false,trigger:lastTrigger};
+    modal(`<h2>${esc(title)}</h2><p class="muted" style="white-space:pre-wrap">${esc(body)}</p>
       <div class="row" style="justify-content:flex-end;margin-top:18px">
       <button class="btn" id="cfNo">取消</button><button class="btn primary" id="cfYes">${esc(okLabel||"確認")}</button></div>`);
-    $("#cfNo").onclick=()=>{closeModal();res(false)};
-    $("#cfYes").onclick=()=>{closeModal();res(true)};
+    $("#cfNo").onclick=()=>settleModal(false);
+    $("#cfYes").onclick=()=>settleModal(true);
+    $("#cfNo").focus();
   });
+}
+/* Muse 風格表單對話框（取代原生 prompt）：fields=[{name,label,type,value,placeholder,hint,rows}]
+   回傳 {name:value} 或 null（取消/Esc/遮罩）。 */
+function formDialog(title,fields,okLabel,note){
+  return new Promise(res=>{
+    modalPending={res,fallback:null,trigger:lastTrigger};
+    modal(`<h2>${esc(title)}</h2>${note?`<p class="muted small">${esc(note)}</p>`:""}`+
+      fields.map(f=>`<div class="field"><label for="fd-${esc(f.name)}">${esc(f.label)}</label>`+
+        (f.type==="textarea"
+          ?`<textarea id="fd-${esc(f.name)}" rows="${f.rows||3}" placeholder="${esc(f.placeholder||"")}" ${f.mono?'style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px"':""}>${esc(f.value||"")}</textarea>`
+          :`<input id="fd-${esc(f.name)}" type="${esc(f.type||"text")}" value="${esc(f.value||"")}" placeholder="${esc(f.placeholder||"")}">`)+
+        (f.hint?`<p class="muted small" style="margin:4px 0 0">${esc(f.hint)}</p>`:"")+"</div>").join("")+
+      `<div class="row" style="justify-content:flex-end;margin-top:18px">
+      <button class="btn" id="fdNo">取消</button><button class="btn primary" id="fdYes">${esc(okLabel||"確認")}</button></div>`);
+    const submit=()=>{
+      const out={};
+      for(const f of fields)out[f.name]=$("#fd-"+f.name).value;
+      settleModal(out);
+    };
+    $("#fdNo").onclick=()=>settleModal(null);
+    $("#fdYes").onclick=submit;
+    $("#modalBox").addEventListener("keydown",e=>{
+      if(e.key==="Enter"&&e.target.tagName!=="TEXTAREA"){e.preventDefault();submit()}
+    });
+    const first=$("#modalBox input,#modalBox textarea");if(first){first.focus();first.select&&first.select()}
+  });
+}
+async function promptDialog(title,label,value,opts){
+  const o=opts||{};
+  const r=await formDialog(title,[{name:"v",label:label||title,value:value||"",
+    type:o.textarea?"textarea":"text",rows:o.rows,placeholder:o.placeholder,hint:o.hint,mono:o.mono}],
+    o.okLabel||"確認",o.note);
+  return r===null?null:r.v;
+}
+/* 統一空狀態與 inline 錯誤卡（v0.19.1） */
+function emptyState(title,sub,actionHtml){
+  return `<div class="empty"><strong>${esc(title)}</strong>${sub?esc(sub):""}`+
+    (actionHtml?`<div class="row">${actionHtml}</div>`:"")+"</div>";
+}
+function errorCard(msg){
+  return `<div class="error-card" role="alert"><strong>載入失敗</strong>${esc(msg||"請稍後再試")}
+    <div class="row"><button class="btn primary" data-retry>重試</button></div></div>`;
+}
+function bindRetry(container,fn){
+  const b=container&&container.querySelector("[data-retry]");
+  if(b)b.onclick=()=>guard(fn());
+}
+/* Doctor 結構化呈現：結果優先白話狀態，原始資料摺疊在技術細節 */
+function doctorHtml(d){
+  if(!d)return errorCard("Doctor 無回應");
+  const yn=(v,yes,no)=>v?(yes||"正常"):(no||"未就緒");
+  const rows=[];
+  const add=(k,v,pill)=>rows.push(`<div class="doctor-row"><span class="k">${esc(k)}</span>
+    <span class="v">${esc(v)}${pill?` <span class="pill ${pill[1]}">${esc(pill[0])}</span>`:""}</span></div>`);
+  add("版本","v"+(d.version||"?")+(d.demo?"（DEMO 模式）":""),d.demo?["DEMO","warn"]:["正常","ok"]);
+  const pi=d.pi||{};
+  add("引擎（Pi）",pi.found?((pi.path||"已找到")+(pi.version?" · "+pi.version:"")):"找不到 Pi，正在用 DEMO 模式",
+    pi.found?["正常","ok"]:["未就緒","bad"]);
+  add("可用模型",(d.modelsCount??0)+" 個"+(d.modelsError?"（"+d.modelsError+"）":""),
+    d.modelsCount?["正常","ok"]:["無模型","warn"]);
+  const rt=d.routing||{};
+  add("模型路由","深度："+((rt.deep&&(rt.deep.name||rt.deep.id))||"未配對")+
+    " · 快速："+((rt.fast&&(rt.fast.name||rt.fast.id))||"未配對"),
+    rt.deep&&rt.fast?["正常","ok"]:["未配對","warn"]);
+  const extLines=(Array.isArray(d.extensions)?d.extensions:[]).filter(x=>String(x).includes("："));
+  if(extLines.length){
+    const okN=extLines.filter(x=>String(x).includes("已安裝")&&!String(x).includes("⚠️")).length;
+    add("Extension",okN+" / "+extLines.length+" 個就緒",okN===extLines.length?["正常","ok"]:["需處理","warn"]);
+  }else add("核准 Extension",yn(d.approvalExtensionInstalled,"已安裝","未安裝"),
+    d.approvalExtensionInstalled?["正常","ok"]:["未安裝","warn"]);
+  const mcp=d.mcp||{};
+  const mcpN=Array.isArray(mcp.servers)?mcp.servers.length:(mcp.count??null);
+  if(mcpN!==null)add("連接器（MCP）",mcpN+" 個 server");
+  const br=d.browser||{};
+  add("瀏覽器",br.browserFound===false?"找不到 Chrome/Edge":(br.state==="running"?"運行中":"可用（未啟動）"),
+    br.browserFound===false?["未就緒","warn"]:["正常","ok"]);
+  const sq=d.sqlite||{};
+  if(sq.available!==undefined||sq.version)add("本地資料庫",
+    sq.available===false?("不可用"+(sq.hint?"（"+sq.hint+"）":"")):("可用"+(sq.version?" · SQLite "+sq.version:"")),
+    sq.available===false?["不可用","bad"]:["正常","ok"]);
+  add("資料目錄",(d.home||"")+(d.homeExists===false?"（不存在）":""),
+    d.homeExists===false?["異常","bad"]:null);
+  add("待處理","待核准 "+(d.pendingApprovals||0)+" 件 · 未讀通知 "+(d.unreadInbox||0)+" 則");
+  const bad=rows.some(r=>r.includes('pill bad')),warn=rows.some(r=>r.includes('pill warn'));
+  return `<div class="card" style="margin:6px 0">
+    <div class="row"><strong class="grow">${bad?"有項目需要處理":warn?"大致正常，有提醒事項":"一切正常"}</strong>
+    <span class="pill ${bad?"bad":warn?"warn":"ok"}">${bad?"需處理":warn?"注意":"正常"}</span></div>
+    <div style="margin-top:8px">${rows.join("")}</div>
+    <details style="margin-top:10px"><summary class="muted small" style="cursor:pointer">技術細節（原始資料）</summary>
+    <pre style="white-space:pre-wrap;font-size:12px;background:var(--muted-bg);padding:12px;border-radius:12px;max-height:320px;overflow:auto">${esc(JSON.stringify(d,null,2).slice(0,6000))}</pre></details></div>`;
 }
 const skeleton=()=>'<div class="skel" style="width:55%"></div><div class="skel"></div><div class="skel" style="width:80%"></div>';
 /* ============ navigation (rail / bottom bar) ============ */
@@ -728,7 +956,7 @@ function renderNav(){
   const pinned=state.spaces.filter(f=>f.pinned).slice(0,6);
   $("#rail").innerHTML=
     `<button class="rail-btn ${state.view==="chat"?"active":""}" data-nav="chat" title="Chat" aria-label="Chat" ${state.view==="chat"?'aria-current="page"':""}>${icon("chat")}<span>Chat</span>${unreadBadge()}</button>
-     <button class="rail-btn" id="railSearch" title="Search (Cmd+K)" aria-label="Search">${icon("search")}<span>Search</span></button>`+
+     <button class="rail-btn" id="railSearch" title="搜尋（Cmd+K）" aria-label="搜尋">${icon("search")}<span>搜尋</span></button>`+
     tabs.filter(t=>t[0]!=="chat").map(t=>`<button class="rail-btn ${state.view===t[0]?"active":""}" data-nav="${t[0]}" title="${t[1]}" aria-label="${t[1]}" ${state.view===t[0]?'aria-current="page"':""}>${icon(t[2])}<span>${t[1]}</span></button>`).join("")+
     `<div class="rail-sep"></div><div class="rail-spaces">
        <button class="rail-btn ${state.view==="browser"?"active":""}" data-nav="browser" title="${t("browser")}（Space）" aria-label="${t("browser")}" ${state.view==="browser"?'aria-current="page"':""}>${icon("globe")}<span>${t("browser")}</span></button>`+
@@ -742,28 +970,28 @@ function renderNav(){
     if(openMenuEl){closeMenu();return}
     const r=e.currentTarget.getBoundingClientRect();
     showMenu(r.right+6,r.top-90,[
-      {label:"Settings",icon:"gear",fn:()=>openSettings("general")},
-      {label:"Keyboard shortcuts",icon:"clock",fn:showShortcuts},
-      {label:"Report an issue",icon:"chat",fn:()=>openSettings("help")},
+      {label:"設定",icon:"gear",fn:()=>openSettings("general")},
+      {label:"鍵盤快捷鍵",icon:"clock",fn:showShortcuts},
+      {label:"回報問題",icon:"chat",fn:()=>openSettings("help")},
     ])};
   $("#bottomBar").innerHTML=tabs.slice(0,5).map(t=>
     `<button class="rail-btn ${state.view===t[0]?"active":""}" data-nav="${t[0]}">${icon(t[2])}<span>${t[1]}</span>${t[0]==="chat"?unreadBadge():""}</button>`).join("")+
-    `<button class="rail-btn" id="moreBtn">${icon("more")}<span>More</span></button>`;
+    `<button class="rail-btn" id="moreBtn">${icon("more")}<span>更多</span></button>`;
   $$("#bottomBar [data-nav]").forEach(b=>b.onclick=()=>switchView(b.dataset.nav));
   $("#moreBtn").onclick=showMoreSheet;
 }
 function showMoreSheet(){
-  modal(`<h2>More</h2><h4 class="muted">Tabs</h4>`+
+  modal(`<h2>更多</h2><h4 class="muted">分頁</h4>`+
     orderedTabs().map(t=>`<div class="set-row"><span class="grow">${t[1]}</span>
-      <button class="btn" data-move="${t[0]}:-1">Move up</button><button class="btn" data-move="${t[0]}:1">Move down</button></div>`).join("")+
-    `<h4 class="muted">Spaces</h4>
+      <button class="btn" data-move="${t[0]}:-1">上移</button><button class="btn" data-move="${t[0]}:1">下移</button></div>`).join("")+
+    `<h4 class="muted">空間</h4>
      <div class="set-row"><span class="grow">瀏覽器</span><button class="btn" id="moreBrowser">開啟</button></div>`+
     state.spaces.filter(f=>f.pinned).map(f=>`<div class="set-row"><span class="grow">${esc(f.name)}</span>
       <button class="btn" data-mspace="${esc(f.path)}">開啟</button></div>`).join("")+
-    `<div class="row" style="margin-top:14px"><button class="btn" onclick="closeModal();openSettings('general')">Settings</button>
-     <button class="btn" onclick="closeModal();showShortcuts()">Keyboard shortcuts</button></div>`);
+    `<div class="row" style="margin-top:14px"><button class="btn" onclick="closeModal();openSettings('general')">設定</button>
+     <button class="btn" onclick="closeModal();showShortcuts()">鍵盤快捷鍵</button></div>`);
   $$("#modalBox [data-move]").forEach(b=>b.onclick=async()=>{
-    const [id,d]=b.dataset.move.split(":");if(id==="chat")return toast("Chat 固定第一");
+    const [id,d]=b.dataset.move.split(":");if(id==="chat")return toast("對話分頁固定第一");
     const order=orderedTabs().map(t=>t[0]);const i=order.indexOf(id),j=i+ +d;
     if(j<1||j>=order.length)return;[order[i],order[j]]=[order[j],order[i]];
     state.config.tabOrder=order;await guard(put("/api/config",{tabOrder:order}));renderNav();showMoreSheet();});
@@ -798,14 +1026,15 @@ function renderChatList(){
   const main=list.filter(c=>c.isMain),side=list.filter(c=>!c.isMain&&!c.archived),arch=list.filter(c=>c.archived&&!c.isMain);
   const item=c=>`<div class="chat-item ${c.id===state.chatId?"active":""}" data-chat="${c.id}" role="button" tabindex="0">
     ${c.running?'<span class="dot running" title="處理中"></span>':""}
-    <span class="t">${c.pinned?"📌 ":""}${esc(c.title)}${c.running?' <span class="muted">· 處理中</span>':""}${c.hasDraft?' <span class="muted">· 草稿</span>':""}</span>
+    <span class="t">${c.pinned?icon("pin",12)+" ":""}${esc(c.title)}${c.hasDraft?' <span class="muted">· 草稿</span>':""}
+    ${c.updatedAt?`<span class="muted small" style="display:block">${fmtTime(c.updatedAt)}</span>`:""}</span>
     ${c.unread&&c.id!==state.chatId?`<span class="unread-dot" aria-label="未讀 ${c.unread}">${c.unread>99?"99+":c.unread}</span>`:""}
     <button class="menu-btn" data-cmenu="${c.id}" aria-label="對話選單">${icon("more",16)}</button></div>`;
   $("#chatList").innerHTML=
     (main.length?`<div class="panel-head" style="padding-left:6px">主對話</div>`+main.map(item).join(""):"")+
     `<div class="panel-head" style="padding-left:6px;margin-top:10px">Side chats</div>`+
-    (side.length?side.map(item).join(""):'<div class="muted" style="padding:4px 10px">尚無 side chat</div>')+
-    (arch.length?`<div class="panel-head" style="padding-left:6px;margin-top:10px">已封存</div>`+arch.map(item).join(""):"")+
+    (side.length?side.map(item).join(""):`<div class="muted" style="padding:4px 10px">${q?"搜尋無結果":"尚無 side chat"}</div>`)+
+    (arch.length?`<details style="margin-top:10px"><summary class="panel-head" style="padding-left:6px;cursor:pointer">已封存（${arch.length}）</summary>`+arch.map(item).join("")+"</details>":"")+
     (state.chatsTotal>state.chats.length&&!q
       ?`<button class="btn" id="loadMoreChats" style="margin:10px">載入更多對話（${state.chats.length} / ${state.chatsTotal}）</button>`:"");
   const lmb=$("#loadMoreChats");if(lmb)lmb.onclick=()=>guard(loadMoreChats());
@@ -816,7 +1045,7 @@ function renderChatList(){
     e.stopPropagation();const c=state.chats.find(x=>x.id===b.dataset.cmenu);const r=b.getBoundingClientRect();
     showMenu(r.left-140,r.bottom+4,[
       {label:c.pinned?"取消釘選":"釘選",icon:"pin",fn:async()=>{await patch("/api/chats/"+c.id,{pinned:!c.pinned});loadChats()}},
-      {label:"重新命名",icon:"file",fn:async()=>{const t=prompt("新標題",c.title);if(t){await patch("/api/chats/"+c.id,{title:t});loadChats()}}},
+      {label:"重新命名",icon:"file",fn:async()=>{const t=await promptDialog("重新命名對話","新標題",c.title);if(t&&t.trim()){await patch("/api/chats/"+c.id,{title:t.trim()});loadChats()}}},
       ...(c.isMain?[]:[{label:"設為主對話",icon:"check",fn:async()=>{await patch("/api/chats/"+c.id,{isMain:true});loadChats()}}]),
       {label:c.archived?"取消封存":"封存",icon:"library",fn:async()=>{await patch("/api/chats/"+c.id,{archived:!c.archived});loadChats()}},
       "---",
@@ -846,7 +1075,7 @@ async function openChat(id){
   saveDraftNow();
   state.chatId=id;state.msgShown=60;state.chat=await get("/api/chats/"+id+"?msgLimit=60");
   markChatRead(id);
-  state.running=!!state.chat.running;state.streamText="";state.thinkingText="";state.streamSteps=[];
+  state.running=!!state.chat.running;state.streamText="";
   renderChatList();renderMessages();restoreDraft();setRunning(state.running);
   connectSSE();
 }
@@ -858,14 +1087,7 @@ async function newChat(title,firstMsg){
 }
 $("#newChatBtn").onclick=()=>guard(newChat());
 /* ============ messages ============ */
-function stepsHtml(steps){
-  if(!steps||!steps.length)return"";
-  const done=steps.filter(s=>s.status==="done").length;
-  const label=steps.some(s=>s.status==="running")?`執行中…（已完成 ${done} 個步驟）`:`已完成 ${steps.length} 個步驟`;
-  return `<details class="steps"><summary>${label}</summary><ul>`+
-    steps.map(s=>`<li class="${s.status==="error"?"err":""}">${s.status==="done"?"✓":s.status==="error"?"✗":"…"} ${esc(s.name)}${s.detail?` <span class="muted">${esc(s.detail)}</span>`:""}</li>`).join("")+
-    `</ul></details>`;
-}
+/* v0.18 結果優先：步驟/thinking 不進 UI（後端保留供除錯） */
 /* v0.11 widget bridge：sandbox iframe 狀態持久化（parent 驗證來源視窗） */
 const widgetSaveTimers={};
 function bindWidgets(){
@@ -895,17 +1117,31 @@ function cardHtml(c){
   if(!c||!c.type)return"";
   const st={active:"進行中",done:"已完成",running:"執行中",stopped:"已停止",failed:"失敗",error:"失敗"};
   const pill=v=>`<span class="pill ${v==="done"?"ok":v==="failed"||v==="error"?"bad":""}">${esc(st[v]||v||"")}</span>`;
+  if(c.type==="avatarPreview")return `<div class="card" style="margin:8px 0;text-align:center">
+        <div class="row"><strong class="grow" style="text-align:left">新頭像預覽</strong></div>
+        <span class="avatar" style="width:96px;height:96px;margin:12px auto" data-avstate="idle">${c.avatar&&c.avatar.image?`<img src="${esc(c.avatar.image)}" alt="">`:avatarSvg(c.avatar||{})}</span>
+        <div class="row" style="justify-content:center;margin-top:8px">
+        <button class="btn primary" data-avatarapply='${esc(JSON.stringify(c.avatar||{}))}'>套用新頭像</button>
+        <button class="btn" data-avatarreset>還原預設</button></div>
+      </div>`;
+  if(c.type==="networkSend")return `<div class="card" style="margin:8px 0">
+        <div class="row"><strong class="grow">🙋 分享給 ${esc(c.ownerName||"對方")} 的助理前先確認</strong></div>
+        <div class="body" style="margin-top:6px">${esc(c.text||"")}</div>
+        <div class="row" style="margin-top:10px">
+        <button class="btn primary" data-netsend='${esc(JSON.stringify({connectionId:c.connectionId,kind:c.kind,text:c.text}))}'>確認傳送</button>
+        <button class="btn" data-netcancel>取消</button></div>
+      </div>`;
   if(c.type==="schedule")return `<div class="card" style="margin:8px 0">
         <div class="row"><strong class="grow">🕐 ${esc(c.name)}</strong>
-        <span class="pill">${esc(c.kind)} ${esc(c.expr)}</span></div>
-        <div class="muted small">下次執行：${c.nextRun?fmtTime(c.nextRun):"hook 觸發"} · 結果送到 ${esc(c.target||"chat")}</div>
-        <div style="margin-top:8px"><button class="btn" data-schedcard="${esc(c.id)}">在 Activity 管理</button></div>
+        <span class="pill">排程</span></div>
+        <div class="muted small">下次執行：${c.nextRun?fmtTime(c.nextRun):"事件觸發時"}</div>
+        <div style="margin-top:8px"><button class="btn" data-schedcard="${esc(c.id)}">管理排程</button></div>
       </div>`;
   if(c.type==="goal")return `<div class="card" style="margin:8px 0">
         <div class="row"><strong class="grow">🎯 ${esc(c.title||"目標")}</strong>${pill(c.status||"active")}</div>
         ${c.detail?`<div class="muted small" style="margin-top:4px">${esc(c.detail)}</div>`:""}
         ${c.parentId?'<div class="muted small">子目標</div>':""}
-        <div style="margin-top:8px"><button class="btn" data-goalcard="${esc(c.id||"")}">在 Goals 查看</button></div>
+        <div style="margin-top:8px"><button class="btn" data-goalcard="${esc(c.id||"")}">查看目標</button></div>
       </div>`;
   if(c.type==="tracking"){
     const overdue=c.status!=="done"&&c.dueAt&&c.dueAt<Date.now();
@@ -915,27 +1151,26 @@ function cardHtml(c){
         <div class="muted small">${c.dueAt?"期限："+fmtTime(c.dueAt):"無期限"}${c.goalId?" · 連結目標":""}</div>
         <div class="row" style="margin-top:8px">
         ${c.status!=="done"?`<button class="btn primary" data-trackdone="${esc(c.id||"")}">完成</button>`:""}
-        <button class="btn" data-goalcard="">在 Goals 查看</button></div>
+        <button class="btn" data-goalcard="">查看目標</button></div>
       </div>`;}
   if(c.type==="database")return `<div class="card" style="margin:8px 0">
         <div class="row"><strong class="grow">🗄 資料庫「${esc(c.name||"")}」</strong>
         <span class="pill">${c.tables||0} 張表</span></div>
-        <div class="muted small" style="margin-top:4px">${esc(c.path||"")}（本地 SQLite，可備份）</div>
+        <div class="muted small" style="margin-top:4px">存在本機，可備份</div>
         <div style="margin-top:8px"><button class="btn" data-dbcard="${esc(c.name||"")}">在 Library 管理</button></div>
       </div>`;
   if(c.type==="space")return `<div class="card" style="margin:8px 0">
         <div class="row"><strong class="grow">🌐 Space「${esc(c.name||"")}」</strong>
         ${c.hasData?'<span class="pill ok">含資料層</span>':""}</div>
-        <div class="muted small" style="margin-top:4px">${esc(c.path||"")}</div>
         <div style="margin-top:8px"><button class="btn" data-spacecard="${esc(c.path||"")}">開啟 Space</button></div>
       </div>`;
   if(c.type==="subagent")return `<div class="card" style="margin:8px 0">
         <div class="row"><strong class="grow">🤖 子代理</strong>${pill(c.status||"running")}</div>
-        ${c.task?`<div class="small" style="margin-top:4px">${esc(String(c.task).slice(0,300))}</div>`:""}
+        ${c.status==="running"?'<div class="muted small" style="margin-top:4px">執行中…</div>':""}
         ${c.result?`<div class="muted small" style="margin-top:4px">${esc(String(c.result).slice(0,500))}</div>`:""}
         <div class="row" style="margin-top:8px">
-        ${c.status==="running"?`<button class="btn danger" data-substop="${esc(c.id||"")}">Stop 停止</button>`:""}
-        <button class="btn" data-schedcard="">在 Activity 查看</button></div>
+        ${c.status==="running"?`<button class="btn danger" data-substop="${esc(c.id||"")}">停止</button>`:""}
+        <button class="btn" data-schedcard="">查看進度</button></div>
       </div>`;
   if(c.type==="list")return `<div class="card struct-card" style="margin:8px 0">
         <div class="row"><strong class="grow">📋 ${esc(c.title||"清單")}</strong>
@@ -986,7 +1221,7 @@ function cardHtml(c){
     const srcdoc=bridge+(c.html||"");
     return `<div class="card" style="margin:8px 0">
         <div class="row"><strong class="grow">🧩 ${esc(c.title||"互動小工具")}</strong>
-        <span class="pill">widget</span></div>
+        <span class="pill">互動</span></div>
         <iframe class="widget-frame" sandbox="allow-scripts" title="${esc(c.title||"widget")}"
           data-widget-card="${esc(c.id||"")}" data-widget-state="${esc(JSON.stringify(c.state||{}))}"
           style="height:${Math.min(1200,Math.max(80,c.height||320))}px;margin-top:8px"
@@ -1087,9 +1322,9 @@ function msgEl(m){
   const opts=(isUser||(m.card&&m.card.type==="options"))?[]:parseOptions(m.text);
   const atts=(m.attachments||[]).map(a=>a.kind==="image"
     ?`<div style="margin:6px 0"><img src="${fileUrl(a.path)}" alt="${esc(a.name||"圖片")}" style="max-width:280px;max-height:220px;border-radius:12px;border:1px solid var(--border)">
-      <div class="muted small">${esc(a.name||"")} · 已存 Library ${esc(a.path||"")}</div></div>`
+      <div class="muted small">${esc(a.name||"")}</div></div>`
     :`<div class="attach-chip" style="margin:4px 4px 4px 0">${icon("file",15)} ${esc(a.name||"附件")}
-      <span class="muted small">${fmtNum(a.size||0)} B · Library</span></div>`).join("");
+      <span class="muted small">${fmtNum(a.size||0)} B</span></div>`).join("");
   /* v0.14 長訊息摺疊（>1500 字預設收合，展開狀態記在 state） */
   const long=(m.text||"").length>1500;
   const collapsed=long&&!state.expandedMsgs.has(m.id);
@@ -1099,7 +1334,6 @@ function msgEl(m){
     const segMsg={...m,text:seg};
     return `<div class="bubble msg-seg">
       ${first&&m.replyQuote?`<div class="quote">${esc(m.replyQuote)}</div>`:""}
-      ${first?stepsHtml(m.steps):""}
       <div class="${long&&last?"long-msg":""}${collapsed&&last?" collapsed":""}">
         <div class="body">${citeBody(segMsg)}</div>
         ${long&&last?`<button class="long-toggle" data-longtoggle="${m.id}">${collapsed?"展開全文":"收合"}</button>`:""}
@@ -1107,7 +1341,7 @@ function msgEl(m){
       ${last?atts:""}${last?cardHtml(m.card):""}${last?sourcesHtml(m):""}
       ${last&&opts.length?`<div>${opts.map(o=>`<button class="chip" data-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`:""}
       ${last&&(m.reactions&&m.reactions.length)?`<div class="reactions">${m.reactions.map(r=>`<span>${esc(r)}</span>`).join("")}</div>`:""}
-      ${last?`<div class="msg-meta">${fmtTime(m.ts)}${m.model?" · "+esc(m.model):""}</div>
+      ${last?`<div class="msg-meta">${fmtTime(m.ts)}</div>
       <div class="msg-actions">
         <button data-act="react">反應</button><button data-act="reply">引用回覆</button>
         <button data-act="copy">複製</button><button data-act="share">分享</button>
@@ -1116,7 +1350,7 @@ function msgEl(m){
     </div>`;
   }).join("");
   return `<div class="msg ${isUser?"user":"assistant"}" data-msg="${m.id}">
-    ${isUser?"":`<span class="avatar sm">${esc(state.identity.assistantEmoji||"🐱")}</span>`}
+    ${isUser?"":`${avatarHtml("sm")}`}
     <div class="segs">${segHtml}</div></div>`;
 }
 function homeHtml(){
@@ -1133,7 +1367,6 @@ function homeHtml(){
       <span class="pill">未讀 ${ov.counts.unreadInbox}</span>
       ${ov.counts.overdueTracking?`<span class="pill bad">追蹤逾期 ${ov.counts.overdueTracking}</span>`:""}
       <span class="pill ${ov.counts.pendingApprovals?"warn":""}">待核准 ${ov.counts.pendingApprovals}</span>
-      <span class="pill">今日 tokens ${fmtNum(ov.usage&&ov.usage.todayTokens)}</span>
     </div>
     ${(ov.upcomingSchedules||[]).map(s=>`<div class="list-row"><span class="grow">${esc(s.name)}</span><span class="muted">${fmtTime(s.nextRun)}</span></div>`).join("")}
     ${(ov.latestFeed||[]).map(f=>`<div class="list-row"><span class="grow">${esc(f.title)}</span><span class="muted">Feed</span></div>`).join("")}
@@ -1220,6 +1453,17 @@ function bindMsgActions(){
     const [mid]=b.dataset.cite.split(":");
     const panel=document.getElementById("sources-"+mid);
     if(panel){panel.hidden=false;panel.scrollIntoView({behavior:"smooth",block:"nearest"})}});
+  $$("#msgWrap [data-avatarapply]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const r=await post("/api/avatar/apply",{avatar:JSON.parse(b.dataset.avatarapply)});
+    state.identity.avatar=r.avatar;renderHeaderAvatar();avatarPop();toast("新頭像已套用")})()));
+  $$("#msgWrap [data-avatarreset]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const r=await post("/api/avatar/apply",{reset:true});
+    state.identity.avatar=r.avatar;renderHeaderAvatar();toast("已還原預設頭像")})()));
+  $$("#msgWrap [data-netsend]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const d=JSON.parse(b.dataset.netsend);
+    await post("/api/network/send",{...d,approved:true});
+    b.textContent="已傳送";b.disabled=true;toast("已送到對方助理")})()));
+  $$("#msgWrap [data-netcancel]").forEach(b=>b.onclick=()=>{b.textContent="已取消";b.disabled=true});
   $$("#msgWrap [data-schedcard]").forEach(b=>b.onclick=()=>openStatusPanel("activity"));
   $$("#msgWrap [data-goalcard]").forEach(b=>b.onclick=()=>switchView("goals"));
   $$("#msgWrap [data-doclib]").forEach(b=>b.onclick=()=>{state.libSection="documents";switchView("library")});
@@ -1361,16 +1605,15 @@ function paintStream(){
 function paintStreamNow(){
   let el=$("#streamMsg");
   if(!el){$("#msgWrap").insertAdjacentHTML("beforeend",
-    `<div class="msg assistant" id="streamMsg"><span class="avatar sm">${esc(state.identity.assistantEmoji||"🐱")}</span>
-     <div class="bubble"><div id="streamSteps"></div><div class="body" id="streamBody"></div></div></div>`);el=$("#streamMsg")}
-  $("#streamSteps").innerHTML=stepsHtml(state.streamSteps);
+    `<div class="msg assistant" id="streamMsg">${avatarHtml("sm","working")}
+     <div class="bubble"><div class="body" id="streamBody"></div></div></div>`);el=$("#streamMsg")}
   $("#streamBody").innerHTML=state.streamText?splitBubbles(state.streamText).map(seg=>`<div class="body seg-body">${md(seg)}</div>`).join('<hr class="seg-sep">'):
-    (state.thinkingText?`<span class="muted">${esc(state.thinkingText.slice(-160))}</span>`:'<span class="typing"><i></i><i></i><i></i></span>');
+    '<span class="activity"><span class="typing"><i></i><i></i><i></i></span>處理中…</span>';
   maybeScrollBottom();
 }
-function clearStreamBubble(){const el=$("#streamMsg");if(el)el.remove();state.streamText="";state.thinkingText="";state.streamSteps=[]}
+function clearStreamBubble(){const el=$("#streamMsg");if(el)el.remove();state.streamText=""}
 function setRunning(r){
-  state.running=r;
+  state.running=r;syncAvatarState();
   /* v0.14 處理中仍可對話：composer 永遠可輸入；有輸入文字時送出鈕是
      插話送出（steer），沒輸入時才是停止，避免打字後點按誤停任務 */
   const hasText=!!(input.value.trim()||state.attachments.length);
@@ -1396,6 +1639,7 @@ function renderStatusLine(){
   el.className=h.level||"";
   el.title=h.detail||"";
   state.statusTab=h.tab||"activity";
+  syncAvatarState();
 }
 /* help / approval cards */
 function helpHtml(chatId,help){
@@ -1403,11 +1647,11 @@ function helpHtml(chatId,help){
   return `<div class="help-card" data-help="${help.id}" data-chat="${chatId||""}">
     <h3>🙋 ${esc(help.title||"需要你幫忙")}</h3>
     ${help.message?`<div class="body">${md(help.message)}</div>`:""}
-    ${help.scopeLabel?`<div class="muted small" style="margin-top:6px">Always allow 範圍：${esc(help.scopeLabel)}（僅此範圍，可在 Settings &gt; Permissions 撤銷）</div>`:""}
+    ${help.scopeLabel?`<div class="muted small" style="margin-top:6px">一律允許的範圍：${esc(help.scopeLabel)}（僅此範圍，可在設定＞權限撤銷）</div>`:""}
     ${help.method==="confirm"?`<div class="row" style="margin-top:12px">
-        <button class="btn primary" data-help-act="allow">Allow 允許這次</button>
-        ${help.scope?`<button class="btn" data-help-act="always">Always allow（僅此範圍）</button>`:""}
-        <button class="btn danger" data-help-act="deny">Deny 拒絕</button></div>`
+        <button class="btn primary" data-help-act="allow">允許這次</button>
+        ${help.scope?`<button class="btn" data-help-act="always">一律允許（僅此範圍）</button>`:""}
+        <button class="btn danger" data-help-act="deny">拒絕</button></div>`
       :help.method==="select"?`<div style="margin-top:10px">${opts.map(o=>`<button class="chip" data-help-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`
       :`<div class="row" style="margin-top:10px"><input class="grow" data-help-input placeholder="${esc(help.placeholder||"輸入…")}" value="${esc(help.prefill||"")}">
         <button class="btn primary" data-help-act="submit">送出</button><button class="btn" data-help-act="cancel">取消</button></div>`}
@@ -1503,7 +1747,7 @@ $("#attachBtn").onclick=e=>{e.stopPropagation();
     {label:"附加檔案／圖片",icon:"file",fn:()=>$("#fileInput").click()},
     {label:"語音訊息（手動開始/停止，上限 120 秒，未轉錄）",icon:"mic",fn:recordVoice},
     {label:"產生圖片…",icon:"image",fn:async()=>{
-      const promptText=prompt("圖片描述");
+      const promptText=await promptDialog("產生圖片","圖片描述","",{textarea:true,rows:3,placeholder:"例如：一隻戴墨鏡的橘貓，扁平插畫",okLabel:"產生"});
       if(!promptText)return;
       try{const r=await post("/api/v12/media/image",{prompt:promptText,chatId:state.chatId||""});
         toast(r.message);guard(loadLibrary())}
@@ -1691,16 +1935,12 @@ function handleEvent(d){
   const mine=!d.chatId||d.chatId===state.chatId;
   switch(d.type){
     case "delta":if(mine&&state.running){state.streamText+=d.text||"";paintStream()}break;
-    case "thinking":if(mine&&state.running){state.thinkingText+=d.text||"";paintStream()}break;
-    case "tool":if(mine&&state.running&&d.step){
-      const ex=state.streamSteps.find(s=>s.name===d.step.name&&s.status==="running");
-      if(ex)Object.assign(ex,d.step);else state.streamSteps.push(d.step);
-      paintStream()}break;
+    case "thinking": case "tool": break; /* v0.18 結果優先：過程事件不呈現 */
     case "help":if(d.help)showHelp(d.chatId||state.chatId,d.help);guard(refreshBadges());break;
     case "status":if(d.service){state.status=state.status||{};state.status.service=d.service;
       state.status.pendingApprovals=d.service.pendingApprovals;
       state.status.unreadInbox=d.service.unreadInbox;renderStatusLine();renderNav()}break;
-    case "done":if(mine){clearStreamBubble();setRunning(false);markListRunning(state.chatId,false);
+    case "done":if(mine){clearStreamBubble();setRunning(false);avatarPop();markListRunning(state.chatId,false);
       /* v0.8 串流增量 append：直接把完成訊息接到 DOM，不全量 refetch 對話 */
       if(d.message&&state.chat&&!state.chat.messages.some(x=>x.id===d.message.id)){
         state.chat.messages.push(d.message);state.msgShown+=1;
@@ -1713,7 +1953,7 @@ function handleEvent(d){
     case "error":if(mine){clearStreamBubble();setRunning(false);markListRunning(state.chatId,false);
       guard(loadChats());showInlineError(d.message||"發生錯誤")}break;
     case "queue":if(mine){const q=$("#queueBar");
-      const parts=[...(d.steering||[]).map(x=>"↪ "+x),...(d.followUp||[]).map(x=>"⏭ "+x)];
+      const parts=[...(d.steering||[]).length?["已收到插話，調整方向中"]:[] ,...(d.followUp||[]).length?["已排隊，接著處理"]:[]];
       q.style.display=parts.length?"block":"none";q.textContent=parts.join("　")}break;
     case "notify":{
       /* 正在看該對話且分頁可見：已讀即消，不跳 toast（卡片/訊息本身可見） */
@@ -1732,13 +1972,14 @@ function handleEvent(d){
     case "subagent":if($("#statusPanel").classList.contains("open"))guard(renderStatusPanel());break;
     case "subagent-progress":{
       const el=document.querySelector(`[data-subprogress="${d.subagentId}"]`);
-      if(el)el.textContent=d.progress||"";
+      if(el)el.textContent="執行中…";
       else if($("#statusPanel").classList.contains("open"))guard(renderStatusPanel());
       break}
     case "workflow":if($("#statusPanel").classList.contains("open"))guard(renderStatusPanel());break;
     case "token-rotated":if(d.token){token=d.token;
       history.replaceState(null,"","/?"+["to","ken"].join("")+"="+encodeURIComponent(token));connectSSE();
       toast("本機 token 已自動輪替")}break;
+    case "avatar":state.identity.avatar=d.avatar||{};renderHeaderAvatar();avatarPop();break;
     case "reload":if(mine)guard(openChat(state.chatId));break;
     case "running":markListRunning(d.chatId,!!d.running);if(mine){setRunning(!!d.running);if(!d.running)clearStreamBubble()}break;
   }
@@ -1750,17 +1991,19 @@ async function refreshBadges(){
 }
 /* ============ Feed ============ */
 async function loadFeed(){
-  $("#feedInner").innerHTML="<h1>Feed</h1>"+skeleton();
-  const [feed,cfg]=await Promise.all([get("/api/feed"),get("/api/config")]);
-  state.feed=feed;state.config={...state.config,...cfg};
-  renderFeed();
+  const box=$("#feedInner");box.innerHTML="<h1>Feed</h1>"+skeleton();
+  try{
+    const [feed,cfg]=await Promise.all([get("/api/feed"),get("/api/config")]);
+    state.feed=feed;state.config={...state.config,...cfg};
+    renderFeed();
+  }catch(e){box.innerHTML="<h1>Feed</h1>"+errorCard(e.message);bindRetry(box,loadFeed)}
 }
 function renderFeed(){
   const brief=state.config.feedPrompt||"";
   $("#feedInner").innerHTML=`
     <h1>Feed</h1><p class="muted">${t("feedSub")}</p>
     <div class="card">
-      <div class="kicker">Feed prompt</div>
+      <div class="kicker">你的需求</div>
       <p style="margin:6px 0">${brief?esc(brief):'<span class="muted">'+t("feedBriefEmpty")+'</span>'}</p>
       <div class="row"><button class="btn" id="feedEdit">${t("edit")}</button>
       <button class="btn primary" id="feedGen">${t("generate")}</button>
@@ -1777,22 +2020,22 @@ function renderFeed(){
     const list=state.feed.filter(f=>!q||(f.title+f.body).toLowerCase().includes(q.toLowerCase()));
     $("#feedList").innerHTML=list.length?list.slice(0,state.feedShown).map(f=>`
       <article class="card feed-card" data-feed="${f.id}">
-        <div class="kicker">${esc(f.kicker||f.category||"Feed")} · ${esc(f.category||"")}</div>
+        <div class="kicker">${esc(f.kicker||f.category||"短帖")}</div>
         <h2>${esc(f.title)}</h2>
         <div class="body">${md(f.body)}</div>
-        <div class="muted small">${fmtTime(f.ts)}${f.why?" · Why: "+esc(f.why):""}</div>
+        <div class="muted small">${fmtTime(f.ts)}${f.why?" · "+esc(f.why):""}</div>
         ${f.citationNote?`<div class="muted small">${t("citationNote")}：${esc(f.citationNote)}</div>`:""}
         <div class="card-actions">
-          ${f.ideaId?`<button data-fact="runidea" style="color:var(--accent);font-weight:600">Let's do it ${t("runIdea")}</button>`:""}
-          <button data-fact="love" class="${f.loved?"loved":""}">${icon("heart",16)} Love</button>
+          ${f.ideaId?`<button data-fact="runidea" style="color:var(--accent);font-weight:600">${t("runIdea")}</button>`:""}
+          <button data-fact="love" class="${f.loved?"loved":""}">${icon("heart",16)} 喜歡</button>
           <button data-fact="discuss">${icon("chat",16)} ${t("discuss")}</button>
-          <button data-fact="why">Why</button>
+          <button data-fact="why">為什麼</button>
           <span class="grow"></span>
           <button data-fact="delete">${icon("trash",16)} ${t("delete")}</button>
         </div>
       </article>`).join("")
       +(list.length>state.feedShown?`<div class="virt-bar"><button class="btn" id="feedMore">載入更多（還有 ${list.length-state.feedShown} 則）</button></div>`:"")
-      :'<div class="empty">'+t("noPosts")+'</div>';
+      :emptyState("還沒有帖子","寫好你的需求後按「產生」。");
     const fm=$("#feedMore");if(fm)fm.onclick=()=>{state.feedShown+=30;draw(q)};
     $$("#feedList [data-feed]").forEach(card=>{
       const f=state.feed.find(x=>x.id===card.dataset.feed);
@@ -1805,9 +2048,9 @@ function renderFeed(){
   $("#feedCancel").onclick=()=>$("#feedEditBox").style.display="none";
   $("#feedSave").onclick=async()=>{
     await put("/api/config",{feedPrompt:$("#feedBrief").value.trim()});
-    toast("Brief 已儲存，正在產生新帖…");await post("/api/feed/generate",{});guard(loadFeed());
+    toast("需求已儲存，正在產生新帖…");await post("/api/feed/generate",{});guard(loadFeed());
   };
-  $("#feedGen").onclick=async()=>{await post("/api/feed/generate",{});toast("已在背景產生 Feed，完成後出現")};
+  $("#feedGen").onclick=async()=>{await post("/api/feed/generate",{});toast("已在背景產生，完成後出現")};
 }
 async function feedAction(f,act){
   if(act==="runidea"){
@@ -1816,8 +2059,8 @@ async function feedAction(f,act){
   else if(act==="love"){await patch("/api/feed/"+f.id,{loved:!f.loved});f.loved=!f.loved;renderFeed()}
   else if(act==="discuss"){await post(`/api/feed/${f.id}/discuss`,{});
     await newChat("討論："+f.title.slice(0,24),
-    `我們來討論這則 Feed：\n\n**${f.title}**\n\n${f.body}`)}
-  else if(act==="why")toast(f.why||"依你的 Feed brief 與記憶產生");
+    `我們來討論這則短帖：\n\n**${f.title}**\n\n${f.body}`)}
+  else if(act==="why")toast(f.why||"依你的需求與記憶產生");
   else if(act==="delete"){
     if(await confirmDialog("刪除這則帖子？","刪除也是口味訊號，之後少寫類似主題。","刪除")){
       await del("/api/feed/"+f.id);state.feed=state.feed.filter(x=>x.id!==f.id);renderFeed();}
@@ -1825,8 +2068,9 @@ async function feedAction(f,act){
 }
 /* ============ Ideas ============ */
 async function loadIdeas(){
-  $("#ideasInner").innerHTML="<h1>Ideas</h1>"+skeleton();
-  state.ideas=await get("/api/ideas");renderIdeas();
+  const box=$("#ideasInner");box.innerHTML="<h1>Ideas</h1>"+skeleton();
+  try{state.ideas=await get("/api/ideas");renderIdeas()}
+  catch(e){box.innerHTML="<h1>Ideas</h1>"+errorCard(e.message);bindRetry(box,loadIdeas)}
 }
 function renderIdeas(){
   const now=Date.now();
@@ -1835,22 +2079,22 @@ function renderIdeas(){
   $("#ideasInner").innerHTML=`
     <div class="row"><div class="grow"><h1>Ideas</h1>
     <p class="muted">${t("ideasSub")}</p></div>
-    <button class="btn" id="ideasGen">Generate</button></div>
+    <button class="btn" id="ideasGen">產生建議</button></div>
     <div id="ideaList">${open.length?open.map(i=>`
       <article class="card idea-card" data-idea="${i.id}">
-        <div class="kicker">Idea</div>
+        <div class="kicker">建議</div>
         <h2 style="font-size:19px;margin:4px 0 6px">${esc(i.title)}</h2>
         <div class="body">${md(i.body)}</div>
-        ${i.rationale?`<p class="muted small">Why：${esc(i.rationale)}</p>`:""}
+        ${i.rationale?`<p class="muted small">理由：${esc(i.rationale)}</p>`:""}
         ${(i.sources&&i.sources.length)?`<p class="muted small">來源：${i.sources.map(x=>esc(x.title||x.url||"")).join("、")}</p>`:""}
         ${i.runSubagentId?`<p class="muted small" data-subprogress="${esc(i.runSubagentId)}">執行中…</p>`:""}
         <div class="card-actions">
-          <button data-iact="run" style="color:var(--accent);font-weight:600">Let's do it 執行</button>
+          <button data-iact="run" style="color:var(--accent);font-weight:600">執行</button>
           <button data-iact="goal">變成目標</button>
           <span class="grow"></span>
-          <button data-iact="skip">Not interested 略過</button>
+          <button data-iact="skip">略過</button>
         </div>
-      </article>`).join(""):'<div class="empty">目前沒有建議卡。按 Generate 讓喵斯想幾個。</div>'}
+      </article>`).join(""):emptyState("目前沒有建議卡","按「產生建議」讓喵斯想幾個。")}
     </div>
     ${done.length?`<h3 class="muted" style="margin-top:28px">已處理</h3>`+done.map(i=>
       `<div class="list-row"><span class="grow">${esc(i.title)}</span><span class="pill">${i.status==="done"?"已執行":"已略過"}</span></div>`).join(""):""}
@@ -1858,7 +2102,7 @@ function renderIdeas(){
       <div class="field"><input id="ideaTitle" placeholder="標題"></div>
       <div class="field"><textarea id="ideaBody" rows="2" placeholder="說明（選填）"></textarea></div>
       <button class="btn" id="ideaAdd">新增</button></div>`;
-  $("#ideasGen").onclick=async()=>{await post("/api/ideas/generate",{});toast("已在背景策展 Ideas")};
+  $("#ideasGen").onclick=async()=>{await post("/api/ideas/generate",{});toast("已在背景策展建議")};
   $("#ideaAdd").onclick=async()=>{
     const t=$("#ideaTitle").value.trim();if(!t)return toast("先填標題","error");
     await post("/api/ideas",{title:t,body:$("#ideaBody").value});guard(loadIdeas())};
@@ -1890,9 +2134,11 @@ async function ideaAction(idea,act){
 }
 /* ============ Goals ============ */
 async function loadGoals(){
-  $("#goalsInner").innerHTML="<h1>Goals</h1>"+skeleton();
-  [state.goals,state.tracking]=await Promise.all([get("/api/goals"),get("/api/tracking")]);
-  renderGoals();
+  const box=$("#goalsInner");box.innerHTML="<h1>Goals</h1>"+skeleton();
+  try{
+    [state.goals,state.tracking]=await Promise.all([get("/api/goals"),get("/api/tracking")]);
+    renderGoals();
+  }catch(e){box.innerHTML="<h1>Goals</h1>"+errorCard(e.message);bindRetry(box,loadGoals)}
 }
 function trackingRow(t){
   const eff=t.effectiveStatus||t.status;
@@ -1909,7 +2155,9 @@ function goalCard(g,sub){
   return `<article class="card goal-card ${sub?"subgoal":""}" data-goal="${g.id}" draggable="true">
     <div class="row"><strong class="grow" style="font-size:16.5px">${esc(g.title)}</strong>
       ${g.muted?'<span class="pill">已靜音提醒</span>':""}
-      <span class="pill ${g.status==="done"?"ok":""}">${g.status==="done"?"已完成":"進行中"}</span></div>
+      <span class="pill ${g.status==="done"?"ok":""}">${g.status==="done"?"已完成":"進行中"}</span>
+      <button class="btn" data-gact="up" aria-label="上移目標" title="上移">↑</button>
+      <button class="btn" data-gact="down" aria-label="下移目標" title="下移">↓</button></div>
     ${g.detail?`<p class="muted" style="margin:6px 0">${esc(g.detail)}</p>`:""}
     ${logs.length?`<div class="small" style="margin-top:8px">${logs.slice(-4).map((l,li)=>
       `<div class="list-row"><span class="muted">${fmtTime(l.ts)}</span><span class="grow">${esc(String(l.text).slice(0,300))}${l.editedAt?' <span class="pill">已編輯</span>':""}</span>
@@ -1917,13 +2165,14 @@ function goalCard(g,sub){
       <button class="btn" data-logdel="${logs.length-Math.min(4,logs.length)+li}" aria-label="${t("deleteLog")}">${icon("trash",14)}</button></div>`).join("")}</div>`:""}
     <div class="card-actions">
       <button data-gact="log">加進度</button>
-      <button data-gact="sub">新增子目標</button>
-      <button data-gact="briefing">產生簡報</button>
-      <button data-gact="checkin">Check-in 排程</button>
-      <button data-gact="mute">${g.muted?"取消靜音":"靜音提醒"}</button>
+      <button data-gact="sub" class="goal-secondary">新增子目標</button>
+      <button data-gact="briefing" class="goal-secondary">產生簡報</button>
+      <button data-gact="checkin" class="goal-secondary">Check-in 排程</button>
+      <button data-gact="mute" class="goal-secondary">${g.muted?"取消靜音":"靜音提醒"}</button>
+      <button data-gact="more" class="goal-more" aria-label="更多目標操作">${icon("more",16)} 更多</button>
       <span class="grow"></span>
       <button data-gact="toggle">${g.status==="done"?"重開":"完成"}</button>
-      <button data-gact="delete">${icon("trash",15)}</button>
+      <button data-gact="delete" aria-label="刪除目標">${icon("trash",15)}</button>
     </div></article>`;
 }
 function renderGoals(){
@@ -1937,12 +2186,12 @@ function renderGoals(){
       `<button data-gfilter="${v}" class="${state.goalFilter===v?"active":""}">${l}</button>`).join("")}</div></div>
     <div id="goalList">${tops.length?tops.map(g=>goalCard(g)+
       state.goals.filter(x=>x.parentId===g.id).map(x=>goalCard(x,true)).join("")).join("")
-      :'<div class="empty">'+t("noGoals")+'</div>'}</div>
+      :emptyState("還沒有目標","在聊天裡說「幫我建立目標…」，或在下方新增。")}</div>
     <h3 style="margin-top:28px">${t("tracking")}</h3>
     <p class="muted">${t("trackingSub")}</p>
     <div class="card" id="trackingList">
       ${state.tracking.length?state.tracking.map(trackingRow).join("")
-        :'<p class="muted">'+t("noTracking")+'</p>'}
+        :emptyState("尚無追蹤事項","在聊天裡說「追蹤這件事，期限…」，或在下方新增。")}
       <div class="field"><label>${t("newTracking")}</label><input id="trackTitle" placeholder="${t("newTracking")}"></div>
       <div class="field"><label>${t("dueOptional")}</label><input id="trackDue" type="datetime-local"></div>
       <button class="btn" id="trackAdd">${t("addTracking")}</button>
@@ -1968,9 +2217,9 @@ function renderGoals(){
     await post("/api/goals",{title:t,detail:$("#goalDetail").value});guard(loadGoals())};
   $$("#goalList [data-goal]").forEach(card=>{
     const g=state.goals.find(x=>x.id===card.dataset.goal);
-    card.querySelectorAll("[data-gact]").forEach(b=>b.onclick=()=>guard(goalAction(g,b.dataset.gact)));
+    card.querySelectorAll("[data-gact]").forEach(b=>b.onclick=e=>guard(goalAction(g,b.dataset.gact,e)));
     card.querySelectorAll("[data-logedit]").forEach(b=>b.onclick=async()=>{
-      const idx=+b.dataset.logedit;const text=prompt(t("editLog"),g.logs[idx].text);
+      const idx=+b.dataset.logedit;const text=await promptDialog(t("editLog"),"進度內容",g.logs[idx].text,{textarea:true,rows:3});
       if(text!==null){await patch(`/api/goals/${g.id}/log/${idx}`,{text});guard(loadGoals())}});
     card.querySelectorAll("[data-logdel]").forEach(b=>b.onclick=async()=>{
       if(await confirmDialog(t("deleteLog")+"？",g.logs[+b.dataset.logdel].text,t("delete"))){
@@ -1990,13 +2239,38 @@ function renderGoals(){
     });
   });
 }
-async function goalAction(g,act){
-  if(act==="log"){const t=prompt("進度內容");if(t){await post(`/api/goals/${g.id}/log`,{text:t});guard(loadGoals())}}
-  else if(act==="sub"){const t=prompt("子目標標題");if(t){await post("/api/goals",{title:t,parentId:g.id});guard(loadGoals())}}
+async function moveGoal(g,dir){
+  const siblings=state.goals.filter(x=>(x.parentId||null)===(g.parentId||null))
+    .sort((a,b)=>(a.sortOrder||0)-(b.sortOrder||0));
+  const i=siblings.findIndex(x=>x.id===g.id),j=i+dir;
+  if(i<0||j<0||j>=siblings.length)return;
+  [siblings[i],siblings[j]]=[siblings[j],siblings[i]];
+  for(let k=0;k<siblings.length;k++)await patch("/api/goals/"+siblings[k].id,{sortOrder:k});
+  guard(loadGoals());
+}
+async function goalAction(g,act,e){
+  if(act==="up")return moveGoal(g,-1);
+  if(act==="down")return moveGoal(g,1);
+  if(act==="more"){
+    const r=e&&e.currentTarget?e.currentTarget.getBoundingClientRect():{left:40,bottom:120};
+    showMenu(Math.max(10,r.left-140),r.bottom+4,[
+      {label:"新增子目標",fn:()=>guard(goalAction(g,"sub"))},
+      {label:"產生簡報",fn:()=>guard(goalAction(g,"briefing"))},
+      {label:"Check-in 排程",fn:()=>guard(goalAction(g,"checkin"))},
+      {label:g.muted?"取消靜音":"靜音提醒",fn:()=>guard(goalAction(g,"mute"))},
+      {label:"上移",fn:()=>guard(goalAction(g,"up"))},
+      {label:"下移",fn:()=>guard(goalAction(g,"down"))},
+    ]);return;
+  }
+  if(act==="log"){const t=await promptDialog("加進度","進度內容","",{textarea:true,rows:3,okLabel:"加入"});
+    if(t&&t.trim()){await post(`/api/goals/${g.id}/log`,{text:t.trim()});guard(loadGoals())}}
+  else if(act==="sub"){const t=await promptDialog("新增子目標","子目標標題","",{okLabel:"建立"});
+    if(t&&t.trim()){await post("/api/goals",{title:t.trim(),parentId:g.id});guard(loadGoals())}}
   else if(act==="briefing"){await post(`/api/goals/${g.id}/briefing`,{});toast("簡報在背景產生，完成後附在目標日誌")}
   else if(act==="checkin"){
-    const expr=prompt("Check-in 排程（cron，如 0 9 * * 1 每週一 9 點）","0 9 * * 1");
-    if(expr){await post("/api/schedules",{name:"目標 check-in："+g.title,kind:"cron",expr,
+    const expr=await promptDialog("Check-in 排程","排程時間（cron 五欄：分 時 日 月 週）","0 9 * * 1",
+      {hint:"例：0 9 * * 1 = 每週一 9:00；30 8 * * * = 每天 8:30；0 9 * * 1-5 = 平日 9:00。",okLabel:"建立排程"});
+    if(expr&&expr.trim()){await post("/api/schedules",{name:"目標 check-in："+g.title,kind:"cron",expr:expr.trim(),
       prompt:`檢查目標「${g.title}」進度並提醒下一步。`,target:"inbox",goalId:g.id,mode:"fast"});
       toast("Check-in 排程已建立（Activity > Upcoming）")}}
   else if(act==="mute"){await patch("/api/goals/"+g.id,{muted:!g.muted});guard(loadGoals())}
@@ -2112,7 +2386,7 @@ async function renderLibrary(){
         <div class="meta">${esc(x.path)} · ${fmtTime(x.deletedAt)}</div></div>
         <button class="btn" data-restore="${esc(x.trashPath)}">${t("restore")}</button>
         <button class="btn danger" data-purge="${esc(x.trashPath)}">${t("purge")}</button></div>`).join("")+"</div>"
-        :`<div class="lib-empty"><strong>${t("trashEmpty")}</strong>${lang()==="en"?"Deleted files land here first and can be restored.":"刪除的檔案會先進回收桶，可還原。"}</div>`);
+        :`<div class="empty"><strong>${t("trashEmpty")}</strong>${lang()==="en"?"Deleted files land here first and can be restored.":"刪除的檔案會先進回收桶，可還原。"}</div>`);
     $$("#libMain [data-restore]").forEach(b=>b.onclick=async()=>{await post("/api/trash/restore",{trashPath:b.dataset.restore});toast("已還原");guard(loadLibrary())});
     $$("#libMain [data-purge]").forEach(b=>b.onclick=async()=>{
       if(await confirmDialog("永久刪除？","無法復原。","永久刪除")){
@@ -2123,8 +2397,8 @@ async function renderLibrary(){
   const list=libFiltered();
   const q=($("#libSearch")&&$("#libSearch").value||"").trim();
   const emptyHtml=q
-    ?`<div class="lib-empty"><strong>${en?"No matches":"找不到符合的檔案"}</strong>${en?"Try another keyword, or browse a different category.":"換個關鍵字，或到其他分類看看。"}<div style="margin-top:12px"><button class="btn" id="libClearSearch">${en?"Clear search":"清除搜尋"}</button></div></div>`
-    :`<div class="lib-empty"><strong>${en?"Nothing here yet":"這裡還沒有東西"}</strong>${
+    ?`<div class="empty"><strong>${en?"No matches":"找不到符合的檔案"}</strong>${en?"Try another keyword, or browse a different category.":"換個關鍵字，或到其他分類看看。"}<div style="margin-top:12px"><button class="btn" id="libClearSearch">${en?"Clear search":"清除搜尋"}</button></div></div>`
+    :`<div class="empty"><strong>${en?"Nothing here yet":"這裡還沒有東西"}</strong>${
       state.libSection==="pinned"?(en?"Pin a file from its ⋯ menu and it will stay here.":"在檔案的 ⋯ 選單按「釘選」，就會固定在這裡。")
       :state.libSection==="spaces"?(en?"Ask Meowse to build a small tool or page; it becomes a Space here.":"在對話裡請喵斯做個小工具或頁面，就會成為這裡的 Space。")
       :(en?"Deliverables Meowse makes for you appear here.":"喵斯為你產出的交付物會出現在這裡。")}</div>`;
@@ -2200,7 +2474,7 @@ async function renderLibrary(){
       {label:en?"Download":"下載",icon:"download",fn:()=>location.href=spaceUrl(f.path,true)},
       {label:en?"Version history":"版本歷史",icon:"clock",fn:()=>guard(showVersions(f.path))},
       {label:t("rename"),icon:"edit",fn:async()=>{
-        const name=prompt(t("rename"),f.name);if(!name)return;
+        const name=await promptDialog(t("rename"),"新名稱",f.name);if(!name)return;
         const r=await post("/api/v12/library/rename",{path:f.path,newName:name});
         toast(r.message);guard(loadLibrary())}},
       ...(f.path.toLowerCase().endsWith(".zip")?[{label:t("unzip"),icon:"file",fn:async()=>{
@@ -2231,7 +2505,7 @@ async function showVersions(path){
   modal(`<h2>版本歷史</h2><p class="muted">${esc(path)}</p>`+
     (versions.length?versions.map(v=>`<div class="list-row"><span class="grow">${fmtTime(+v.version)} · ${fmtBytes(v.size)}</span>
       <button class="btn" data-vrestore="${esc(v.version)}">還原</button></div>`).join("")
-      :'<div class="empty">尚無版本快照（編輯儲存時自動留版）</div>'));
+      :emptyState("尚無版本快照","編輯儲存時會自動留版。")));
   $$("#modalBox [data-vrestore]").forEach(b=>b.onclick=async()=>{
     await post("/api/spaces/restore",{path,version:b.dataset.vrestore});
     closeModal();toast("已還原版本");guard(previewSpace(path))});
@@ -2379,7 +2653,7 @@ async function renderLibDetail(){
     await post("/api/spaces/pin",{path,pinned:!f.pinned});
     toast(f.pinned?"已取消釘選":"已釘選");await reload()});
   on("#libActRename",async()=>{
-    const name=prompt(t("rename"),f.name);if(!name||name===f.name)return;
+    const name=await promptDialog(t("rename"),"新名稱",f.name);if(!name||name===f.name)return;
     const r=await post("/api/v12/library/rename",{path,newName:name});
     toast(r.message);
     state.libDetail={type:"file",path:r.path||path};await reload()});
@@ -2610,7 +2884,7 @@ async function renderDatabases(){
         <div class="meta">${db.tables} 張表 · ${fmtBytes(db.size)}</div>
         <div class="path">${esc(db.path||("workspace/databases/"+db.name+".db"))}</div></div>
       </div>`).join("")}</div>`
-      :`<div class="lib-empty"><strong>尚無資料庫</strong>建立第一個，或在對話說「幫我建一個記帳資料庫」。</div>`}`;
+      :`<div class="empty"><strong>尚無資料庫</strong>建立第一個，或在對話說「幫我建一個記帳資料庫」。</div>`}`;
   if(state.libListScroll)main.scrollTop=state.libListScroll;
   $("#dbCreateBtn").onclick=()=>guard((async()=>{
     const name=$("#dbNewName").value.trim(); if(!name)return toast("請輸入名稱","error");
@@ -2744,8 +3018,11 @@ async function renderDbDetailPage(name){
 }
 /* ============ Browser space ============ */
 async function loadBrowser(){
-  $("#browserInner").innerHTML="<h1>瀏覽器</h1>"+skeleton();
-  const b=await get("/api/browser");state.browser=b;renderBrowser(b);
+  const box=$("#browserInner");box.innerHTML="<h1>瀏覽器</h1>"+skeleton();
+  try{
+    const b=await get("/api/browser");
+    state.browser=b;renderBrowser(b);
+  }catch(e){box.innerHTML="<h1>瀏覽器</h1>"+errorCard(e.message);bindRetry(box,loadBrowser)}
 }
 function renderBrowser(b){
   $("#browserInner").innerHTML=`
@@ -2806,11 +3083,13 @@ function openStatusPanel(tab){
 }
 function closeStatusPanel(){$("#statusPanel").classList.remove("open")}
 async function renderStatusPanel(){
+  const seq=++state.spSeq;
   const panel=$("#statusPanel");
-  const tabs=[["activity","Activity"],["approvals","Approvals"],["identity","Identity"]];
-  if(innerWidth<=820)tabs.splice(2,0,["upcoming","Upcoming"]);
+  const pend=(state.status&&state.status.pendingApprovals)||0;
+  const unread=(state.status&&state.status.unreadInbox)||0;
+  const tabs=[["activity","活動"+(unread?`（${unread}）`:"")],["approvals","待核准"+(pend?`（${pend}）`:"")],["upcoming","即將到來"],["identity","身分"]];
   panel.innerHTML=`
-    <div class="sp-head"><span class="avatar sm">${esc(state.identity.assistantEmoji||"🐱")}</span>
+    <div class="sp-head">${avatarHtml("sm")}
       <strong class="grow">${esc(state.identity.assistantName||"喵斯")}</strong>
       <button class="icon-btn" id="spClose" aria-label="關閉面板">${icon("x",18)}</button></div>
     <div class="sp-tabs">${tabs.map(([v,l])=>
@@ -2819,23 +3098,28 @@ async function renderStatusPanel(){
   $("#spClose").onclick=closeStatusPanel;
   $$("#statusPanel [data-sptab]").forEach(b=>b.onclick=()=>{state.spTab=b.dataset.sptab;guard(renderStatusPanel())});
   const body=$("#spBody");
-  if(state.spTab==="activity"||state.spTab==="upcoming")await renderActivity(body,state.spTab==="upcoming");
-  else if(state.spTab==="approvals")await renderApprovals(body);
-  else await renderIdentity(body);
+  try{
+    if(state.spTab==="activity"||state.spTab==="upcoming")await renderActivity(body,state.spTab==="upcoming",seq);
+    else if(state.spTab==="approvals")await renderApprovals(body,seq);
+    else await renderIdentity(body,seq);
+  }catch(e){
+    if(seq!==state.spSeq)return;
+    body.innerHTML=errorCard(e.message);bindRetry(body,renderStatusPanel);
+  }
 }
-async function renderActivity(body,upcomingOnly){
+async function renderActivity(body,upcomingOnly,seq){
   const [act,schedules,selfImprove,status]=await Promise.all([get("/api/activity"),get("/api/schedules"),
     get("/api/self-improve").catch(()=>null),get("/api/status").catch(()=>null)]);
+  if(seq!==undefined&&seq!==state.spSeq)return;
   if(status){state.status=status;renderStatusLine()}
   const svc=status&&status.service;
   const upcoming=schedules.filter(s=>s.enabled);
   const schedRow=s=>`<div class="list-row" data-sched="${s.id}">
       <span class="grow"><strong>${esc(s.name)}</strong>
-      ${s.blocked?'<span class="pill bad">已阻擋 blocked</span>':""}
+      ${s.blocked?'<span class="pill bad">已阻擋</span>':""}
       ${s.running?'<span class="pill warn">執行中</span>':""}
       ${s.interrupted?'<span class="pill warn">上次中斷</span>':""}<br>
-      <span class="muted small">${s.kind==="hook"?"Hook："+esc(s.expr):"下次 "+fmtTime(s.nextRun)} · ${esc(s.kind)} ${esc(s.expr)}
-      ${s.missed?` · missed ${s.missed}`:""}</span>
+      <span class="muted small">${s.kind==="hook"?"事件觸發時執行":"下次 "+fmtTime(s.nextRun)}${s.missed?` · 錯過 ${s.missed} 次`:""}</span>
       ${s.blocked&&s.blockedReason?`<br><span class="small" style="color:var(--danger)">${esc(s.blockedReason)}</span>`:""}
       ${(s.runHistory&&s.runHistory.length)?`<br><span class="muted small">最近執行：${fmtTime(s.runHistory[0].ts)} ${esc(s.runHistory[0].status)}${s.runHistory[0].summary?" · "+esc(String(s.runHistory[0].summary).slice(0,90)):""}</span>`:""}
       </span>
@@ -2844,7 +3128,8 @@ async function renderActivity(body,upcomingOnly){
       <button class="btn" data-sact="run">立即執行</button>
       <button class="btn" data-sact="menu">${icon("more",15)}</button></div>`;
   body.innerHTML=`
-    ${svc?`<h4>服務狀態</h4>
+    ${svc&&svc.pendingApprovals?`<div class="help-card"><h3>🙋 有 ${svc.pendingApprovals} 件待你核准</h3><button class="btn primary" onclick="openStatusPanel('approvals')">查看</button></div>`:""}
+    ${svc?`<details><summary><h4 style="display:inline">服務狀態</h4></summary>
     <div class="card" style="margin:6px 0">
       <div class="row"><span class="grow"><strong>${esc(svc.headline.label)}</strong>
         <span class="muted small">v${esc(svc.version)} · ${svc.supervised?"supervisor 監控中":"無 supervisor（--no-supervisor）"}</span></span>
@@ -2854,13 +3139,13 @@ async function renderActivity(body,upcomingOnly){
       更新模式 ${esc(svc.update.mode||"notify")}${svc.update.updateAvailable?` · 有新版 v${esc(svc.update.lastLatest)}`:""}${svc.update.downloaded?" · 已下載待套用":""}${svc.update.pendingRestart?" · 已套用待重啟":""}${svc.update.lastError?`<br>⚠️ 更新檢查：${esc(svc.update.lastError)}`:""}</p>
       <div class="row"><button class="btn" id="svcRestart">重啟服務</button>
       <button class="btn" id="svcSettings">更新設定</button></div>
-    </div>`:""}
-    <h4>Upcoming 排程</h4>
+    </div></details>`:""}
+    <h4>即將到來的排程</h4>
     ${upcoming.length?upcoming.map(schedRow).join(""):'<p class="muted">尚無啟用中的排程</p>'}
     <div class="row" style="margin-top:10px">
       <button class="btn" id="schedNew">新增排程</button>
       <button class="btn" id="schedTemplates">範本</button>
-      <button class="btn" id="schedAll">See all 全部排程</button>
+      <button class="btn" id="schedAll">全部排程</button>
     </div>
     <div id="schedBox"></div>
     ${selfImprove?`<h4>自我改進（每日整理）</h4>
@@ -2886,22 +3171,22 @@ async function renderActivity(body,upcomingOnly){
       <span class="muted small">${esc(sa.status)} · ${fmtTime(sa.createdAt)}</span>
       ${sa.status==="running"?`<br><span class="small muted" data-subprogress="${sa.id}">${esc(sa.progress||"執行中…")}</span>`:""}
       ${sa.result?`<br><span class="small">${esc(sa.result.slice(0,200))}</span>`:""}</span>
-      ${sa.status==="running"?`<button class="btn danger" data-stopsub="${sa.id}">Stop</button>`:""}</div>`).join("")
+      ${sa.status==="running"?`<button class="btn danger" data-stopsub="${sa.id}">停止</button>`:""}</div>`).join("")
       :'<p class="muted">尚無子代理</p>'}
     ${state.running?`<div class="list-row"><span class="grow">目前對話執行中</span>
-      <button class="btn danger" id="stopChatBtn">Stop</button></div>`:""}
+      <button class="btn danger" id="stopChatBtn">停止</button></div>`:""}
     <h4>追蹤事項</h4>
     ${(act.tracking&&act.tracking.length)?act.tracking.slice(0,10).map(t=>`
       <div class="list-row"><span class="grow">${esc(t.title)}<br>
       <span class="muted small">${t.effectiveStatus==="overdue"?"已逾期":t.status==="done"?"已完成":"進行中"}${t.dueAt?" · 期限 "+fmtTime(t.dueAt):""}</span></span>
       ${t.status!=="done"?`<button class="btn" data-trackcomplete="${esc(t.id)}">完成</button>`:""}</div>`).join("")
       :'<p class="muted">尚無追蹤事項（Goals 頁新增）</p>'}
-    <h4>Inbox</h4>
+    <h4>收件匣</h4>
     ${(act.inbox&&act.inbox.length)?act.inbox.slice(0,10).map(i=>`
       <div class="list-row"><span class="grow"><strong>${esc(i.title)}</strong>${i.read?"":' <span class="pill warn">未讀</span>'}<br>
       <span class="small">${esc(String(i.body).slice(0,220))}</span></span>
       ${i.read?"":`<button class="btn" data-inboxread="${i.id}">已讀</button>`}</div>`).join("")
-      :'<p class="muted">Inbox 是空的</p>'}
+      :'<p class="muted">收件匣是空的</p>'}
     <button class="btn" id="inboxReadAll">全部標已讀</button>
     <h4>通知歷史</h4>
     ${(act.notifications&&act.notifications.length)?act.notifications.slice(0,15).map(n=>`
@@ -2909,12 +3194,12 @@ async function renderActivity(body,upcomingOnly){
       <span class="grow">${esc(n.message||"")}${n.count>1?` <span class="muted">（合併 ×${n.count}）</span>`:""}<br>
       <span class="muted small">${fmtTime(n.ts)} · ${esc({interrupt:"即時打斷",normal:"一般",quiet:"安靜累積"}[n.notifyLevel]||"")}</span></span></div>`).join("")
       :'<p class="muted">尚無通知紀錄（本次啟動以來）</p>'}
-    <h4>核准歷史（append-only）</h4>
+    <h4>核准歷史</h4>
     ${(act.approvalHistory&&act.approvalHistory.length)?act.approvalHistory.slice(0,20).map(a=>
       `<div class="list-row"><span class="pill ${a.decision==="allow"?"ok":a.decision==="deny"?"bad":"warn"}">${esc(a.decision)}</span>
       <span class="grow">${esc(a.title||"")}<br>
       <span class="muted small">${fmtTime(a.ts)} · ${esc(a.source||"")}${a.scope?" · "+esc(a.scope):""}</span></span></div>`).join("")
-      :'<p class="muted">尚無核准歷史（Approvals 分頁可查全部與 Always allow）</p>'}
+      :'<p class="muted">尚無核准歷史</p>'}
     <h4>近期活動</h4>
     ${(act.activity&&act.activity.length)?act.activity.slice(0,20).map(a=>
       `<div class="list-row"><span class="muted">${fmtTime(a.ts)}</span><span class="grow">${esc(a.text)}</span></div>`).join("")
@@ -2969,11 +3254,21 @@ async function renderActivity(body,upcomingOnly){
         <option value="cron">cron（5 欄）</option><option value="interval">interval（30m / 2h）</option>
         <option value="once">once（2026-12-21 09:00）</option>
         <option value="hook">hook 事件（file:/proc:/net:，可加 window:/debounce: 前綴）</option></select></div>
-      <div class="field"><label>表達式</label><input id="nsExpr" placeholder="30 8 * * *"></div>
+      <div class="field"><label>表達式</label><input id="nsExpr" placeholder="30 8 * * *">
+      <p class="muted small" id="nsHint" style="margin:4px 0 0"></p></div>
       <div class="field"><label>結果送到</label><select id="nsTarget">
         <option value="chat">回原對話</option><option value="feed">Feed</option><option value="inbox">Inbox</option></select></div>
-      <p class="muted small">Watching 是輪詢檢查（每 15 秒看條件），不是即時監控。hook 例：file:memory/notes.md:contains:完成、proc:name:build.exe（程序結束觸發）、net:127.0.0.1:8080（變可達觸發）、window:09:00-18:00;debounce:30;file:memory/notes.md（時間窗+去抖動 30 秒）。</p>
+      <p class="muted small">事件觸發是輪詢檢查（每 15 秒看條件），不是即時監控。</p>
       <button class="btn primary" id="nsCreate">建立排程</button></div>`;
+    const NS_HINTS={
+      cron:["30 8 * * *","cron 五欄（分 時 日 月 週）。例：30 8 * * * = 每天 8:30；0 9 * * 1 = 每週一 9:00；0 9 * * 1-5 = 平日 9:00。"],
+      interval:["30m","每隔一段時間執行。例：30m = 每 30 分鐘；2h = 每 2 小時；1d = 每天。"],
+      once:["2026-12-24 09:00","只執行一次。格式：YYYY-MM-DD HH:MM，例：2026-12-24 09:00。"],
+      hook:["file:memory/notes.md:contains:完成","事件觸發。例：file:路徑:contains:關鍵字（檔案出現關鍵字）；proc:build.exe（程序結束）；net:127.0.0.1:8080（變可達）；可加 window:09:00-18:00;debounce:30; 前綴。"],
+    };
+    const nsSync=()=>{const h=NS_HINTS[$("#nsKind").value]||NS_HINTS.cron;
+      $("#nsExpr").placeholder=h[0];$("#nsHint").textContent=h[1]};
+    $("#nsKind").onchange=nsSync;nsSync();
     $("#nsCreate").onclick=async()=>{
       await post("/api/schedules",{name:$("#nsName").value||"未命名排程",prompt:$("#nsPrompt").value,
         kind:$("#nsKind").value,expr:$("#nsExpr").value,target:$("#nsTarget").value,
@@ -3016,8 +3311,10 @@ async function renderWorkflows(){
     await post(`/api/v12/workflow-runs/${b.dataset.wfstop}/stop`,{});
     toast("已停止");guard(renderStatusPanel())});
   const nb=$("#wfNew");
-  if(nb)nb.onclick=()=>{
-    const text=prompt('workflow JSON：{"name":"範例","steps":[{"id":"s1","name":"查資料","kind":"prompt","prompt":"…"},{"id":"s2","name":"核准","kind":"approval","dependsOn":["s1"]}]}');
+  if(nb)nb.onclick=async()=>{
+    const text=await promptDialog("新增 workflow","貼上 workflow JSON",
+      JSON.stringify({name:"範例",steps:[{id:"s1",name:"查資料",kind:"prompt",prompt:"…"},{id:"s2",name:"核准",kind:"approval",dependsOn:["s1"]}]},null,2),
+      {textarea:true,rows:10,mono:true,okLabel:"建立",hint:"步驟 kind 可用 prompt / approval；dependsOn 指定前置步驟。"});
     if(!text)return;
     let parsed;try{parsed=JSON.parse(text)}catch(e){return toast("JSON 格式錯誤","error")}
     post("/api/v12/workflows",parsed).then(()=>{toast("workflow 已建立");guard(renderStatusPanel())})
@@ -3039,7 +3336,7 @@ async function schedAction(s,act,e){
       modal(`<h2>${esc(s.name)} 執行歷史</h2>`+((s.runHistory&&s.runHistory.length)
         ?s.runHistory.map(h=>`<div class="list-row"><span class="muted">${fmtTime(h.ts)}</span>
           <span class="grow">${esc(h.status)}<br><span class="small">${esc(h.summary||"")}</span></span></div>`).join("")
-        :'<div class="empty">尚無執行紀錄</div>'))}},
+        :emptyState("尚無執行紀錄","這個排程還沒有跑過。")))}},
     {label:s.enabled?"暫停":"啟用",icon:"check",fn:async()=>{
       await patch("/api/schedules/"+s.id,{enabled:!s.enabled});guard(renderStatusPanel())}},
     {label:"Permissions",icon:"gear",fn:()=>openSettings("permissions")},
@@ -3049,8 +3346,9 @@ async function schedAction(s,act,e){
         await del("/api/schedules/"+s.id);guard(renderStatusPanel())}}},
   ]);
 }
-async function renderApprovals(body){
+async function renderApprovals(body,seq){
   const d=await get("/api/approvals");
+  if(seq!==undefined&&seq!==state.spSeq)return;
   const pending=d.pending||[];
   const history=d.history||[];
   const grants=d.alwaysAllow||[];
@@ -3058,7 +3356,7 @@ async function renderApprovals(body){
     revoked:"撤銷授權",reset:"Reset",forget:"forget 遮罩"};
   body.innerHTML=`<h4>待核准</h4>`+(pending.length
     ?pending.map(h=>helpHtml(h.chatId,h)).join("")
-    :'<div class="empty">目前沒有待核准事項。<br>敏感動作會先跳核准卡，你按 Allow 才執行。</div>')
+    :emptyState("目前沒有待核准事項","敏感動作會先跳核准卡，你核准後才執行。"))
     +`<h4>Always allow 授權（${grants.length}）</h4>`
     +(grants.length?grants.map(g=>`<div class="list-row">
         <span class="grow"><strong>${esc(g.label||g.scope)}</strong><br>
@@ -3085,12 +3383,13 @@ async function renderApprovals(body){
       const r=await post("/api/approvals/history/clear",{confirm:"CLEAR"});
       toast(`已清除 ${r.cleared} 筆（留清除紀錄）`);guard(renderStatusPanel())}};
 }
-async function renderIdentity(body){
+async function renderIdentity(body,seq){
   const files=await get("/api/memory/files");
+  if(seq!==undefined&&seq!==state.spSeq)return;
   const core=["MEMORY.md","SOUL.md","IDENTITY.md"];
   body.innerHTML=`
     <div style="text-align:center;padding:8px 0">
-      <span class="avatar" style="width:64px;height:64px;font-size:34px;margin:0 auto">${esc(state.identity.assistantEmoji||"🐱")}</span>
+      <span class="avatar" style="width:64px;height:64px;margin:0 auto" data-avstate="idle">${avatarSpec().image?`<img src="${esc(avatarSpec().image)}" alt="">`:avatarSvg(avatarSpec())}</span>
       <div style="font-weight:650;font-size:17px;margin-top:6px">${esc(state.identity.assistantName||"喵斯")}</div>
       <div class="row" style="justify-content:center;margin-top:8px">
         <button class="btn" id="idRename">Edit name</button>
@@ -3131,7 +3430,7 @@ async function renderIdentity(body){
       </div>`).join("")
       :'<p class="muted">查不到 claim（舊記憶可能未建出處鏈）</p>';
     $$("#spBody [data-claimcorrect]").forEach(b=>b.onclick=async()=>{
-      const text=prompt("更正後的事實（舊 claim 保留出處鏈、標已被取代）：");
+      const text=await promptDialog("糾正記憶","更正後的事實","",{textarea:true,rows:3,note:"舊紀錄會保留出處鏈並標示已被取代。"});
       if(!text)return;
       await post("/api/memory/claims/correct",{claimId:b.dataset.claimcorrect,text});
       toast("已更正記憶 claim");guard(renderStatusPanel())});
@@ -3157,7 +3456,7 @@ async function openMemoryFile(path){
 }
 /* ============ Settings dialog ============ */
 const SET_PANES=[["general","setGeneral","gear"],["browser","setBrowser","globe"],["connectors","setConnectors","chat"],
-  ["permissions","setPermissions","check"],["data","setData","library"],["help","setHelp","ideas"],["legal","setLegal","file"]];
+  ["permissions","setPermissions","check"],["network","setNetwork","globe"],["data","setData","library"],["help","setHelp","ideas"],["legal","setLegal","file"]];
 function openSettings(pane){
   state.setPane=pane||"general";
   $("#settingsOverlay").classList.add("open");
@@ -3173,15 +3472,22 @@ function renderSetNav(){
   $("#setClose").onclick=closeSettings;
 }
 async function renderSetPane(){
+  const seq=++state.setSeq;
   const body=$("#setBody");body.innerHTML=skeleton();
   const pane=state.setPane;
-  if(pane==="general")await setGeneral(body);
-  else if(pane==="browser")await setBrowser(body);
-  else if(pane==="connectors")await setConnectors(body);
-  else if(pane==="permissions")await setPermissions(body);
-  else if(pane==="data")setData(body);
-  else if(pane==="help")setHelp(body);
-  else setLegal(body);
+  try{
+    if(pane==="general")await setGeneral(body,seq);
+    else if(pane==="browser")await setBrowser(body,seq);
+    else if(pane==="connectors")await setConnectors(body,seq);
+    else if(pane==="permissions")await setPermissions(body,seq);
+    else if(pane==="network")await setNetwork(body,seq);
+    else if(pane==="data")setData(body,seq);
+    else if(pane==="help")setHelp(body);
+    else setLegal(body);
+  }catch(e){
+    if(seq!==state.setSeq)return;
+    body.innerHTML=errorCard(e.message);bindRetry(body,renderSetPane);
+  }
 }
 function applyTheme(){
   const t=state.config.theme||state.identity.theme||"light";
@@ -3189,11 +3495,12 @@ function applyTheme(){
   document.documentElement.dataset.theme=dark?"dark":"light";
   if(state.config.accent)document.documentElement.style.setProperty("--accent",state.config.accent);
 }
-async function setGeneral(body){
+async function setGeneral(body,seq){
   const [cfg,status,usage,doctor,desktop,upd,v11]=await Promise.all([
     get("/api/config"),get("/api/status"),get("/api/usage"),get("/api/doctor").catch(()=>null),
     get("/api/desktop").catch(()=>null),get("/api/update").catch(()=>null),
     get("/api/v11/settings").catch(()=>null)]);
+  if(seq!==undefined&&seq!==state.setSeq)return;
   const v11s=(v11&&v11.settings)||{ntfy:{},lan:{},backup:{},voice:{}};
   const lan=(v11&&v11.lan)||{};
   const voice=(v11&&v11.voice)||{};
@@ -3201,11 +3508,31 @@ async function setGeneral(body){
   const dst=(desktop&&desktop.status)||null;
   state.config={...state.config,...cfg};state.status=status;
   body.innerHTML=`
-    <h3>General</h3>
-    <div class="card"><div class="row"><span class="avatar sm">${esc(cfg.assistantEmoji||"🐱")}</span>
+    <h3>一般</h3>
+    <p class="muted small">設定即時儲存：開關、選單與欄位變更後自動儲存並顯示提示；區網存取、憑證與更新等動作需按按鈕套用。</p>
+    <div class="set-nav">${[["genAvatar","頭像"],["genAppearance","外觀"],["genUsage","用量"],["genProactive","主動與通知"],["genAdvanced","進階"]]
+      .map(([id,l])=>`<button class="chip" data-gennav="${id}">${l}</button>`).join("")}</div>
+    <div class="card"><div class="row">${avatarHtml("sm","idle",cfg.avatar||{})}
       <span class="grow"><strong>${esc(cfg.assistantName||"喵斯")}</strong><br>
       <span class="muted small">Meowse 本地助理 · v${esc(status.version)}${status.demo?" · DEMO 模式":""}</span></span></div></div>
-    <h4>${t("appearance")}</h4>
+    <h4 id="genAvatar">頭像</h4>
+    <div class="card" style="text-align:center">
+      <span class="avatar" id="avPreview" style="width:96px;height:96px;margin:4px auto" data-avstate="idle">${cfg.avatar&&cfg.avatar.image?`<img src="${esc(cfg.avatar.image)}" alt="">`:avatarSvg(cfg.avatar||{})}</span>
+      <p class="muted small">也可以直接在對話裡說「把你的頭像戴上墨鏡」「換成粉紅色」。</p>
+      <div class="row" style="justify-content:center;flex-wrap:wrap">
+      ${[["orange","橘"],["gray","灰"],["black","黑"],["white","白"],["pink","粉"],["blue","藍"],["mint","薄荷"],["purple","紫"]].map(([v,l])=>
+        `<button class="chip" data-avcolor="${v}">${l}</button>`).join("")}</div>
+      <div class="row" style="justify-content:center;flex-wrap:wrap;margin-top:6px">
+      ${[["none","無配件"],["sunglasses","墨鏡"],["bow","蝴蝶結"],["hat","帽子"],["scarf","圍巾"]].map(([v,l])=>
+        `<button class="chip" data-avacc="${v}">${l}</button>`).join("")}
+      ${[["default","一般"],["happy","開心"],["sleepy","想睡"]].map(([v,l])=>
+        `<button class="chip" data-avexpr="${v}">${l}</button>`).join("")}</div>
+      <div class="row" style="justify-content:center;margin-top:10px">
+        <label class="btn">上傳圖片<input type="file" id="avUpload" accept="image/*" hidden></label>
+        <button class="btn" id="avReset">還原預設</button>
+      </div>
+    </div>
+    <h4 id="genAppearance">${t("appearance")}</h4>
     <div class="set-row"><span class="grow"><label>${t("mode")}</label></span>
       <div class="seg" role="group" aria-label="${t("mode")}">${[["light",t("light")],["dark",t("dark")],["system",t("system")]].map(([v,l])=>
         `<button data-theme="${v}" class="${cfg.theme===v?"active":""}">${l}</button>`).join("")}</div></div>
@@ -3217,7 +3544,7 @@ async function setGeneral(body){
       <span class="muted small">${t("languageNote")}</span></span>
       <select id="cfgLang" aria-label="${t("language")}"><option value="zh-TW" ${cfg.language==="zh-TW"?"selected":""}>繁體中文</option>
       <option value="en" ${cfg.language==="en"?"selected":""}>English</option></select></div>
-    <h4>${t("usage")}</h4>
+    <h4 id="genUsage">${t("usage")}</h4>
     <div class="card">
       <div class="row"><span class="grow">今日 tokens</span><strong>${fmtNum(status.usage.todayTokens)}</strong></div>
       <div class="row"><span class="grow">累計 tokens</span><strong>${fmtNum(usage.totalTokens)}</strong></div>
@@ -3226,7 +3553,7 @@ async function setGeneral(body){
       ${(usage.routes||[]).slice(0,6).map(r=>`<div class="list-row"><span class="muted">${fmtTime(r.ts)}</span>
         <span class="grow">${esc(r.mode)} → ${esc(r.model)}<br><span class="muted small">${esc(r.reason||"")}</span></span></div>`).join("")}
     </div>
-    <h4>${t("proactive")}</h4>
+    <h4 id="genProactive">${t("proactive")}</h4>
     <div class="set-row"><span class="grow"><label>主動訊息</label><br>
       <span class="muted small">巡邏早/午/晚、Feed/Ideas 每日、每日記憶萃取、安靜 4 小時後回顧（排程在 Activity 管理；巡邏無變化不通知）</span></span>
       <label class="switch"><input type="checkbox" id="cfgProactive" ${cfg.proactiveEnabled?"checked":""}><i></i></label></div>
@@ -3254,10 +3581,9 @@ async function setGeneral(body){
     <div class="set-row"><span class="grow"><label>一鍵全關主動功能</label><br>
       <span class="muted small">關閉主動開關並停用全部主動類排程（巡邏/Feed/Ideas/萃取）</span></span>
       <button class="btn danger" id="proactiveOffAll">全關</button></div>
-    <details class="card" id="generalAdvanced" style="margin-top:14px">
-      <summary style="cursor:pointer"><strong>進階設定</strong>
-      <span class="muted small">桌面常駐 / 引擎 / 更新 / 時區 / PWA / ntfy / 區網 / 語音轉錄（預設值通常不需調整）</span></summary>
-    <h4>${t("desktop")}</h4>
+    <h4 id="genAdvanced"><span id="generalAdvanced">進階設定</span></h4>
+    <p class="muted small">預設值通常不需調整；點開各組再改。</p>
+    <details class="card set-group"><summary>${t("desktop")}</summary>
     <div class="card">
       <div class="set-row"><span class="grow"><label>開機自動啟動</label><br>
         <span class="muted small">${desktop?esc(desktop.autostart.detail||""):"讀不到桌面狀態"}</span></span>
@@ -3272,13 +3598,13 @@ async function setGeneral(body){
         <span class="muted small">暫停巡邏/Feed/Ideas/萃取自動執行（自己的排程不受影響）</span></span>
         <label class="switch"><input type="checkbox" id="deskPaused" ${ds.proactivePaused?"checked":""}><i></i></label></div>
       <div class="field"><label>Quick chat 全域快捷鍵（下次啟動生效；Wayland 請改綁 meowse quick-chat）</label>
-        <div class="row"><input id="deskHotkey" class="grow" value="${esc(ds.hotkey||"ctrl+alt+space")}">
-        <button class="btn" id="deskHotkeySave">儲存</button></div>
+        <input id="deskHotkey" value="${esc(ds.hotkey||"ctrl+alt+space")}">
         <span class="muted small">${dst?"快捷鍵狀態："+esc(dst.hotkey||""):""}${desktop?" · 平台 "+esc(desktop.platform||"")+" / "+esc(desktop.sessionType||""):""}</span></div>
       ${dst&&(String(dst.tray||"").includes("disabled")||String(dst.tray||"").includes("unavailable")||String(dst.hotkey||"").includes("Wayland"))
         ?`<p class="muted small">⚠️ 桌面降級：匣 ${esc(dst.tray||"")}；快捷鍵 ${esc(dst.hotkey||"")}（誠實標示，不假裝常駐）</p>`:""}
     </div>
-    <h4>${t("engine")}</h4>
+    </details>
+    <details class="card set-group"><summary>${t("engine")}</summary>
     <div class="card">
       <p class="small">${status.pi&&status.pi.found?`Pi：${esc(status.pi.path||"")} ${esc(status.pi.version||"")}`:"找不到 Pi（DEMO echo 模式）"}</p>
       <p class="muted small">模型路由：deep「${esc(cfg.deepPattern)}」/ fast「${esc(cfg.fastPattern)}」（模糊匹配 Pi 現有模型，不發明 ID）</p>
@@ -3288,11 +3614,11 @@ async function setGeneral(body){
       <div class="field"><label>Thinking</label><select id="cfgThinking">
         ${["off","minimal","low","medium","high","xhigh","max"].map(t=>
           `<option ${cfg.thinking===t?"selected":""}>${t}</option>`).join("")}</select></div>
-      <div class="row"><button class="btn primary" id="cfgSave">儲存引擎設定</button>
-      <button class="btn" id="doctorBtn">Doctor 檢查</button></div>
+      <div class="row"><button class="btn" id="doctorBtn">Doctor 檢查</button></div>
       <div id="doctorOut" style="margin-top:10px"></div>
     </div>
-    <h4>${t("update")}</h4>
+    </details>
+    <details class="card set-group"><summary>${t("update")}</summary>
     <div class="card">
       <div class="row"><span class="grow">Meowse v${esc(status.version)}${upd&&upd.lastLatest?` · 最新已知 v${esc(upd.lastLatest)}`:""}
         ${upd&&upd.updateAvailable?'<span class="pill warn">有新版</span>':""}</span></div>
@@ -3318,22 +3644,25 @@ async function setGeneral(body){
       </div>
       <div id="updOut" style="margin-top:10px" role="status" aria-live="polite"></div>
     </div>
-    <h4>${t("timezone")}</h4>
+    </details>
+    <details class="card set-group"><summary>${t("timezone")}</summary>
     <div class="card">
       <div class="set-row"><span class="grow"><label for="cfgTz">IANA 時區（含 DST）</label><br>
         <span class="muted small">排程/免打擾/日期依此時區；個別排程可再指定專屬時區。目前：${esc((cfg.timezoneNow&&cfg.timezoneNow[cfg.timezoneName]&&cfg.timezoneNow[cfg.timezoneName].display)||cfg.timezoneName||"")}</span></span>
         <select id="cfgTz">${(cfg.knownZones||["Asia/Taipei"]).map(z=>
           `<option value="${z}" ${cfg.timezoneName===z?"selected":""}>${z}</option>`).join("")}</select></div>
     </div>
-    <h4>${t("installApp")}</h4>
+    </details>
+    <details class="card set-group"><summary>${t("installApp")}</summary>
     <div class="card">
       <p class="small">把 Meowse 加到手機主畫面：區網模式開啟後，用手機開下方區網網址（帶裝置 token），瀏覽器選單「加到主畫面」即可；離線時顯示 UI 殼，資料仍需連回這台電腦。</p>
       <div class="row"><button class="btn" id="pwaInstall">安裝 / 加到主畫面</button>
       <span class="muted small" id="pwaNote">${state.installPrompt?"瀏覽器可直接安裝":"此瀏覽器未提供安裝提示，請用瀏覽器選單手動加入"}</span></div>
     </div>
-    <h4>${t("ntfy")}</h4>
+    </details>
+    <details class="card set-group"><summary>${t("ntfy")}</summary>
     <div class="card">
-      <p class="muted small">手機裝 ntfy app 訂閱同一 topic 即可收核准/排程/巡邏推送（可自架 server）。Web Push 需外部 push 服務+公開 HTTPS，本地版以 ntfy 取代。topic 等同密碼，不要用好猜的名字。</p>
+      <p class="muted small">手機安裝 ntfy app 並訂閱同一個 topic，即可收到核准、排程與巡邏推送（也可自架 server）。本地版不使用雲端推播服務，改以 ntfy 傳送。topic 等同密碼，請勿使用容易猜到的名稱；變更會即時儲存。</p>
       <div class="set-row"><span class="grow"><label>啟用 ntfy 推送</label></span>
         <label class="switch"><input type="checkbox" id="ntfyEnabled" ${v11s.ntfy.enabled?"checked":""}><i></i></label></div>
       <div class="field"><label>Server</label><input id="ntfyServer" value="${esc(v11s.ntfy.server||"https://ntfy.sh")}"></div>
@@ -3347,11 +3676,11 @@ async function setGeneral(body){
         <label class="switch"><input type="checkbox" id="ntfyBypass" ${v11s.ntfy.quietBypassApproval!==false?"checked":""}><i></i></label></div>
       <div class="field"><label>驗證環境變數名稱（選填，值不落盤）</label>
         <input id="ntfyAuthEnv" value="${esc(v11s.ntfy.authEnv||"")}" placeholder="NTFY_TOKEN"></div>
-      <div class="row"><button class="btn primary" id="ntfySave">儲存 ntfy</button>
-        <button class="btn" id="ntfyTest">送測試通知</button></div>
+      <div class="row"><button class="btn" id="ntfyTest">送測試通知</button></div>
       ${v11s.ntfy.lastStatus?`<p class="muted small">上次狀態：${esc(v11s.ntfy.lastStatus)}</p>`:""}
     </div>
-    <h4>${t("lan")}</h4>
+    </details>
+    <details class="card set-group"><summary>${t("lan")}</summary>
     <div class="card">
       <p class="small" style="color:var(--danger)">${esc(lan.warning||"")}</p>
       <div class="set-row"><span class="grow"><label>開啟區網存取</label><br>
@@ -3382,7 +3711,8 @@ async function setGeneral(body){
         <button class="btn" id="lanTokenCreate">建立 token</button></div></div>
       <div id="lanTokenOut"></div>
     </div>
-    <h4>${t("voiceTranscribe")}</h4>
+    </details>
+    <details class="card set-group"><summary>${t("voiceTranscribe")}</summary>
     <div class="card">
       <p class="small">${voice.ready?`✅ whisper 就緒：${esc(voice.whisperPath||"")}（${esc(voice.whisperFlavor||"")}，模型 ${esc(voice.modelPath||"")}）`
         :`⚠️ 離線轉錄未就緒，缺：${esc((voice.missing||[]).join("、")||"轉錄引擎")}。錄音同步瀏覽器聽寫仍可用。`}</p>
@@ -3394,9 +3724,23 @@ async function setGeneral(body){
       <div class="field"><label>ffmpeg 路徑（留空自動偵測）</label>
         <input id="voiceFfmpeg" value="${esc(v11s.voice.ffmpegPath||"")}"></div>
       <div class="field"><label>語言</label><input id="voiceLang" value="${esc(v11s.voice.language||"zh")}"></div>
-      <div class="row"><button class="btn primary" id="voiceSave">儲存語音設定</button></div>
+
     </div>
     </details>`;
+  $$("#setBody [data-gennav]").forEach(b=>b.onclick=()=>{
+    const el=document.getElementById(b.dataset.gennav);
+    if(el)el.scrollIntoView({behavior:"smooth",block:"start"})});
+  const avApply=async(spec)=>{const r=await post("/api/avatar/apply",{avatar:spec});
+    state.identity.avatar=r.avatar;renderHeaderAvatar();guard(renderSetPane())};
+  const avMerge=async(patch)=>{const cur={...(state.identity.avatar||{}),...patch};delete cur.image;await avApply(cur)};
+  $$("#setBody [data-avcolor]").forEach(b=>b.onclick=()=>guard(avMerge({color:b.dataset.avcolor})));
+  $$("#setBody [data-avacc]").forEach(b=>b.onclick=()=>guard(avMerge({accessory:b.dataset.avacc})));
+  $$("#setBody [data-avexpr]").forEach(b=>b.onclick=()=>guard(avMerge({expression:b.dataset.avexpr})));
+  $("#avReset").onclick=()=>guard((async()=>{const r=await post("/api/avatar/apply",{reset:true});
+    state.identity.avatar=r.avatar;renderHeaderAvatar();guard(renderSetPane())})());
+  $("#avUpload").onchange=e=>{const f=e.target.files[0];if(!f)return;
+    const rd=new FileReader();rd.onload=()=>guard(avApply({...(state.identity.avatar||{}),image:String(rd.result)}));
+    rd.readAsDataURL(f)};
   $$("#setBody [data-theme]").forEach(b=>b.onclick=async()=>{
     state.config.theme=b.dataset.theme;applyTheme();
     await put("/api/identity",{theme:b.dataset.theme});guard(renderSetPane())});
@@ -3411,7 +3755,7 @@ async function setGeneral(body){
   $("#deskTray").onchange=e=>guard(saveDesktop({trayEnabled:e.target.checked}));
   $("#deskNative").onchange=e=>guard(saveDesktop({nativeNotifications:e.target.checked}));
   $("#deskPaused").onchange=e=>guard(saveDesktop({proactivePaused:e.target.checked}));
-  $("#deskHotkeySave").onclick=()=>guard(saveDesktop({hotkey:$("#deskHotkey").value.trim()}));
+  $("#deskHotkey").onchange=e=>guard(saveDesktop({hotkey:e.target.value.trim()}));
   $("#cfgLang").onchange=async e=>{
     await saveCfg({language:e.target.value});
     applyI18n();renderNav();guard(renderSetPane())};
@@ -3469,13 +3813,13 @@ async function setGeneral(body){
   $("#notifyPerm").onclick=async()=>{
     if(!("Notification"in window))return toast("此瀏覽器不支援通知","error");
     const p=await Notification.requestPermission();toast("通知權限："+p)};
-  $("#cfgSave").onclick=async()=>{
-    await saveCfg({piPath:$("#cfgPiPath").value,deepPattern:$("#cfgDeep").value,
-      fastPattern:$("#cfgFast").value,thinking:$("#cfgThinking").value});
-    guard(loadStatus())};
-  $("#doctorBtn").onclick=()=>{
-    $("#doctorOut").innerHTML=doctor?`<pre style="white-space:pre-wrap;font-size:12.5px;background:var(--muted-bg);padding:12px;border-radius:12px">${esc(JSON.stringify(doctor,null,2).slice(0,4000))}</pre>`
-      :'<p class="muted">Doctor 無回應</p>'};
+  const saveEngine=()=>guard(saveCfg({piPath:$("#cfgPiPath").value,deepPattern:$("#cfgDeep").value,
+    fastPattern:$("#cfgFast").value,thinking:$("#cfgThinking").value}).then(()=>loadStatus()));
+  ["cfgPiPath","cfgDeep","cfgFast","cfgThinking"].forEach(id=>$("#"+id).onchange=saveEngine);
+  $("#doctorBtn").onclick=async()=>{
+    const out=$("#doctorOut");out.innerHTML=skeleton();
+    try{out.innerHTML=doctorHtml(await get("/api/doctor"))}
+    catch(e){out.innerHTML=errorCard(e.message);bindRetry(out,()=>$("#doctorBtn").click())}};
   const saveV11=async(patch)=>{const r=await put("/api/v11/settings",patch);
     toast(r.message||t("saved"));return r};
   const tzEl=$("#cfgTz");
@@ -3488,16 +3832,19 @@ async function setGeneral(body){
       state.installPrompt=null;
     }else toast("請用瀏覽器選單「加到主畫面 / 安裝應用程式」（需區網 HTTPS 或 localhost）");
   };
-  const ntfyGen=$("#ntfyGen");
-  if(ntfyGen)ntfyGen.onclick=async()=>{const r=await post("/api/v11/ntfy/topic",{});
-    $("#ntfyTopic").value=r.topic;toast("已產生隨機 topic，記得儲存並在手機訂閱")};
-  const ntfySave=$("#ntfySave");
-  if(ntfySave)ntfySave.onclick=()=>guard(saveV11({ntfy:{
+  const saveNtfy=()=>guard(saveV11({ntfy:{
     enabled:$("#ntfyEnabled").checked,server:$("#ntfyServer").value.trim(),
     topic:$("#ntfyTopic").value.trim(),
     events:$$("[data-ntfyevent]").filter(x=>x.checked).map(x=>x.dataset.ntfyevent),
     quietBypassApproval:$("#ntfyBypass").checked,
-    authEnv:$("#ntfyAuthEnv").value.trim()}}).then(()=>renderSetPane()));
+    authEnv:$("#ntfyAuthEnv").value.trim()}}));
+  ["ntfyEnabled","ntfyServer","ntfyTopic","ntfyBypass","ntfyAuthEnv"].forEach(id=>{
+    const el=$("#"+id);if(el)el.onchange=saveNtfy});
+  $$("[data-ntfyevent]").forEach(el=>el.onchange=saveNtfy);
+  const ntfyGen=$("#ntfyGen");
+  if(ntfyGen)ntfyGen.onclick=async()=>{const r=await post("/api/v11/ntfy/topic",{});
+    $("#ntfyTopic").value=r.topic;await saveNtfy();
+    toast("已產生並儲存隨機 topic，請在手機 ntfy app 訂閱同一 topic")};
   const ntfyTest=$("#ntfyTest");
   if(ntfyTest)ntfyTest.onclick=async()=>{
     try{const r=await post("/api/v11/ntfy/test",{});toast(r.message||"測試通知已送出")}
@@ -3538,17 +3885,18 @@ async function setGeneral(body){
     $("#lanTokenCopy").onclick=async()=>{
       await navigator.clipboard.writeText(base+"?"+param+"="+r.token);toast("已複製")};
   };
-  guard(renderV12Settings(body));
-  const voiceSave=$("#voiceSave");
-  if(voiceSave)voiceSave.onclick=()=>guard(saveV11({voice:{
+  guard(renderV12Settings(body,seq));
+  const saveVoice=()=>guard(saveV11({voice:{
     whisperPath:$("#voiceWhisper").value.trim(),modelPath:$("#voiceModel").value.trim(),
-    ffmpegPath:$("#voiceFfmpeg").value.trim(),language:$("#voiceLang").value.trim()||"zh"
-  }}).then(()=>renderSetPane()));
+    ffmpegPath:$("#voiceFfmpeg").value.trim(),language:$("#voiceLang").value.trim()||"zh"}}));
+  ["voiceWhisper","voiceModel","voiceFfmpeg","voiceLang"].forEach(id=>{
+    const el=$("#"+id);if(el)el.onchange=saveVoice});
 }
 const permSelect=(id,val,opts)=>`<select id="${id}">${(opts||["allow","ask","deny"]).map(o=>
   `<option value="${o}" ${val===o?"selected":""}>${{allow:"Allow",ask:"Ask",deny:"Deny",off:"Off"}[o]||o}</option>`).join("")}</select>`;
-async function setBrowser(body){
+async function setBrowser(body,seq){
   const b=await get("/api/browser");
+  if(seq!==undefined&&seq!==state.setSeq)return;
   body.innerHTML=`
     <h3>Browser</h3>
     <p class="muted">本機瀏覽器永遠可用、無 disconnect。權限決定喵斯操作網站前要不要先問你。</p>
@@ -3585,8 +3933,8 @@ async function setBrowser(body){
       <input id="brAttach" value="${esc(b.attach||"")}"></div>
     <div class="set-row"><span class="grow"><label>預設 headless</label></span>
       <label class="switch"><input type="checkbox" id="brHeadless" ${b.configHeadless?"checked":""}><i></i></label></div>
-    <div class="row"><button class="btn primary" id="brCfgSave">儲存</button>
-    <button class="btn" id="brResetPerm">Reset 權限為預設</button></div>`;
+    <p class="muted small">欄位變更即時儲存。</p>
+    <div class="row"><button class="btn" id="brResetPerm">重設權限為預設</button></div>`;
   $("#setBrStart").onclick=async()=>{await post("/api/browser/start",{headless:false});guard(renderSetPane())};
   $("#setBrStop").onclick=async()=>{await post("/api/browser/stop",{});guard(renderSetPane())};
   $("#setBrOpen").onclick=()=>{closeSettings();switchView("browser")};
@@ -3604,17 +3952,19 @@ async function setBrowser(body){
     await put("/api/browser/permissions",{host:sel.dataset.siteperm,permission:sel.value});toast("已更新")});
   $$("#setBody [data-siterevoke]").forEach(btn=>btn.onclick=async()=>{
     await put("/api/browser/permissions",{host:btn.dataset.siterevoke,permission:null});guard(renderSetPane())});
-  $("#brCfgSave").onclick=async()=>{
+  const saveBrCfg=()=>guard((async()=>{
     await put("/api/browser/config",{browserPath:$("#brPath").value,attach:$("#brAttach").value,
-      headless:$("#brHeadless").checked});toast("已儲存")};
+      headless:$("#brHeadless").checked});toast("已儲存")})());
+  ["brPath","brAttach","brHeadless"].forEach(id=>$("#"+id).onchange=saveBrCfg);
   $("#brResetPerm").onclick=async()=>{
     for(const host of Object.keys(b.sites||{}))
       await put("/api/browser/permissions",{host,permission:null});
     await put("/api/browser/config",{evaluate:"ask"});toast("已重設");guard(renderSetPane())};
 }
 let mcpState={servers:[],tab:"connected",query:""};
-async function setConnectors(body){
+async function setConnectors(body,seq){
   const [mcp,skills]=await Promise.all([get("/api/mcp"),get("/api/skills")]);
+  if(seq!==undefined&&seq!==state.setSeq)return;
   mcpState.servers=mcp.servers||[];
   body.innerHTML=`
     <h3>Connectors</h3>
@@ -3685,7 +4035,7 @@ async function setConnectors(body){
             <button class="btn danger" data-mcpact="delete">Disconnect</button>
           </div>
           <div data-mcptools></div>
-        </div>`).join(""):'<div class="empty">尚無已連接的 MCP server。到 Available 新增。</div>';
+        </div>`).join(""):emptyState("尚無已連接的連接器","到「可用」分頁新增公司內 MCP server。");
       $$("#mcpList [data-mcp]").forEach(card=>{
         const s=mcpState.servers.find(x=>x.name===card.dataset.mcp);
         card.querySelector("[data-mcpenabled]").onchange=async e=>{
@@ -3758,7 +4108,7 @@ async function mcpAction(s,act,card){
       s.toolPermissions=s.toolPermissions||{};s.toolPermissions[sel.dataset.toolperm]=sel.value;
       await saveMcp();toast("權限已儲存")});
     box.querySelectorAll("[data-toolcall]").forEach(b=>b.onclick=async()=>{
-      const args=prompt("arguments JSON","{}");if(args===null)return;
+      const args=await promptDialog("試呼叫工具","參數（JSON）","{}",{textarea:true,rows:5,mono:true,okLabel:"呼叫"});if(args===null)return;
       let parsed;try{parsed=JSON.parse(args)}catch(e){return toast("JSON 格式錯誤","error")}
       const r2=await post("/api/mcp/call",{server:s.name,tool:b.dataset.toolcall,arguments:parsed,chatId:state.chatId||""});
       modal(`<h2>呼叫結果</h2><pre style="white-space:pre-wrap;font-size:13px">${esc(JSON.stringify(r2,null,2).slice(0,5000))}</pre>
@@ -3808,80 +4158,111 @@ function mcpEdit(existing,tplName){
     await saveMcp();toast("已儲存 MCP server");mcpState.tab="connected";guard(renderSetPane());
   };
 }
-async function setPermissions(body){
-  const [perm,mcp,schedules,cfg]=await Promise.all([
-    get("/api/permissions"),get("/api/mcp").catch(()=>({servers:[]})),get("/api/schedules"),
-    get("/api/config").catch(()=>({}))]);
-  const p=perm.permissions||{};
-  for(const k of ["connectors","websites","spaces","schedules"])p[k]=p[k]||{};
-  const spaces=state.spaces.filter(f=>f.path.startsWith("workspace/spaces/")&&f.kind==="html");
-  const row=(group,key,label,sub)=>`<div class="list-row"><span class="grow">${esc(label)}
-    ${sub?`<br><span class="muted small">${esc(sub)}</span>`:""}</span>
-    <select data-perm="${group}:${esc(key)}">${["allow","ask","deny"].map(o=>
-      `<option ${p[group][key]===o?"selected":""}>${{allow:"Allow",ask:"Ask",deny:"Deny"}[o]}</option>`).join("")}
-      <option value="" ${!p[group][key]?"selected":""}>預設</option></select></div>`;
+async function setPermissions(body,seq){
+  const [perm,cfg]=await Promise.all([
+    get("/api/permissions").catch(()=>({})),get("/api/config").catch(()=>({}))]);
+  if(seq!==undefined&&seq!==state.setSeq)return;
   body.innerHTML=`
-    <h3>Permissions</h3>
-    <p class="muted">總覽與逐項管理。Deny 會擋下對應動作；Ask 每次跳核准卡。
-    Spaces Ask：讀取放行（開檔不跳卡），寫入/刪除/state 寫入跳核准卡。
-    Schedules Ask：不自動執行，進 Inbox 等你手動執行（手動即核准）；Deny 連手動也擋。
-    Connectors Ask：即使工具本身 Allow 也跳卡（最嚴格者勝）。</p>
+    <h3>權限</h3>
+    <p class="muted">本地權限已大幅簡化：這台電腦上的工具、檔案與指令預設直接執行，不跳核准卡
+    （公司開發機連不到外網，本地操作不需要層層核准）。
+    權限控管只針對「助理連線」：要分享給別人的助理的資訊，預設先問你。</p>
     <div class="card">
-      <div class="row"><span class="grow"><strong>Connector 預設</strong><br>
-        <span class="muted small">唯讀 Allow、可寫 Ask（逐工具在 Connectors 調整）</span></span></div>
-      <div class="row"><span class="grow"><strong>Web access 預設</strong><br>
-        <span class="muted small">新網站 Ask；密碼/結帳停下接管</span></span>
-        <button class="btn" onclick="openSettings('browser')">Browser 設定</button></div>
-      <div class="set-row"><span class="grow"><label for="permNotify">權限變更通知</label><br>
-        <span class="muted small">Always allow 建立/撤銷與逐項權限變更時跳桌面/ntfy 通知（免打擾與通知總開關仍生效；Activity 照記）</span></span>
-        <label class="switch"><input type="checkbox" id="permNotify" ${cfg.permissionNotifications!==false?"checked":""} aria-label="權限變更通知"><i></i></label></div>
-      <div class="row" style="margin-top:10px"><button class="btn danger" id="permReset">Reset approvals to defaults</button></div>
+      <div class="set-row"><span class="grow"><label for="localApproval">本地危險指令核准</label><br>
+        <span class="muted small">預設關。開啟後，刪除類指令、寫入敏感檔案等才會跳核准卡（需重跑 install-extension 並重開對話生效）</span></span>
+        <label class="switch"><input type="checkbox" id="localApproval" ${cfg.localApproval?"checked":""} aria-label="本地危險指令核准"><i></i></label></div>
+      <div class="set-row"><span class="grow"><label>瀏覽器密碼頁接管</label><br>
+        <span class="muted small">永遠保留：遇到密碼/驗證碼/結帳頁，助理停下交給你自己填——這是操作安全，不是權限控管</span></span></div>
+      <div class="row" style="margin-top:10px"><span class="grow"><strong>助理連線分享規則</strong><br>
+        <span class="muted small">預設「先問我」：對方助理的請求不自動授權，可封鎖/解除連線</span></span>
+        <button class="btn" onclick="openSettings('network')">管理連線</button></div>
     </div>
-    <h4>Always allow 授權（${(perm.alwaysAllow||[]).length}）</h4>
-    ${(perm.alwaysAllow||[]).length?(perm.alwaysAllow||[]).map(g=>`<div class="list-row">
-        <span class="grow"><strong>${esc(g.label||g.scope)}</strong><br>
-        <span class="muted small">${esc(g.scope)} · ${fmtTime(g.createdAt)} · 來源 ${esc(g.source||"")}</span></span>
-        <button class="btn danger" data-revokegrant2="${esc(g.id)}">撤銷 Revoke</button></div>`).join("")
-      :'<p class="muted">尚無 Always allow（核准卡上可選，僅限卡上明示範圍）</p>'}
-    <p class="muted small">核准歷史共 ${perm.approvalHistoryCount||0} 筆（append-only，Approvals 分頁可查；清除需確認並留紀錄）。</p>
-    <h4>Manage permissions</h4>
-    <details open><summary><strong>Connectors</strong></summary>
-      ${(mcp.servers||[]).length?(mcp.servers||[]).map(s=>row("connectors",s.name,s.name,s.transport)).join("")
-        :'<p class="muted">尚無 MCP connector</p>'}</details>
-    <details open style="margin-top:14px"><summary><strong>Websites</strong>（已授權）</summary>
-      ${Object.keys(perm.browserSites||{}).length?Object.entries(perm.browserSites).map(([h,v])=>
-        `<div class="list-row"><span class="grow">${esc(h)}</span><span class="pill">${esc(v)}</span>
-         <button class="btn" data-revoke="${esc(h)}">Revoke</button></div>`).join("")
-        :'<p class="muted">尚無已授權網站</p>'}</details>
-    <details open style="margin-top:14px"><summary><strong>Spaces</strong>（Ask=讀放行、寫跳卡）</summary>
-      ${spaces.length?spaces.map(f=>row("spaces",f.path,f.name,f.path)).join("")
-        :'<p class="muted">尚無 HTML space</p>'}</details>
-    <details open style="margin-top:14px"><summary><strong>Scheduled tasks</strong>（Ask=進 Inbox 等手動核准）</summary>
-      ${schedules.length?schedules.map(s=>row("schedules",s.id,s.name,s.enabled?"啟用中":"已暫停")).join("")
-        :'<p class="muted">尚無排程</p>'}</details>`;
-  $$("#setBody [data-perm]").forEach(sel=>sel.onchange=async()=>{
-    const [group,key]=sel.dataset.perm.split(/:(.+)/).filter(Boolean);
-    if(sel.value)p[group][key]=sel.value;else delete p[group][key];
-    await put("/api/permissions",{permissions:p});toast("權限已儲存")});
-  $$("#setBody [data-revokegrant2]").forEach(b=>b.onclick=async()=>{
-    if(await confirmDialog("撤銷 Always allow？","之後同範圍動作會再跳核准卡。","撤銷")){
-      await post("/api/approvals/always-allow/revoke",{id:b.dataset.revokegrant2});
-      toast("已撤銷授權");guard(renderSetPane())}});
-  $$("#setBody [data-revoke]").forEach(b=>b.onclick=async()=>{
-    await put("/api/browser/permissions",{host:b.dataset.revoke,permission:null});
-    guard(renderSetPane())});
-  $("#permReset").onclick=async()=>{
-    if(await confirmDialog("重設核准權限？","所有逐項 Allow/Ask/Deny 回到預設。","重設")){
-      await put("/api/permissions",{reset:true});guard(renderSetPane())}};
-  const permNotifyEl=$("#permNotify");
-  if(permNotifyEl)permNotifyEl.onchange=async e=>{
-    await put("/api/config",{permissionNotifications:e.target.checked});
-    toast(e.target.checked?"權限變更通知已開啟":"權限變更通知已關閉（Activity 照記）")};
+    <p class="muted small">核准歷史共 ${perm.approvalHistoryCount||0} 筆（狀態面板「待核准」分頁可查）。</p>`;
+  $("#localApproval").onchange=async e=>{
+    await put("/api/config",{localApproval:e.target.checked});
+    toast(e.target.checked?"本地核准已開啟（重開對話生效）":"本地核准已關閉，本地操作直接執行")};
 }
-function setData(body){
+async function setNetwork(body,seq){
+  const net=await get("/api/network");
+  if(seq!==undefined&&seq!==state.setSeq)return;
+  const ruleLabel={ask:"先問我（預設）",coordination:"只協調事項可直接傳",work:"工作進度可分享"};
   body.innerHTML=`
-    <h3>Data Controls</h3>
+    <h3>助理連線</h3>
+    <p class="muted">${esc(net.note||"")}</p>
+    <div class="card">
+      <div class="row">${avatarHtml("sm","idle")}<span class="grow"><strong>${esc(net.assistantName||"喵斯")}</strong>
+      <span class="muted small">你的助理</span></span></div>
+      <div class="field"><label>你的名字（對方看到的）</label>
+        <input id="netOwner" value="${esc(net.ownerName||"")}" placeholder="例如：Yuting"></div>
+      <div class="field"><label>你的可達位址（同區網/VPN，含埠）</label>
+        <input id="netEndpoint" value="${esc(net.endpoint||"")}" placeholder="http://192.168.1.10:7789">
+        <span class="muted small">需先在「一般＞區網存取」開啟區網模式，對方才連得到；或填反向代理位址。</span></div>
+      <div class="row"><button class="btn" id="netSaveId">儲存身分</button>
+      <button class="btn primary" id="netInvite">建立邀請碼</button></div>
+      <div id="netInviteOut" style="margin-top:8px"></div>
+    </div>
+    <div class="card">
+      <strong>接受邀請</strong>
+      <div class="field"><label>貼上對方給的邀請碼</label>
+        <textarea id="netAcceptText" rows="3" placeholder="meowse-invite:…"></textarea></div>
+      <button class="btn primary" id="netAccept">接受並連線</button>
+    </div>
+    <h4>已連線（${(net.connections||[]).length}）</h4>
+    ${(net.connections||[]).length?net.connections.map(c=>`
+    <div class="card" data-conn="${esc(c.id)}">
+      <div class="row"><strong class="grow">${esc(c.assistantName||"助理")}（${esc(c.ownerName||"對方")} 的助理）</strong>
+      ${c.blocked?'<span class="pill bad">已封鎖</span>':'<span class="pill ok">已連線</span>'}</div>
+      <div class="muted small">${esc(c.endpoint||"")}${c.lastSeenAt?" · 最後往來 "+fmtTime(c.lastSeenAt):""}</div>
+      <div class="set-row"><span class="grow"><label>分享規則</label></span>
+        <select data-netrule="${esc(c.id)}">${Object.entries(ruleLabel).map(([v,l])=>
+          `<option value="${v}" ${c.rule===v?"selected":""}>${l}</option>`).join("")}</select></div>
+      <div class="row" style="margin-top:6px">
+        <input class="grow" data-netmsg="${esc(c.id)}" placeholder="傳訊息給對方助理…">
+        <button class="btn" data-netsendbtn="${esc(c.id)}">傳送</button></div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" data-netblock="${esc(c.id)}">${c.blocked?"解除封鎖":"封鎖"}</button>
+        <button class="btn danger" data-netdisconnect="${esc(c.id)}">解除連線</button></div>
+    </div>`).join(""):emptyState("還沒有連線","建立邀請碼給對方，或貼上對方的邀請碼。")}`;
+  $("#netSaveId").onclick=()=>guard((async()=>{
+    await post("/api/network/identity",{ownerName:$("#netOwner").value,endpoint:$("#netEndpoint").value});
+    toast("已儲存")})());
+  $("#netInvite").onclick=()=>guard((async()=>{
+    await post("/api/network/identity",{ownerName:$("#netOwner").value,endpoint:$("#netEndpoint").value});
+    const r=await post("/api/network/invite",{endpoint:$("#netEndpoint").value});
+    $("#netInviteOut").innerHTML=`<div class="field"><label>邀請碼（24 小時內有效，只能用一次；傳給對方貼上接受）</label>
+      <textarea rows="3" readonly onclick="this.select()">${esc(r.invite)}</textarea></div>`})());
+  $("#netAccept").onclick=()=>guard((async()=>{
+    await post("/api/network/identity",{ownerName:$("#netOwner").value,endpoint:$("#netEndpoint").value});
+    const r=await post("/api/network/accept",{invite:$("#netAcceptText").value,endpoint:$("#netEndpoint").value});
+    toast("已連線");guard(renderSetPane())})());
+  $$("#setBody [data-netrule]").forEach(sel=>sel.onchange=()=>guard((async()=>{
+    await post("/api/network/rule",{connectionId:sel.dataset.netrule,rule:sel.value});
+    toast("分享規則已更新")})()));
+  $$("#setBody [data-netsendbtn]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const input=document.querySelector(`[data-netmsg="${b.dataset.netsendbtn}"]`);
+    const text=input.value.trim();if(!text)return toast("先輸入訊息","error");
+    try{await post("/api/network/send",{connectionId:b.dataset.netsendbtn,kind:"message",text});
+      input.value="";toast("已送到對方助理")}
+    catch(e){
+      if(String(e.message).includes("先問我")){
+        if(await confirmDialog("確認分享？","分享規則為先問我。確認把這段文字傳給對方助理？\n\n"+text,"確認傳送")){
+          await post("/api/network/send",{connectionId:b.dataset.netsendbtn,kind:"message",text,approved:true});
+          input.value="";toast("已送到對方助理")}
+      }else throw e}})()));
+  $$("#setBody [data-netblock]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const c=net.connections.find(x=>x.id===b.dataset.netblock);
+    await post("/api/network/block",{connectionId:b.dataset.netblock,blocked:!c.blocked});
+    guard(renderSetPane())})()));
+  $$("#setBody [data-netdisconnect]").forEach(b=>b.onclick=()=>guard((async()=>{
+    if(await confirmDialog("解除連線？","之後雙方助理不能再互傳訊息，需重新邀請。","解除")){
+      await post("/api/network/disconnect",{connectionId:b.dataset.netdisconnect});
+      guard(renderSetPane())}})()));
+}
+function setData(body,seq){
+  body.innerHTML=`
+    <h3>資料</h3>
     <p class="muted">資料只存本機（除模型 API 呼叫）。本地版無 AI 訓練 opt-out 問題——沒有雲端訓練管線；provider 的資料政策請自行確認。</p>
+    <div id="vaultSection"><h4>${t("vault")}</h4>${skeleton()}</div>
     <h4>Import memory 匯入記憶</h4>
     <div class="card">
       <p class="small">從其他 AI 匯入：先在對方貼這段 prompt，把回覆貼回來；或直接上傳匯出檔（文字/JSON/Markdown）。</p>
@@ -3976,15 +4357,16 @@ function setData(body){
         <div class="field"><label>保留份數</label><input id="abKeep" type="number" value="${b.keep||7}"></div>
         <div class="field"><label>自動備份密碼（${passSet?"已設定於記憶體":"尚未設定"}）</label>
           <input id="abPass" type="password" autocomplete="new-password" placeholder="至少 8 字元"></div>
-        <div class="row"><button class="btn primary" id="abSave">儲存自動備份設定</button>
+        <div class="row">
           <button class="btn" id="abPassSet">設定密碼</button>
           <button class="btn" id="abPassClear">清除密碼</button>
           <button class="btn" id="abRun">立即備份</button></div>
         ${b.lastStatus?`<p class="muted small">上次狀態：${esc(b.lastStatus)}</p>`:""}`;
-      $("#abSave").onclick=async()=>{
+      const saveAb=()=>guard((async()=>{
         await put("/api/v11/settings",{backup:{autoEnabled:$("#abEnabled").checked,
           intervalHours:+$("#abInterval").value||24,keep:+$("#abKeep").value||7}});
-        toast(t("saved"))};
+        toast(t("saved"))})());
+      ["abEnabled","abInterval","abKeep"].forEach(id=>$("#"+id).onchange=saveAb);
       $("#abPassSet").onclick=async()=>{
         try{const r=await post("/api/v11/backup/passphrase",{passphrase:$("#abPass").value});
           $("#abPass").value="";toast(r.message)}catch(e){toast(e.message,"error")}};
@@ -3996,22 +4378,22 @@ function setData(body){
     }catch(e){card.innerHTML='<p class="muted small">自動備份設定載入失敗</p>'}
   })();
   $("#resetBtn").onclick=async()=>{
-    const v=prompt("輸入 RESET 確認清除資料（保留設定）");
+    const v=await promptDialog("清除資料","輸入 RESET 確認（保留設定）","",{okLabel:"清除",note:"對話、目標、排程、Feed、Ideas、Inbox 與用量將被清除，無法復原。"});
     if(v!=="RESET")return;
     await post("/api/reset",{confirm:"RESET"});toast("已 Reset，重新載入中");
     setTimeout(()=>location.reload(),600)};
+  guard(renderVaultSection($("#vaultSection"),seq));
 }
 /* ============ v0.12 Settings：Telegram/媒體/預算/安全/Vault ============ */
-async function renderV12Settings(body){
+async function renderV12Settings(body,seq){
   const d=await get("/api/v12/settings").catch(()=>null);
-  if(!d)return;
+  if(!d||(seq!==undefined&&seq!==state.setSeq))return;
   const s=d.settings,tg=s.telegram||{},md2=s.media||{},bd=s.budget||{},sec=s.security||{};
   const budget=await get("/api/v12/budget").catch(()=>null);
   const wrap=document.createElement("div");
   wrap.innerHTML=`
-    <h4>${t("telegram")}</h4>
-    <div class="card">
-      <p class="muted small">自備 bot（@BotFather 建立），憑證存加密憑證庫（Data 分頁），引用填 vault:telegram-bot。只處理白名單 chat id；訊息進主對話、回覆送回、核准卡以按鈕送出。無憑證/無白名單誠實停用。</p>
+    <details class="card set-group"><summary>${t("telegram")}</summary><div>
+      <p class="muted small">自備 bot（@BotFather 建立），憑證存「設定＞資料＞加密憑證庫」，引用填 vault:telegram-bot。只處理白名單 chat id；訊息進主對話、回覆送回、核准卡以按鈕送出。無憑證/無白名單誠實停用。</p>
       <div class="set-row"><span class="grow"><label>啟用 Telegram 通道</label></span>
         <label class="switch"><input type="checkbox" id="tgEnabled" ${tg.enabled?"checked":""}><i></i></label></div>
       <div class="field"><label>憑證引用（vault:名稱 或 $環境變數）</label>
@@ -4021,11 +4403,10 @@ async function renderV12Settings(body){
       <div class="field"><label>Bot API base（自架 Bot API server 才改）</label>
         <input id="tgBase" value="${esc(tg.apiBase||"https://api.telegram.org")}"></div>
       ${tg.lastStatus?`<p class="muted small">狀態：${esc(tg.lastStatus)}</p>`:""}
-      <div class="row"><button class="btn primary" id="tgSave">${t("save")}</button>
-      <button class="btn" id="tgTest">測試連通</button></div>
+      <div class="row"><button class="btn" id="tgTest">測試連通</button></div>
     </div>
-    <h4>${t("mediaGen")}</h4>
-    <div class="card">
+    </details>
+    <details class="card set-group"><summary>${t("mediaGen")}</summary><div>
       <p class="muted small">圖片生成：Pi provider 無標準圖片 API；設定 OpenAI 相容 endpoint 才啟用（模型清單圖片模型：${(d.imageModels||[]).join("、")||"無"}）。本地 TTS 引擎：${(d.ttsEngines||[]).map(e=>`${esc(e.name)}${e.available?"✓":"✗"}`).join(" · ")}。ffmpeg：${d.ffmpeg?esc(d.ffmpeg):"未找到（影片抽幀不可用）"}</p>
       <div class="field"><label>圖片 endpoint</label>
         <input id="imgEndpoint" value="${esc(md2.imageEndpoint||"")}" placeholder="https://provider/v1/images/generations"></div>
@@ -4039,12 +4420,11 @@ async function renderV12Settings(body){
         <input id="ttsVoice" value="${esc(md2.ttsVoice||"")}" placeholder="zh-TW"></div>
       <div class="field"><label>${t("ttsRate")}（0.5–2.0）</label>
         <input id="ttsRate" type="number" step="0.1" min="0.5" max="2" value="${md2.ttsRate||1}"></div>
-      <div class="row"><button class="btn primary" id="mediaSave">${t("save")}</button>
-      <button class="btn" id="ttsTest">本地 TTS 試聽合成</button>
+      <div class="row"><button class="btn" id="ttsTest">本地 TTS 試聽合成</button>
       <button class="btn" id="imgTest">生成測試圖</button></div>
     </div>
-    <h4>${t("budget")}</h4>
-    <div class="card">
+    </details>
+    <details class="card set-group"><summary>${t("budget")}</summary><div>
       ${budget?`<p class="small">今日 $${budget.today.cost.toFixed(2)} / ${budget.today.tokens} tokens
         ${budget.today.costLimit?`（每日上限 $${budget.today.costLimit}，${budget.today.costPct.toFixed(0)}%）`:""}
         · 本月 $${budget.month.cost.toFixed(2)}${budget.month.costLimit?` / $${budget.month.costLimit}（${budget.month.costPct.toFixed(0)}%）`:""}</p>
@@ -4056,11 +4436,10 @@ async function renderV12Settings(body){
         <input id="bdMonthly" type="number" step="1" min="0" value="${bd.monthlyCostLimit||0}"></div>
       <div class="field"><label>每日 token 上限（0=不限）</label>
         <input id="bdTokens" type="number" step="10000" min="0" value="${bd.dailyTokenLimit||0}"></div>
-      <button class="btn primary" id="budgetSave">${t("save")}</button>
     </div>
-    <h4>${t("security")}</h4>
-    <div class="card">
-      <p class="muted small">閒置鎖定需先建憑證庫（Data 分頁），解鎖用主密碼。token 輪替後舊 token 立即失效，本頁自動更新。</p>
+    </details>
+    <details class="card set-group"><summary>${t("security")}</summary><div>
+      <p class="muted small">閒置鎖定需先在「設定＞資料＞加密憑證庫」建立憑證庫，解鎖用主密碼。token 輪替後舊 token 立即失效，本頁自動更新。</p>
       <div class="field"><label>閒置鎖定分鐘（0=關）</label>
         <input id="secIdle" type="number" min="0" value="${sec.idleLockMinutes||0}"></div>
       <div class="field"><label>token 自動輪替小時（0=關）</label>
@@ -4069,24 +4448,27 @@ async function renderV12Settings(body){
         <input id="schedConc" type="number" min="1" max="16" value="${s.scheduleConcurrency||3}"></div>
       <div class="field"><label>回收桶自動清理天數（0=不自動清）</label>
         <input id="trashDays" type="number" min="0" value="${s.trashRetentionDays??30}"></div>
-      <div class="row"><button class="btn primary" id="secSave">${t("save")}</button>
-      <button class="btn" id="rotateNow">立即輪替 token</button></div>
-    </div>`;
+      <div class="row"><button class="btn" id="rotateNow">立即輪替 token</button></div>
+    </div></details>`;
+  if(seq!==undefined&&seq!==state.setSeq)return;
   body.appendChild(wrap);
   const saveV12=async(patch)=>{await put("/api/v12/settings",patch);toast(t("saved"))};
-  $("#tgSave").onclick=()=>guard(saveV12({telegram:{
+  const saveTg=()=>guard(saveV12({telegram:{
     enabled:$("#tgEnabled").checked,credentialRef:$("#tgCredRef").value.trim(),
     allowedChatIds:$("#tgChats").value.split(",").map(x=>x.trim()).filter(Boolean),
-    apiBase:$("#tgBase").value.trim()||"https://api.telegram.org"}}).then(()=>renderSetPane()));
+    apiBase:$("#tgBase").value.trim()||"https://api.telegram.org"}}));
+  ["tgEnabled","tgCredRef","tgChats","tgBase"].forEach(id=>$("#"+id).onchange=saveTg);
   $("#tgTest").onclick=async()=>{
     try{const r=await post("/api/v12/telegram/test",{});toast(r.message)}
     catch(e){toast(e.message,"error")}};
-  $("#mediaSave").onclick=()=>guard(saveV12({media:{
+  const saveMedia=()=>guard(saveV12({media:{
     imageEndpoint:$("#imgEndpoint").value.trim(),imageModel:$("#imgModel").value.trim(),
     imageCredentialRef:$("#imgCredRef").value.trim(),ttsEngine:$("#ttsEngine").value,
     ttsVoice:$("#ttsVoice").value.trim(),ttsRate:+$("#ttsRate").value||1}})
     .then(()=>{localStorage.setItem("ttsVoice",$("#ttsVoice").value.trim());
       localStorage.setItem("ttsRate",String(+$("#ttsRate").value||1))}));
+  ["imgEndpoint","imgModel","imgCredRef","ttsEngine","ttsVoice","ttsRate"]
+    .forEach(id=>$("#"+id).onchange=saveMedia);
   $("#ttsTest").onclick=async()=>{
     try{const r=await post("/api/v12/media/tts",{text:"喵斯本地語音合成測試"});
       toast(r.message+"（"+r.path+"）")}
@@ -4095,21 +4477,30 @@ async function renderV12Settings(body){
     try{const r=await post("/api/v12/media/image",{prompt:"a cute cat assistant, flat illustration"});
       toast(r.message)}
     catch(e){toast(e.message,"error")}};
-  $("#budgetSave").onclick=()=>guard(saveV12({budget:{
+  const saveBudget=()=>guard(saveV12({budget:{
     dailyCostLimit:+$("#bdDaily").value||0,monthlyCostLimit:+$("#bdMonthly").value||0,
-    dailyTokenLimit:+$("#bdTokens").value||0}}).then(()=>renderSetPane()));
-  $("#secSave").onclick=()=>guard(saveV12({
+    dailyTokenLimit:+$("#bdTokens").value||0}}));
+  ["bdDaily","bdMonthly","bdTokens"].forEach(id=>$("#"+id).onchange=saveBudget);
+  const saveSec=()=>guard(saveV12({
     security:{idleLockMinutes:+$("#secIdle").value||0,tokenRotateHours:+$("#secRotate").value||0},
     scheduleConcurrency:+$("#schedConc").value||3,
     trashRetentionDays:+$("#trashDays").value||0}));
+  ["secIdle","secRotate","schedConc","trashDays"].forEach(id=>$("#"+id).onchange=saveSec);
   $("#rotateNow").onclick=async()=>{
     const r=await post("/api/v12/security/rotate-token",{});
     token=r.token;history.replaceState(null,"","/?"+["to","ken"].join("")+"="+encodeURIComponent(token));
     connectSSE();toast(r.message)};
 }
-async function renderVaultSection(body){
-  const d=await get("/api/v12/vault").catch(()=>null);
-  if(!d)return;
+async function renderVaultSection(body,seq){
+  if(!body)return;
+  let d=null;
+  try{d=await get("/api/v12/vault")}catch(e){
+    if(seq!==undefined&&seq!==state.setSeq)return;
+    body.innerHTML=`<h4>${t("vault")}</h4>`+errorCard(e.message);
+    bindRetry(body,()=>renderVaultSection(body,seq));return;
+  }
+  if(seq!==undefined&&seq!==state.setSeq)return;
+  body.innerHTML="";
   const wrap=document.createElement("div");
   wrap.innerHTML=`
     <h4>${t("vault")}</h4>
@@ -4230,8 +4621,9 @@ function setHelp(body){
   $("#reportBtn").onclick=()=>{closeSettings();switchView("chat");
     input.value="我要回報一個問題：";input.focus()};
   $("#helpDoctor").onclick=async()=>{
-    const d=await get("/api/doctor");
-    $("#helpOut").innerHTML=`<pre style="white-space:pre-wrap;font-size:12.5px;background:var(--muted-bg);padding:12px;border-radius:12px">${esc(JSON.stringify(d,null,2).slice(0,4000))}</pre>`};
+    const out=$("#helpOut");out.innerHTML=skeleton();
+    try{out.innerHTML=doctorHtml(await get("/api/doctor"))}
+    catch(e){out.innerHTML=errorCard(e.message);bindRetry(out,()=>$("#helpDoctor").click())}};
 }
 function setLegal(body){
   body.innerHTML=`
@@ -4286,7 +4678,7 @@ function renderPalette(){
     `<button class="pal-item ${i===palSel?"sel":""}" data-pal="${i}">${icon(it.icon,18)}
      <span class="grow" style="min-width:0"><span style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.label)}</span>
      <span class="sub">${esc(it.sub||"")}</span></span></button>`).join("")
-    :'<div class="empty">沒有結果</div>';
+    :emptyState("沒有結果","換個關鍵字試試。");
   $$("#paletteResults [data-pal]").forEach(b=>b.onclick=()=>{closePalette();guard(palItems[+b.dataset.pal].fn())});
 }
 let palTimer=null;
@@ -4339,6 +4731,7 @@ document.addEventListener("keydown",e=>{
     else if($("#settingsOverlay").classList.contains("open"))closeSettings();
     else if($("#modalOverlay").classList.contains("open"))closeModal();
     else if(openMenuEl)closeMenu();
+    else if($("#statusPanel").classList.contains("open"))closeStatusPanel();
     else if($("#chatPanel").classList.contains("open"))setDrawer(false);
     // v0.17.1：Library 詳情 Esc 返回列表（編輯/輸入中先不攔截）
     else if(state.view==="library"&&state.libDetail
@@ -4421,7 +4814,7 @@ async function loadStatus(){
   state.config={...cfg,theme:state.identity.theme||cfg.theme};
   applyTheme();
   $("#assistantName").textContent=state.identity.assistantName||"喵斯";
-  $("#avatarCircle").textContent=state.identity.assistantEmoji||"🐱";
+  renderHeaderAvatar();
   document.title=`${state.identity.assistantName||"喵斯"} · Meowse`;
   const banner=$("#demoBanner");
   if(state.status.demo){

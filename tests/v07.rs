@@ -67,7 +67,21 @@ fn fake_pi_app(home: &PathBuf, auth: &str) -> Arc<App> {
     std::env::set_var("MEOWSE_PI", wrapper.display().to_string());
     let app = App::new(home.clone(), auth.to_string(), false);
     assert!(!app.demo, "fake-pi 應被偵測");
+    enable_local_approval(&app, auth);
     app
+}
+
+
+fn enable_local_approval(app: &Arc<App>, auth: &str) {
+    // v0.18 權限簡化後本地預設放行；本檔驗確認卡流程，先開啟本地核准
+    let mut headers = std::collections::HashMap::new();
+    headers.insert(["x-meowse", "token"].join("-"), auth.to_string());
+    app.handle(meowse::http::Request {
+        method: "PUT".into(), path: "/api/config".into(), http_version: "HTTP/1.1".into(),
+        query: std::collections::HashMap::new(), headers,
+        body: json!({"localApproval": true}).to_string().into_bytes(),
+        peer: "127.0.0.1".into(),
+    });
 }
 
 fn tool(port: u16, auth: &str, name: &str, args: Value, chat_id: &str, background: bool) -> (u16, Value) {
@@ -410,6 +424,7 @@ fn v07_mcp_connector_ask_forces_approval_card() {
     )
     .unwrap();
     let app = App::new(home.clone(), auth.clone(), true);
+    enable_local_approval(&app, &auth);
     let port = start_server(app);
 
     // 唯讀工具原本 allow：直接成功

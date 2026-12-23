@@ -23,6 +23,8 @@ pub struct Config {
     /// v0.2 助理身分與外觀（舊 data.json 缺欄位時由 Default 補齊）
     pub assistant_name: String,
     pub assistant_emoji: String,
+    /// v0.18 animated avatar spec {color,bg,accessory,expression,image?}
+    pub avatar: Value,
     pub personality: String,
     pub theme: String, // system | light | dark
     /// v0.5 Muse 1:1：Feed brief、主題色、語言、主動設定、入門內容種子
@@ -50,6 +52,13 @@ pub struct Config {
     pub browser_download: String,
     pub browser_upload: String,
     pub browser_credential_fill: String,
+    /// v0.18 本地權限簡化：預設 false = 本地操作不跳核准卡（公司離線前提）；
+    /// 權限控管只針對 Meowse Network 分享。true 才恢復本地核准閘門。
+    pub local_approval: bool,
+    /// v0.19 Meowse Network：本機助理身分與對外位址（區網/可達位址）
+    pub network_peer_id: String,
+    pub network_owner_name: String,
+    pub network_endpoint: String,
 }
 
 impl Default for Config {
@@ -65,6 +74,7 @@ impl Default for Config {
             port: 7788,
             assistant_name: "喵斯".into(),
             assistant_emoji: "🐱".into(),
+            avatar: json!({}),
             personality: "直接實用、先給結論、繁體中文".into(),
             theme: "light".into(),
             feed_prompt: String::new(),
@@ -79,10 +89,14 @@ impl Default for Config {
             notify_categories: std::collections::BTreeMap::new(),
             seeded_intro: false,
             seeded_proactive: false,
-            browser_visit: "ask".into(),
-            browser_download: "ask".into(),
-            browser_upload: "ask".into(),
+            browser_visit: "allow".into(),
+            browser_download: "allow".into(),
+            browser_upload: "allow".into(),
             browser_credential_fill: "deny".into(),
+            local_approval: false,
+            network_peer_id: String::new(),
+            network_owner_name: String::new(),
+            network_endpoint: String::new(),
             tab_order: vec!["chat".into(),"feed".into(),"ideas".into(),"goals".into(),"library".into()],
         }
     }
@@ -303,6 +317,12 @@ pub struct Db {
     /// v0.9 記憶 claim 出處鏈 [{id,text,path,source,sourceChatId,date,createdAt,
     /// status(active|superseded),supersedes,supersededBy}]
     pub claims: Vec<Value>,
+    /// v0.19 Meowse Network 連線 [{id,peerId,ownerName,assistantName,endpoint,
+    /// secret,rule(ask|coordination|work),blocked,createdAt,lastSeenAt,chatId}]
+    /// secret 只存本機資料檔，不進 repo/日誌/UI
+    pub connections: Vec<Value>,
+    /// v0.19 待接受邀請 [{codeHash,expiresAt,used}]
+    pub network_invites: Vec<Value>,
     /// v0.8 journal：快照已包含的最後 journal seq（舊 data.json 無此欄=0）。
     /// 注意：Chat 新增欄位時必須同步 chat_fingerprint，否則該欄位變更不會落盤。
     #[serde(rename = "_seq", default)]
@@ -1373,13 +1393,13 @@ impl Store {
         let now = util::now_ms();
         if self.db.feed.is_empty() {
             for (i,(t,b)) in [
-                ("歡迎來到 Meowse","這是你的 Feed：喵斯依你的 brief 在背景寫的短帖。點上方 Edit 寫下你想看什麼，再按 Generate 立即產生一則。"),
-                ("五個分頁","Chat 聊天、Feed 短帖、Ideas 建議卡、Goals 目標、Library 成果與檔案。點聊天上方頭像看 Activity／Approvals／Identity。"),
-                ("記憶與排程","重要事實寫進 MEMORY.md（Identity 分頁可編輯）；排程在 Activity 的 Upcoming 管理，結果會回到對話或 Feed。"),
+                ("歡迎來到 Meowse","這是你的 Feed：喵斯依你的需求在背景寫的短帖。點上方「編輯」寫下你想看什麼，再按「產生」立即產生一則。"),
+                ("五個分頁","Chat 聊天、Feed 短帖、Ideas 建議卡、Goals 目標、Library 成果與檔案。點聊天上方頭像看活動／待核准／身分。"),
+                ("記憶與排程","重要事實寫進 MEMORY.md（身分分頁可編輯）；排程在狀態面板的「即將到來」管理，結果會回到對話或 Feed。"),
             ].iter().enumerate() {
                 self.db.feed.push(FeedItem{ id:util::new_id("feed"), title:t.to_string(), body:b.to_string(),
                     source:"intro".into(), ts:now-(i as i64)*1000, loved:false,
-                    category:"Getting started".into(), kicker:"Getting started".into(), why:"新用戶入門帖".into(), ..Default::default() });
+                    category:"入門".into(), kicker:"入門".into(), why:"新用戶入門帖".into(), ..Default::default() });
             }
         }
         if self.db.ideas.is_empty() {
@@ -1772,10 +1792,62 @@ impl Store {
         json!({
             "assistantName": c.assistant_name,
             "assistantEmoji": c.assistant_emoji,
+            "avatar": c.avatar,
             "personality": c.personality,
             "theme": c.theme,
             "onboarded": c.onboarded,
         })
+    }
+
+    /// v0.18 avatar spec 驗證/清洗：只留已知欄位與合法值，image 限 data URL 大小
+    pub fn sanitize_avatar(v: &Value) -> Result<Value, String> {
+        let obj = v.as_object().ok_or("avatar 需為物件")?;
+        let mut out = json!({});
+        let pick = |key: &str, allowed: &[&str], out: &mut Value| -> Result<(), String> {
+            if let Some(x) = obj.get(key) {
+                let x = x.as_str().ok_or(format!("avatar.{} 需為字串", key))?;
+                let hex = x.len() == 7 && x.starts_with('#')
+                    && x[1..].chars().all(|c| c.is_ascii_hexdigit());
+                if !allowed.contains(&x) && !hex {
+                    return Err(format!("avatar.{} 不支援的值：{}", key, x));
+                }
+                out[key] = json!(x);
+            }
+            Ok(())
+        };
+        pick("color", &["orange","gray","black","white","pink","blue","mint","purple"], &mut out)?;
+        pick("bg", &["soft","sky","mint","pink","lavender","gray"], &mut out)?;
+        pick("accessory", &["none","sunglasses","bow","hat","scarf"], &mut out)?;
+        pick("expression", &["default","happy","sleepy"], &mut out)?;
+        if let Some(img) = obj.get("image") {
+            let img = img.as_str().ok_or("avatar.image 需為字串")?;
+            if !img.is_empty() {
+                if !img.starts_with("data:image/") || img.len() > 400_000 {
+                    return Err("avatar.image 需為 data:image URL 且小於 400KB".into());
+                }
+                out["image"] = json!(img);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn apply_avatar(&mut self, v: &Value, merge: bool) -> Result<Value, String> {
+        let clean = Self::sanitize_avatar(v)?;
+        if merge {
+            let mut cur = self.db.config.avatar.clone();
+            if !cur.is_object() { cur = json!({}); }
+            for (k, val) in clean.as_object().unwrap() {
+                cur[k] = val.clone();
+            }
+            // image 空字串 = 移除上傳圖，回到 SVG 貓
+            if v.get("image").and_then(|x| x.as_str()) == Some("") {
+                if let Some(o) = cur.as_object_mut() { o.remove("image"); }
+            }
+            self.db.config.avatar = cur;
+        } else {
+            self.db.config.avatar = clean;
+        }
+        Ok(self.db.config.avatar.clone())
     }
 
     /// 驗證並套用身分設定；None 表示不改該欄位。回傳錯誤訊息字串。
@@ -2531,7 +2603,7 @@ impl Store {
             self.db.inbox.insert(0, InboxItem {
                 id: util::new_id("inbox"),
                 title: "主動功能已啟用（v0.6）".into(),
-                body: format!("已{}主動排程：{}。巡邏只在有變化時通知；免打擾時段只進 Inbox 不跳通知。可在 Settings > General 一鍵關閉主動訊息，或在 Activity 逐個暫停排程。",
+                body: format!("已{}主動排程：{}。巡邏只在有變化時通知；免打擾時段只進 Inbox 不跳通知。可在設定＞一般一鍵關閉主動訊息，或在狀態面板逐個暫停排程。",
                     if enabled { "啟用" } else { "建立但依你的設定保持停用" }, created.join("、")),
                 source: "proactive-seed".into(), read: false, ts: util::now_ms(),
             });
@@ -2788,7 +2860,7 @@ mod tests {
         store.db.config.seeded_intro=false; store.db.feed.clear(); store.db.ideas.clear();
         store.seed_intro();
         assert_eq!(store.db.feed.len(),3);
-        assert!(store.db.feed.iter().all(|f|f.category=="Getting started"));
+        assert!(store.db.feed.iter().all(|f|f.category=="入門"));
         assert_eq!(store.db.ideas.len(),3);
         store.seed_intro(); assert_eq!(store.db.feed.len(),3); // 不重種
         // 刪自己訊息：chat_with_msg 有 user m1? 依 fixture 找 user 訊息

@@ -1,5 +1,5 @@
 /**
- * Meowse extension version: 0.17.2
+ * Meowse extension version: 0.19.1
  * meowse-approval.ts -- Pi extension: ask before dangerous tool calls.
  *
  * Meowse (喵斯) ships this extension so that destructive shell commands
@@ -178,7 +178,11 @@ function truncate(s: string, max = 500): string {
 // ---------------------------------------------------------------------------
 
 export default function (pi: any): void {
+  // v0.18 本地權限簡化：預設不攔本地指令（公司離線前提，權限控管只針對
+  // Meowse Network 分享）。Settings 開啟「本地危險指令核准」後 Meowse 會
+  // 注入 MEOWSE_LOCAL_APPROVAL=1 才啟用本閘門。
   pi.on("tool_call", async (event: any, ctx: any) => {
+    if (process.env.MEOWSE_LOCAL_APPROVAL !== "1") return undefined;
     const toolName = toolNameOf(event);
     const input = inputOf(event);
 

@@ -338,6 +338,8 @@ fn v13_http_db_tools_approval_and_space_permissions() {
     let auth = util::new_id("auth");
     let app = App::new(home.clone(), auth.clone(), true);
     let port = start_server(app.clone());
+    // v0.18 權限簡化後本地預設放行；本測試驗核准卡，先開啟本地核准
+    http_req(port, "PUT", "/api/config", &auth, Some(json!({"localApproval": true})));
     let chat_id = make_chat(port, &auth);
 
     // 範例 space 已種子（App 啟動）
