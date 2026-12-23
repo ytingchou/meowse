@@ -2,7 +2,7 @@
 
 **企業內網 AI 助理：跑在你自己電腦上的個人助理，資料不出公司、模型可換、好用的範本可以分享給同事。**
 
-Meowse 是單一執行檔（Linux + Windows、免安裝），把串流對話、記憶、目標、排程、子代理、Feed/Ideas、成果庫與核准卡搬到你自己的電腦上跑。底層 agent 是 [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 正式 RPC 模式（`pi --mode rpc`）：UI、記憶、排程與權限由 Meowse 負責，模型推理與工具執行交給 Pi。名字 = Muse + meow。目前版本：**v0.21.0**，更新重點見 [CHANGELOG.md](CHANGELOG.md)，詳細文件見 [README.zh-TW.md](README.zh-TW.md)。
+Meowse 是單一執行檔（Linux + Windows、免安裝），把串流對話、記憶、目標、排程、子代理、Feed/Ideas、成果庫與核准卡搬到你自己的電腦上跑。底層 agent 是 [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 正式 RPC 模式（`pi --mode rpc`）：UI、記憶、排程與權限由 Meowse 負責，模型推理與工具執行交給 Pi。名字 = Muse + meow。目前版本：**v0.21.1**，更新重點見 [CHANGELOG.md](CHANGELOG.md)，詳細文件見 [README.zh-TW.md](README.zh-TW.md)。
 
 - **本地優先、資料不出公司**：對話、記憶、檔案與資料庫預設只存本機資料目錄，只綁 `127.0.0.1`；對外連線只有你自己設定開啟的項目（Pi 模型 provider、公司內 MCP、你開啟的瀏覽器頁面等，完整清單見下方常見問題）。公司內網、離線環境也能用。
 - **模型可換**：Meowse 不綁模型供應商，讀你 Pi 既有設定（例如公司 LiteLLM）的模型清單做 deep/fast 路由；換 provider 或模型不用換助理，記憶與排程都在。
@@ -202,7 +202,7 @@ Meowse 有單例鎖，同資料目錄只跑一個；第二個實例會提示既�
 
 ## 文件索引
 
-- [CHANGELOG.md](CHANGELOG.md) — 使用者版更新紀錄（v0.16 → v0.21.0 重點與升級注意）
+- [CHANGELOG.md](CHANGELOG.md) — 使用者版更新紀錄（v0.16 → v0.21.1 重點與升級注意）
 - [README.zh-TW.md](README.zh-TW.md) — 詳細文件：逐版功能紀錄、功能對照表、架構、資料目錄、誠實未驗證清單
 - [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 同事試用一頁安裝說明（另有[任務卡](docs/pilot-tasks.zh-TW.md)、[回饋表](docs/pilot-feedback.zh-TW.md)、[主持人手冊](docs/pilot-host-guide.zh-TW.md)）
 - [docs/parity.zh-TW.md](docs/parity.zh-TW.md) — 與 Muse 功能對照盤點

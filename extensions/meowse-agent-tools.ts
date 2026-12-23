@@ -1,5 +1,5 @@
 /**
- * Meowse extension version: 0.21.0
+ * Meowse extension version: 0.21.1
  * meowse-agent-tools.ts -- Pi extension: schedule + memory tools via Meowse.
  *
  * Tools: schedule_create/list/update/delete/run_now, memory_search/save/forget,

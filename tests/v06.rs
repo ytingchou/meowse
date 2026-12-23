@@ -104,7 +104,7 @@ fn answer_next_help(port: u16, chat_id: &str) {
 
 #[test]
 fn v06_agent_tools_crud_and_memory_e2e() {
-    let _guard = SERIAL.lock().unwrap();
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     std::env::set_var("MEOWSE_RETRY_DELAY_MS", "10");
     let home = temp_home("tools");
     let app = fake_pi_app(&home);
@@ -155,8 +155,8 @@ fn v06_agent_tools_crud_and_memory_e2e() {
         std::thread::sleep(Duration::from_millis(200));
         let (_, v) = tool(port, "schedule_list", json!({}), &chat_id, false);
         if let Some(s) = v["schedules"].as_array().unwrap().iter().find(|s| s["id"] == sched_id) {
-            if s["runHistory"].as_array().map(|h| !h.is_empty()).unwrap_or(false) {
-                assert_eq!(s["runHistory"][0]["status"], "done");
+            // 執行開始會先寫 running 標記，完成才取代為 done；等到 done 再斷言
+            if s["runHistory"][0]["status"] == "done" {
                 ran = true;
                 break;
             }
@@ -215,7 +215,7 @@ fn v06_agent_tools_crud_and_memory_e2e() {
 
 #[test]
 fn v06_patrol_change_detection_ideas_and_failure_retry() {
-    let _guard = SERIAL.lock().unwrap();
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     std::env::set_var("MEOWSE_RETRY_DELAY_MS", "10");
     let home = temp_home("patrol");
     let app = fake_pi_app(&home);
@@ -331,7 +331,7 @@ fn v06_patrol_change_detection_ideas_and_failure_retry() {
 
 #[test]
 fn v06_once_missed_late_rerun_and_badge_rendering() {
-    let _guard = SERIAL.lock().unwrap();
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let home = temp_home("missed");
     // 預置 data.json：once 排程已錯過 1 小時
     let mut db = Db::default();
