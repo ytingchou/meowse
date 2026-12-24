@@ -23,6 +23,9 @@ struct StreamBuf {
     running: bool,
     gen: u64,
     queue_pending: usize,
+    /// v0.22 插話/排隊內容（切換/重整後佇列狀態可還原，不只靠 SSE 事件）
+    queue_steering: Vec<String>,
+    queue_follow_up: Vec<String>,
     /// v0.16.4：已收到 agent_end（等 agent_settled/佇列排空才 finalize；
     /// 舊版只靠 1.5 秒兜底且 queue_pending 卡住就永遠 running——藍點與
     /// loading「...」殘留實機回報）
@@ -578,6 +581,17 @@ impl App {
                     notes.push((
                         "子代理因重啟中斷".into(),
                         format!("任務「{}」在服務重啟時中斷，已標 interrupted，可重新派工。", sa.task),
+                    ));
+                    changed = true;
+                }
+            }
+            // v0.22 未完成回合：重啟前 running 的對話誠實標 interrupted
+            for c in store.db.chats.iter_mut() {
+                if c.turn_state == "running" {
+                    c.turn_state = "interrupted".into();
+                    notes.push((
+                        "對話回合因重啟中斷".into(),
+                        format!("「{}」有一輪在服務重啟時未完成，已標記中斷；回到該對話可一鍵繼續，不會自動重送。", c.title),
                     ));
                     changed = true;
                 }
@@ -2208,6 +2222,10 @@ impl App {
                     let mut streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
                     let buf = streams.entry(chat_id.to_string()).or_default();
                     buf.queue_pending = pending;
+                    buf.queue_steering = steering.as_array().map(|a| a.iter()
+                        .filter_map(|x| x.as_str().map(|t| t.to_string())).collect()).unwrap_or_default();
+                    buf.queue_follow_up = follow.as_array().map(|a| a.iter()
+                        .filter_map(|x| x.as_str().map(|t| t.to_string())).collect()).unwrap_or_default();
                     pending == 0 && buf.running && buf.ended && !buf.will_retry
                 };
                 if drained_after_end {
@@ -2348,6 +2366,8 @@ impl App {
                         running: false,
                         gen: b.gen,
                         queue_pending: 0,
+                        queue_steering: Vec::new(),
+                        queue_follow_up: Vec::new(),
                         ended: false,
                         will_retry: false,
                         error: std::mem::take(&mut b.error),
@@ -2357,6 +2377,8 @@ impl App {
                     };
                     b.running = false;
                     b.queue_pending = 0;
+                    b.queue_steering.clear();
+                    b.queue_follow_up.clear();
                     b.ended = false;
                     b.will_retry = false;
                     taken
@@ -2396,6 +2418,8 @@ impl App {
             if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
                 chat.messages.push(msg.clone());
                 chat.updated_at = util::now_ms();
+                chat.turn_state.clear();
+                chat.turn_started_at = 0;
             }
             // v0.16.2 診斷記錄：無輸出或有錯誤的回合必記 Activity
             // （事件計數/stopReason/錯誤摘要），錯誤另進 Inbox 不被洗掉
@@ -4414,6 +4438,8 @@ impl App {
                                "unread": if c.last_read_at > 0 {
                                    c.messages.iter().filter(|m| m.role != "user" && m.ts > c.last_read_at).count()
                                } else { 0 },
+                               "turnState": c.turn_state,
+                               "queuePending": streams.get(&c.id).map(|b| b.queue_pending).unwrap_or(0),
                                "running": streams.get(&c.id).map(|b| b.running).unwrap_or(false)})
                     })
                     .collect();
@@ -4448,6 +4474,8 @@ impl App {
                     pinned: body["pinned"].as_bool().unwrap_or(false),
                     is_main: store.db.chats.is_empty() || body["isMain"].as_bool().unwrap_or(false),
                     last_read_at: util::now_ms(),
+                    turn_state: String::new(),
+                    turn_started_at: 0,
                 };
                 if chat.is_main {
                     for c in store.db.chats.iter_mut() { c.is_main = false; }
@@ -4459,6 +4487,9 @@ impl App {
             ("GET", ["api", "chats", id]) => {
                 // v0.14：開啟對話即標已讀（未讀徽章清零）；只在有未讀時寫入
                 let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                // v0.22 未讀分隔線：先記下開啟前的 last_read_at 再標已讀
+                let prev_read = store.db.chats.iter().find(|c| &c.id == id)
+                    .map(|c| c.last_read_at).unwrap_or(0);
                 if let Some(c) = store.db.chats.iter_mut().find(|c| &c.id == id) {
                     // v0.16 只在真有未讀時寫入（大資料下每次開對話全量 diff 很貴）
                     let last_ts = c.messages.last().map(|m| m.ts).unwrap_or(0);
@@ -4484,13 +4515,22 @@ impl App {
                             v["msgStart"] = json!(start);
                             v["msgHasMore"] = json!(start > 0);
                         }
-                        v["running"] = json!(self
-                            .streams
-                            .lock()
-                            .unwrap()
-                            .get(*id)
-                            .map(|b| b.running)
-                            .unwrap_or(false));
+                        {
+                            let streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
+                            let buf = streams.get(*id);
+                            v["running"] = json!(buf.map(|b| b.running).unwrap_or(false));
+                            // v0.22 切換/重整/重連後串流進度與佇列狀態補齊
+                            v["streamText"] = json!(buf.map(|b| b.text.clone()).unwrap_or_default());
+                            v["queue"] = json!({
+                                "steering": buf.map(|b| b.queue_steering.clone()).unwrap_or_default(),
+                                "followUp": buf.map(|b| b.queue_follow_up.clone()).unwrap_or_default(),
+                                "pending": buf.map(|b| b.queue_pending).unwrap_or(0),
+                            });
+                        }
+                        v["firstUnreadId"] = json!(if prev_read > 0 {
+                            c.messages.iter().find(|m| m.role != "user" && m.ts > prev_read)
+                                .map(|m| m.id.clone()).unwrap_or_default()
+                        } else { String::new() });
                         ok(v)
                     }
                     None => err("找不到對話"),
@@ -4873,6 +4913,10 @@ impl App {
                 let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(c) = store.db.chats.iter_mut().find(|c| &c.id == id) {
                     c.draft = body["draft"].as_str().unwrap_or("").chars().take(20_000).collect();
+                    let draft_text = c.draft.clone();
+                    // v0.22 多分頁草稿同步（前端以 tabId 排除自己，避免打字被自己覆寫）
+                    self.broadcast(id, json!({"type":"draft","chatId":id,
+                        "draft":draft_text,"tabId":body["tabId"].as_str().unwrap_or("")}));
                     // v0.20.1 只寫 drafts.json sidecar，不觸發全量 save/快照
                     match store.save_drafts_sidecar() {
                         Ok(bytes) => ok(json!({"ok": true, "sidecarBytes": bytes})),
@@ -5890,7 +5934,7 @@ impl App {
                     "proactiveTopics": cfg.proactive_topics, "quietHours": cfg.quiet_hours,
                     "notifications": cfg.notifications, "tabOrder": cfg.tab_order,
                     "permissionNotifications": cfg.permission_notifications, "localApproval": cfg.local_approval,
-                    "notifyCategories": cfg.notify_categories,
+                    "notifyCategories": cfg.notify_categories, "advancedFeatures": cfg.advanced_features,
                     "browserPermissions": {"visit": cfg.browser_visit,
                         "download": cfg.browser_download, "upload": cfg.browser_upload,
                         "credentialFill": cfg.browser_credential_fill},
@@ -5939,6 +5983,16 @@ impl App {
                             }
                         }
                         if let Some(v) = body["tabOrder"].as_array() { cfg.tab_order = v.iter().filter_map(|x|x.as_str().map(|t|t.to_string())).collect(); }
+                        if let Some(obj) = body["advancedFeatures"].as_object() {
+                            for (k, v) in obj {
+                                if ["feedIdeas","workflowEditor","notifyChannels","manualModelMode","databases"]
+                                    .contains(&k.as_str()) {
+                                    if let Some(b) = v.as_bool() {
+                                        cfg.advanced_features.insert(k.clone(), b);
+                                    }
+                                }
+                            }
+                        }
                         if seg == ["api", "onboarding"] {
                             cfg.onboarded = true;
                         }
@@ -7622,6 +7676,18 @@ impl App {
         if text.is_empty() && !has_images && !has_files {
             return Response::json(400, &json!({"ok":false,"error":"訊息不可為空"}));
         }
+        // v0.22 送出冪等：同 clientMsgId 已記過 → 不重複記、不重複執行
+        // （斷線重送/多分頁重試/重整後補送都安全）
+        let client_msg_id = body["clientMsgId"].as_str().unwrap_or("").to_string();
+        if !client_msg_id.is_empty() {
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(c) = store.db.chats.iter().find(|c| c.id == chat_id) {
+                if let Some(m) = c.messages.iter().find(|m| m.client_id == client_msg_id) {
+                    return Response::json(200, &json!({"ok":true,"duplicate":true,
+                        "messageId": m.id, "routed":"已送出（冪等去重，未重複執行）"}));
+                }
+            }
+        }
         // v0.9 附件二進位正確落盤：files/images 一律 base64 解碼原 bytes
         // 存 workspace/library/uploads/（Library 可見、重開還在），訊息帶
         // attachments metadata（path/size/sha256），prompt 附絕對路徑讓
@@ -7738,8 +7804,12 @@ impl App {
                         .chars().take(300).collect(),
                     card: None,
                     attachments: attachments_meta.clone(),
+                    client_id: client_msg_id.clone(),
                 });
                 chat.draft.clear();
+                // v0.22 回合狀態落盤：重啟/重整都看得到這一輪還沒完成
+                chat.turn_state = "running".into();
+                if chat.turn_started_at == 0 { chat.turn_started_at = util::now_ms(); }
                 if chat.title == "新對話" && chat.messages.len() <= 2 {
                     chat.title = text.chars().take(30).collect();
                 }
@@ -7748,6 +7818,13 @@ impl App {
                 return Response::json(404, &json!({"ok":false,"error":"找不到對話"}));
             }
             store.save();
+            // v0.22 多分頁：其他分頁即時看到這則使用者訊息（tabId 排除送出者）
+            if let Some(m) = store.db.chats.iter().find(|c| c.id == chat_id)
+                .and_then(|c| c.messages.last()).cloned() {
+                drop(store);
+                self.broadcast(chat_id, json!({"type":"user-message","chatId":chat_id,
+                    "message":m,"tabId":body["tabId"].as_str().unwrap_or("")}));
+            }
         }
 
         let had_session = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).contains(chat_id);
@@ -7761,6 +7838,12 @@ impl App {
         let session = match self.ensure_session(chat_id) {
             Ok(s) => s,
             Err(e) => {
+                // 訊息已記錄但回合沒跑起來：誠實標 interrupted 供一鍵繼續
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(c) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
+                    c.turn_state = "interrupted".into();
+                }
+                store.save();
                 return Response::json(
                     500,
                     &json!({"ok":false,"error":format!("無法啟動 agent：{}。請檢查 Pi 安裝（meowse doctor）。", e)}),
@@ -7831,6 +7914,11 @@ impl App {
                     .entry(chat_id.to_string())
                     .or_default()
                     .running = false;
+                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(c) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
+                    c.turn_state = "interrupted".into();
+                }
+                store.save();
                 Response::json(500, &json!({"ok":false,"error":e}))
             }
         }

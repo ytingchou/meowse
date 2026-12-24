@@ -59,6 +59,16 @@ pub struct Config {
     pub network_peer_id: String,
     pub network_owner_name: String,
     pub network_endpoint: String,
+    /// v0.22 功能收斂：進階功能開關（缺鍵 = 隱藏）。鍵：feedIdeas /
+    /// workflowEditor / notifyChannels / manualModelMode / databases。
+    /// 只影響介面顯示，資料與 API 不刪；開回即恢復入口。
+    pub advanced_features: std::collections::BTreeMap<String, bool>,
+}
+
+impl Config {
+    pub fn advanced_enabled(&self, key: &str) -> bool {
+        self.advanced_features.get(key).copied().unwrap_or(false)
+    }
 }
 
 impl Default for Config {
@@ -97,7 +107,8 @@ impl Default for Config {
             network_peer_id: String::new(),
             network_owner_name: String::new(),
             network_endpoint: String::new(),
-            tab_order: vec!["chat".into(),"feed".into(),"ideas".into(),"goals".into(),"library".into()],
+            tab_order: vec!["chat".into(),"today".into(),"goals".into(),"library".into(),"feed".into(),"ideas".into()],
+            advanced_features: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -129,6 +140,8 @@ pub struct Msg {
     /// v0.9：附件落盤 metadata [{name,path,mimeType,size,sha256,kind}]
     /// （二進位正確落 Library，重開還在；agent 依 path 讀檔）
     pub attachments: Vec<Value>,
+    /// v0.22 送出冪等鍵（前端產生）：重試/重連重送同鍵不重複記訊息、不重複執行
+    pub client_id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -147,6 +160,10 @@ pub struct Chat {
     pub is_main: bool,
     /// v0.14：最後已讀時間（對話列表未讀徽章；0 = 舊資料，視為全已讀）
     pub last_read_at: i64,
+    /// v0.22 回合狀態持久化："" | "running" | "interrupted"。
+    /// 重啟時 running → interrupted（誠實標示未完成，不假裝還在跑、也不默默消失）。
+    pub turn_state: String,
+    pub turn_started_at: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -420,10 +437,11 @@ fn hash_i64(v: i64, h: u64) -> u64 {
 pub const CHAT_FINGERPRINT_FIELDS: &[&str] = &[
     "id", "title", "archived", "createdAt", "updatedAt", "messages",
     "contextPercent", "draft", "pinned", "isMain", "lastReadAt",
+    "turnState", "turnStartedAt",
 ];
 pub const MSG_FINGERPRINT_FIELDS: &[&str] = &[
     "id", "role", "text", "steps", "ts", "model", "usage", "reactions",
-    "replyTo", "replyQuote", "card", "attachments",
+    "replyTo", "replyQuote", "card", "attachments", "clientId",
 ];
 pub const STEP_FINGERPRINT_FIELDS: &[&str] = &["name", "detail", "status"];
 
@@ -440,6 +458,8 @@ pub fn chat_fingerprint(c: &Chat) -> u64 {
     h = hash_i64(c.pinned as i64, h);
     h = hash_i64(c.is_main as i64, h);
     h = hash_i64(c.last_read_at, h);
+    h = hash_str(&c.turn_state, h);
+    h = hash_i64(c.turn_started_at, h);
     h = hash_i64(c.messages.len() as i64, h);
     for m in &c.messages {
         h = hash_str(&m.id, h);
@@ -449,6 +469,7 @@ pub fn chat_fingerprint(c: &Chat) -> u64 {
         h = hash_str(&m.model, h);
         h = hash_str(&m.reply_to, h);
         h = hash_str(&m.reply_quote, h);
+        h = hash_str(&m.client_id, h);
         h = hash_i64(m.reactions.len() as i64, h);
         for r in &m.reactions {
             h = hash_str(r, h);
@@ -2223,8 +2244,84 @@ impl Store {
             .map(|s| json!({"id": s.id, "name": s.name, "nextRun": s.next_run,
                             "target": s.target, "missed": s.missed}))
             .collect();
+        // v0.22 首頁「今天要做什麼」：晨報摘要＋到期/逾期＋待核准＋繼續上次對話＋情境 chip
+        let due_soon: Vec<Value> = {
+            let mut items: Vec<&Tracking> = self.db.tracking.iter()
+                .filter(|t| t.status != "done")
+                .filter(|t| t.due_at.map(|d| d <= now + 3 * 86_400_000).unwrap_or(false))
+                .collect();
+            items.sort_by_key(|t| t.due_at.unwrap_or(i64::MAX));
+            items.iter().take(5).map(|t| t.to_json(now)).collect()
+        };
+        let mut recent: Vec<&Chat> = self.db.chats.iter().filter(|c| !c.archived).collect();
+        recent.sort_by_key(|c| std::cmp::Reverse(c.updated_at));
+        let recent_chats: Vec<Value> = recent.iter().take(3).map(|c| {
+            let last = c.messages.last();
+            json!({"id": c.id, "title": c.title, "updatedAt": c.updated_at,
+                   "messageCount": c.messages.len(), "hasDraft": !c.draft.trim().is_empty(),
+                   "lastRole": last.map(|m| m.role.clone()).unwrap_or_default(),
+                   "snippet": last.map(|m| trunc(&m.text.replace('\n', " "), 90)).unwrap_or_default()})
+        }).collect();
+        let resume = recent.iter().find(|c| !c.draft.trim().is_empty()
+            || c.messages.last().map(|m| m.role == "user").unwrap_or(false))
+            .map(|c| json!({"chatId": c.id, "title": c.title,
+                "kind": if c.draft.trim().is_empty() { "unanswered" } else { "draft" },
+                "snippet": trunc(if c.draft.trim().is_empty() {
+                    c.messages.last().map(|m| m.text.as_str()).unwrap_or("")
+                } else { c.draft.as_str() }, 120),
+                "updatedAt": c.updated_at}));
+        let overdue_n = self.db.tracking.iter()
+            .filter(|t| t.effective_status(now) == "overdue").count();
+        let mut summary_parts: Vec<String> = Vec::new();
+        if pending_approvals > 0 { summary_parts.push(format!("{} 件待你核准", pending_approvals)); }
+        if overdue_n > 0 { summary_parts.push(format!("{} 件追蹤已逾期", overdue_n)); }
+        else if !due_soon.is_empty() { summary_parts.push(format!("{} 件追蹤 3 天內到期", due_soon.len())); }
+        let active_goal_n = self.db.goals.iter().filter(|g| g.status != "done").count();
+        if active_goal_n > 0 { summary_parts.push(format!("{} 個目標進行中", active_goal_n)); }
+        if let Some(s0) = upcoming.first() {
+            summary_parts.push(format!("下一個排程「{}」", s0["name"].as_str().unwrap_or("")));
+        }
+        let summary = if summary_parts.is_empty() {
+            "今天沒有待處理的事，可以直接開始一件新的。".to_string()
+        } else { summary_parts.join(" · ") };
+        let mut chips: Vec<Value> = Vec::new();
+        let mut chip = |label: &str, text: String, send: bool| {
+            chips.push(json!({"label": label, "text": text, "send": send}));
+        };
+        match civil.hour {
+            5..=10 => chip("給我今日晨報", "給我今日晨報：先講今天最重要的事，再列待辦與風險。".into(), true),
+            11..=16 => chip("整理下午進度", "整理目前進度：做完了什麼、卡在哪、下一步先做什麼？".into(), true),
+            17..=22 => chip("收尾今天", "幫我收尾今天：整理完成事項、未完事項與明天第一件事。".into(), true),
+            _ => chip("記下明天的事", "幫我記下明天要做的事：".into(), false),
+        }
+        if civil.weekday == 5 {
+            chip("本週回顧", "做本週回顧：完成、未完成、下週優先順序。".into(), true);
+        }
+        if overdue_n > 0 {
+            chip("處理逾期待辦", "列出已逾期的追蹤事項，依重要性排序並建議先處理哪件。".into(), true);
+        }
+        if pending_approvals > 0 {
+            chip("看待核准", "說明目前待核准的事項與各自的風險。".into(), true);
+        }
+        if let Some(c0) = recent.first() {
+            if !c0.messages.is_empty() {
+                chip("繼續上次對話", format!("繼續「{}」：先摘要上次做到哪，再給下一步。", c0.title), true);
+            }
+        }
+        chip("整理我的目標進度", "整理我的目標進度，指出最該推進的一個。".into(), true);
+        let today_json = json!({
+            "summary": summary,
+            "dueTracking": due_soon,
+            "activeGoals": active_goals.clone(),
+            "pendingApprovals": pending_approvals,
+            "upcomingSchedules": upcoming.clone(),
+            "recentChats": recent_chats,
+            "resume": resume,
+            "chips": chips,
+        });
         json!({
             "greeting": greeting,
+            "today": today_json,
             "date": today,
             "weekday": civil.weekday,
             "identity": self.identity_json(),

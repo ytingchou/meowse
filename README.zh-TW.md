@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.21.0
+# Meowse（喵斯）v0.22.0
 
 > 本檔是詳細文件（逐版紀錄／功能對照／架構）。GitHub 首頁與快速上手見 [README.md](README.md)，使用者版更新重點見 [CHANGELOG.md](CHANGELOG.md)。
 

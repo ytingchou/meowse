@@ -151,7 +151,8 @@ fn frontend_running_state_guards_present() {
     for needle in [
         "function markListRunning",
         "async function reconcileRunning",
-        "sse.onopen=()=>{guard(reconcileRunning())}",
+        "sse.onopen=()=>{const wasDown=!state.sseUp;state.sseUp=true;renderStatusLine();",
+        "if(wasDown)guard(reconcileRunning())",
         "case \"delta\":if(mine&&state.running)",
         "case \"thinking\": case \"tool\": break",
         "markListRunning(d.chatId,!!d.running)",

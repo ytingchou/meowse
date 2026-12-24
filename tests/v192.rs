@@ -109,9 +109,11 @@ fn settings_panes_traditional_chinese_no_emoji_titles() {
 
 #[test]
 fn home_overview_collapsed() {
+    // v0.22 首頁改晨報式「今天要做什麼」（取代摺疊概覽卡）
     let h = html();
-    assert!(h.contains("<details class=\"card\" style=\"margin-top:18px\">"), "今日概覽未收斂");
-    assert!(h.contains("<summary style=\"cursor:pointer\"><strong>今日概覽</strong>"), "概覽缺摘要列");
+    assert!(h.contains("今天要做什麼"), "首頁缺今天簡報");
+    assert!(h.contains("today-grid"), "首頁缺簡報卡片區");
+    assert!(h.contains("繼續上次對話"), "首頁缺繼續上次對話");
 }
 
 #[test]

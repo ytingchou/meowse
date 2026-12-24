@@ -1,6 +1,6 @@
 [package]
 name = "meowse"
-version = "0.21.2"
+version = "0.22.0"
 edition = "2021"
 description = "Meowse（喵斯）— Rust + Pi Coding Agent 本地個人助理，Linux/Windows 單一執行檔"
 license = "MIT"
