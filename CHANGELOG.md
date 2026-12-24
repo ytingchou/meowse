@@ -2,7 +2,13 @@
 
 給使用者看的版本重點：這一版多了什麼、修好了什麼、升級要注意什麼。技術細節與逐版完整紀錄見 [README.zh-TW.md](README.zh-TW.md)。
 
-目前最新版：**v0.22.4**。
+目前最新版：**v0.23.0**。
+
+## v0.23.0 — 七層驗證清單落地
+
+- 把「越 deterministic 越省 token」的七層清單逐項套到 Meowse：型別強化（BindAddr/Port 非法狀態寫不出來）、模組邊界與依賴規則檢查、dead code 清理、property-based/fuzz/contract/differential 測試、mutation 抽查、TLA+ 規格＋Python 狀態探索、invariant 合約、deterministic simulation＋record/replay、canary 分階段清單、CI gate（待手動貼上生效）、hermetic build 檢查、快速驗證迴圈、AGENTS.md 瘦身（糾正先變檢查）。
+- 逐項勾選與誠實缺口見 docs/verification-seven-layers.zh-TW.md（TLC/Lean/Z3 未跑、clippy 待 CI 首跑）。
+- 使用者功能不變；升級注意：更新後重跑 `meowse install-extension`。
 
 ## v0.22.4 — 連線新手引導＋連線場景修復
 

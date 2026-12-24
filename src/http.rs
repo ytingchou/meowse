@@ -315,15 +315,80 @@ pub const DEFAULT_BIND_ADDR: &str = "0.0.0.0";
 /// 只限本機的綁定位址（設定 bindAddr / MEOWSE_BIND / --bind 可改回）。
 pub const LOOPBACK_BIND_ADDR: &str = "127.0.0.1";
 
-/// 正規化綁定位址：只允許 0.0.0.0（區網可達）或 127.0.0.1/localhost
-/// （只限本機）。其餘（特定網卡 IP、IPv6、主機名）一律拒絕，避免使用者
-/// 以為改了某個位址就安全、實際暴露範圍不如預期。
-pub fn normalize_bind_addr(raw: &str) -> Option<String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "0.0.0.0" => Some(DEFAULT_BIND_ADDR.into()),
-        "127.0.0.1" | "localhost" => Some(LOOPBACK_BIND_ADDR.into()),
-        _ => None,
+/// v0.23 型別強化：主 server 綁定位址只有兩種合法狀態，非法位址
+/// （特定網卡 IP、IPv6、主機名）在型別層就寫不出來——字串只能經
+/// `BindAddr::parse` 進來，之後全程用 enum，不再傳裸 String 比對。
+/// 避免使用者以為改了某個位址就安全、實際暴露範圍不如預期。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BindAddr {
+    /// 0.0.0.0：所有 IPv4 介面，區網可達（靠隨機 token 保護）。
+    AllInterfaces,
+    /// 127.0.0.1：只限本機。
+    Loopback,
+}
+
+impl BindAddr {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "0.0.0.0" => Some(Self::AllInterfaces),
+            "127.0.0.1" | "localhost" => Some(Self::Loopback),
+            _ => None,
+        }
     }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AllInterfaces => DEFAULT_BIND_ADDR,
+            Self::Loopback => LOOPBACK_BIND_ADDR,
+        }
+    }
+    /// 是否區網可達（UI 警示與 lanReachable 判讀用，不再比對字串）。
+    pub fn is_lan_reachable(self) -> bool {
+        matches!(self, Self::AllInterfaces)
+    }
+}
+
+impl std::fmt::Display for BindAddr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for BindAddr {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s).ok_or_else(|| {
+            format!("綁定位址「{}」不合法：只允許 0.0.0.0（區網可達）或 127.0.0.1（只限本機）", s.trim())
+        })
+    }
+}
+
+/// v0.23 型別強化：TCP 埠 newtype，0（交給 OS 隨機指派）與超出
+/// u16 範圍的值在型別層寫不出來；字串解析走 `Port::parse`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Port(std::num::NonZeroU16);
+
+impl Port {
+    pub fn new(raw: u16) -> Option<Self> {
+        std::num::NonZeroU16::new(raw).map(Self)
+    }
+    pub fn parse(raw: &str) -> Option<Self> {
+        raw.trim().parse::<u16>().ok().and_then(Self::new)
+    }
+    pub fn get(self) -> u16 {
+        self.0.get()
+    }
+}
+
+impl std::fmt::Display for Port {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.get())
+    }
+}
+
+/// 正規化綁定位址（相容既有呼叫端）：內部走 `BindAddr::parse`，
+/// 新程式碼請直接用 `BindAddr`，不要再傳裸字串。
+pub fn normalize_bind_addr(raw: &str) -> Option<String> {
+    BindAddr::parse(raw).map(|a| a.as_str().to_string())
 }
 
 /// 解析主 server 綁定位址，優先序：--bind > MEOWSE_BIND > 設定 bindAddr。

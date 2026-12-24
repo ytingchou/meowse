@@ -1,0 +1,49 @@
+# Fast local feedback loop (v0.23 layer 7). ASCII-only on purpose:
+# Windows PowerShell 5.1 reads BOM-less scripts as ANSI.
+# Usage: powershell -ExecutionPolicy Bypass -File tools\verify_fast.ps1 [-Full]
+param([switch]$Full)
+$ErrorActionPreference = "Stop"
+Set-Location (Join-Path $PSScriptRoot "..")
+
+function Step($name, $block) {
+    Write-Host "== $name"
+    & $block
+    if ($LASTEXITCODE -ne 0) { throw "FAILED: $name (exit $LASTEXITCODE)" }
+}
+function Py {
+    if (Get-Command python -ErrorAction SilentlyContinue) { return "python" }
+    return "py"
+}
+$py = Py
+
+Step "boundaries" { & $py tools/check_boundaries.py }
+Step "formal models (python BFS mirror)" { & $py formal/check_models.py }
+Step "sim record/replay" { & $py tools/sim_replay.py | Out-Null; Write-Host "sim OK" }
+Step "hermetic inputs" { & $py tools/check_hermetic.py }
+Step "canary checklist" { & $py tools/canary_check.py }
+
+if (Get-Command cargo -ErrorAction SilentlyContinue) {
+    cargo fmt --version | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        Step "cargo fmt --check" { cargo fmt --check }
+    } else {
+        Write-Host "WARN: rustfmt component not installed; fmt skipped locally (CI enforces it)"
+    }
+    Step "secret_scan + v23_invariants" {
+        cargo test --offline --locked --test secret_scan --test v23_invariants
+    }
+    if ($Full) {
+        cargo clippy --version | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            Step "clippy -D warnings" {
+                cargo clippy --all-targets --offline --locked -- -D warnings
+            }
+        } else {
+            Write-Host "WARN: clippy component not installed; clippy skipped locally (CI enforces it)"
+        }
+        Step "cargo test (full)" { cargo test --offline --locked }
+    }
+} else {
+    Write-Host "WARN: cargo not found; rust checks skipped on this machine"
+}
+Write-Host "verify_fast: ALL OK"

@@ -107,7 +107,7 @@ fn corrupt_data_json_read_only_with_backup() {
         .filter(|e| e.file_name().to_string_lossy().starts_with("data.json.corrupt-"))
         .collect();
     assert_eq!(backups.len(), 1, "必須備份損壞原檔");
-    let mut store = store;
+    let store = store;
     assert!(store.try_save().is_err(), "唯讀模式 save 必須拒絕");
     assert_eq!(std::fs::read(home.join("data.json")).unwrap(), garbage);
 }

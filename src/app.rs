@@ -5017,7 +5017,9 @@ impl App {
                      store.db.config.bind_addr.clone(),
                      store.db.config.port)
                 };
-                let bind_norm = crate::http::normalize_bind_addr(&bind_addr);
+                // v0.23：型別化判讀，非法位址在 BindAddr 層就不存在
+                let bind_typed = crate::http::BindAddr::parse(&bind_addr);
+                let bind_norm = bind_typed.map(|a| a.as_str().to_string());
                 let ext = util::user_home().join(".pi/agent/extensions/meowse-approval.ts");
                 ok(json!({
                     "version": VERSION,
@@ -5052,9 +5054,9 @@ impl App {
                     "bind": {
                         "addr": bind_norm.clone().unwrap_or_else(|| bind_addr.clone()),
                         "port": bind_port,
-                        "lanReachable": bind_norm.as_deref() == Some(crate::http::DEFAULT_BIND_ADDR),
+                        "lanReachable": bind_typed.map(|a| a.is_lan_reachable()).unwrap_or(false),
                         "valid": bind_norm.is_some(),
-                        "warning": if bind_norm.as_deref() == Some(crate::http::DEFAULT_BIND_ADDR) {
+                        "warning": if bind_typed.map(|a| a.is_lan_reachable()).unwrap_or(false) {
                             "主 server 綁 0.0.0.0，區網可達，靠隨機 token 保護（HTTP 明文）；勿分享帶 token 的網址、勿轉發到外網。改回只限本機：設定 bindAddr=127.0.0.1 後重啟。"
                         } else if bind_norm.is_some() {
                             "主 server 只綁 127.0.0.1，區網連不到。"

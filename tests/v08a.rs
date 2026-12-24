@@ -227,7 +227,7 @@ fn journal_compaction_and_order_delete_replay() {
     store.save();
     let ids_before: Vec<String> = store.db.chats.iter().map(|c| c.id.clone()).collect();
     drop(store);
-    let mut store2 = Store::open(dir.clone());
+    let store2 = Store::open(dir.clone());
     let ids_after: Vec<String> = store2.db.chats.iter().map(|c| c.id.clone()).collect();
     assert_eq!(ids_before, ids_after);
     // 強制 compaction 後 journal 清空、快照含全部、重開一致

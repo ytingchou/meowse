@@ -390,8 +390,6 @@ pub struct Store {
 pub const JOURNAL_FILE: &str = "data.journal.jsonl";
 pub const META_FILE: &str = "data.meta.json";
 pub const BAK_FILE: &str = "data.json.bak-v07";
-const COMPACT_MAX_ENTRIES: u64 = 256;
-const COMPACT_MAX_BYTES: u64 = 128 * 1024;
 
 #[derive(Default)]
 struct Baseline {

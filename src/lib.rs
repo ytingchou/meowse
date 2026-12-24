@@ -1,3 +1,5 @@
+// v0.23 層2：clippy deny 清單（見 repo 根 clippy.toml，零命中實測後才加）。
+#![deny(clippy::disallowed_methods, clippy::disallowed_macros, clippy::dbg_macro, clippy::todo, clippy::unimplemented)]
 pub mod app;
 pub mod browser;
 pub mod desktop;

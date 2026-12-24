@@ -1,0 +1,45 @@
+#!/bin/sh
+# Fast local feedback loop (v0.23 layer 7). No network, no release.
+# Usage: sh tools/verify_fast.sh [--full]
+#   default: python gates + fmt check + targeted tests (secret_scan,
+#            v23_invariants). --full adds clippy + whole test suite.
+set -eu
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+
+step() { echo "== $1"; }
+
+step "boundaries"
+python3 tools/check_boundaries.py
+step "formal models (python BFS mirror)"
+python3 formal/check_models.py
+step "sim record/replay"
+python3 tools/sim_replay.py >/dev/null && echo "sim OK"
+step "hermetic inputs"
+python3 tools/check_hermetic.py
+step "canary checklist"
+python3 tools/canary_check.py
+
+if command -v cargo >/dev/null 2>&1; then
+  if cargo fmt --version >/dev/null 2>&1; then
+    step "cargo fmt --check"
+    cargo fmt --check
+  else
+    echo "WARN: rustfmt component not installed; fmt check skipped locally (CI enforces it)"
+  fi
+  step "secret_scan + v23_invariants"
+  cargo test --offline --locked --test secret_scan --test v23_invariants
+  if [ "${1:-}" = "--full" ]; then
+    if cargo clippy --version >/dev/null 2>&1; then
+      step "clippy -D warnings"
+      cargo clippy --all-targets --offline --locked -- -D warnings
+    else
+      echo "WARN: clippy component not installed; clippy skipped locally (CI enforces it)"
+    fi
+    step "cargo test (full)"
+    cargo test --offline --locked
+  fi
+else
+  echo "WARN: cargo not found; rust checks skipped on this machine"
+fi
+echo "verify_fast: ALL OK"

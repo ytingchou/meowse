@@ -204,5 +204,5 @@ fn v22_frontend_gates_and_continuity_hooks() {
     ] {
         assert!(html.contains(needle), "index.html 缺 {}", needle);
     }
-    assert_eq!(meowse::app::VERSION, "0.22.4");
+    assert_eq!(meowse::app::VERSION, "0.23.0");
 }

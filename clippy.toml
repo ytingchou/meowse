@@ -1,0 +1,30 @@
+# Meowse clippy 設定（v0.23 層2 靜態分析）。
+# 原則：deny 清單只放「現有 codebase 實測零命中」的項目，
+# 加進來不會讓既有 build 變紅；要新增 deny 前先 grep 全 src 證明零命中，
+# 或先把既有命中清完。lint 等級在 src/lib.rs / src/main.rs 以
+# #![deny(clippy::...)] 宣告（clippy 未安裝時 rustc 忽略 tool lint，不影響 build）。
+#
+# 實測（2026-12-24，v0.22.4 基線 grep src/*.rs）：
+#   dbg! / todo! / unimplemented! / panic! / Box::leak / process::abort = 0
+#   unwrap = 96、expect = 6、println = 187、unsafe = 232、process::exit = 55
+#   後者是既有設計（supervisor exit code、手寫 FFI、CLI 輸出），不 deny，
+#   只靠 code review 與邊界檢查腳本（tools/check_boundaries.py）守新增面。
+
+# 禁用 macro：除錯殘留與未實作佔位不得進版。
+disallowed-macros = [
+    { path = "std::dbg", reason = "除錯殘留不得進版；用 eprintln 帶脈絡或寫測試" },
+    { path = "std::todo", reason = "未實作佔位不得進版；做完或開 issue 追蹤" },
+    { path = "std::unimplemented", reason = "未實作佔位不得進版；回 Err 明確失敗" },
+]
+
+# 禁用 method：洩漏記憶體與強制 abort 繞過 supervisor 的正常收尾。
+disallowed-methods = [
+    { path = "std::boxed::Box::leak", reason = "洩漏記憶體；改用 OnceLock/Arc 表達全域生命週期" },
+    { path = "std::process::abort", reason = "繞過收尾與 supervisor 判讀；用 process::exit(非零) 或回 Err" },
+]
+
+# 門檻只警告不擋版（warn 預設）：app.rs 是已知巨型模組，門檻設在
+# 「新增函式別再長大」的水位，不回頭懲罰既有函式。
+too-many-arguments-threshold = 8
+cognitive-complexity-threshold = 40
+type-complexity-threshold = 300

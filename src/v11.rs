@@ -2120,7 +2120,6 @@ struct DstRule {
 
 #[derive(Clone, Copy)]
 struct ZoneDef {
-    name: &'static str,
     std_offset_min: i64,
     std_abbr: &'static str,
     dst: Option<(i64, &'static str, DstRule, DstRule, bool)>, // (offset, abbr, start, end, southern)
@@ -2142,9 +2141,8 @@ const fn eu_dst() -> (DstRule, DstRule) {
 fn zone_def(name: &str) -> Option<ZoneDef> {
     let (us_s, us_e) = us_dst();
     let (eu_s, eu_e) = eu_dst();
-    let fixed = |name, off, abbr| ZoneDef { name, std_offset_min: off, std_abbr: abbr, dst: None };
-    let dst_zone = |name, std_off, std_abbr, dst_off, dst_abbr, start, end, southern| ZoneDef {
-        name,
+    let fixed = |_name, off, abbr| ZoneDef { std_offset_min: off, std_abbr: abbr, dst: None };
+    let dst_zone = |_name, std_off, std_abbr, dst_off, dst_abbr, start, end, southern| ZoneDef {
         std_offset_min: std_off,
         std_abbr,
         dst: Some((dst_off, dst_abbr, start, end, southern)),
