@@ -750,7 +750,7 @@ fn exe_version(path: &Path) -> String {
         return String::new();
     }
     #[cfg(not(windows))]
-    match Command::new(path).arg("--version").output() {
+    match util::command_no_window(path).arg("--version").output() {
         Ok(out) => {
             let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
             let text = if text.is_empty() {

@@ -644,7 +644,7 @@ impl StdioConn {
             cmd.env(k, expand_vars(v)?);
         }
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        crate::v15::configure_child_tree(&mut cmd);
+        crate::v15::configure_child_tree_with_flags(&mut cmd, crate::v15::TreeMode::ProcessGroup, util::CREATE_NO_WINDOW);
         let mut child = cmd.spawn().map_err(|e| {
             McpError::new(
                 "spawn",
@@ -2820,6 +2820,30 @@ impl McpManager {
             entry.tools = tools.clone();
         }
         Ok(self.decorate_tools(&cfg, &tools))
+    }
+
+    /// v0.23.1 B6：只回已連線快取的工具清單，絕不 spawn/連線
+    /// （GET 語意：只是看，不該有副作用）。未連線回空清單+標示。
+    pub fn cached_tools(&self, name: &str) -> Result<Vec<Value>, McpError> {
+        let cfg = self.find(name)?;
+        let st = self.status.lock().unwrap_or_else(|e| e.into_inner());
+        match st.get(name) {
+            Some(s) if s.state == "connected" => Ok(self.decorate_tools(&cfg, &s.tools)),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// B6：全部啟用 server 的快取工具（GET 用，不連線）
+    pub fn cached_all_tools(&self) -> Value {
+        let (servers, _) = self.servers().unwrap_or_default();
+        let out: Vec<Value> = servers.iter().filter(|s| s.enabled).map(|cfg| {
+            let tools = self.cached_tools(&cfg.name).unwrap_or_default();
+            json!({"server": cfg.name, "transport": cfg.transport(),
+                   "allowBackground": cfg.allow_background, "tools": tools,
+                   "cachedOnly": true})
+        }).collect();
+        json!({"servers": out, "cachedOnly": true,
+               "note": "GET 只回已連線快取，不主動連線；要連線列工具請 POST /api/mcp/tools"})
     }
 
     /// 所有啟用 server 的工具（給 agent mcp_list）；連不上的誠實標示錯誤

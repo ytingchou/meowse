@@ -574,6 +574,7 @@ document.addEventListener("change",e=>{
 },true);
 function busyStart(el){
   if(!el||triggerExempt(el)||!el.isConnected)return null;
+  if(!el.dataset.busyCount)el.dataset.busyWasDisabled=("disabled" in el&&el.disabled)?"1":"";
   el.dataset.busyCount=String((+el.dataset.busyCount||0)+1);
   el.dataset.busy="1";el.setAttribute("aria-busy","true");
   if("disabled" in el)el.disabled=true;
@@ -584,14 +585,19 @@ function busyEnd(el){
   const n=(+el.dataset.busyCount||1)-1;
   if(n>0){el.dataset.busyCount=String(n);return}
   delete el.dataset.busyCount;delete el.dataset.busy;el.removeAttribute("aria-busy");
-  if("disabled" in el&&el.isConnected)el.disabled=false;
+  /* 還原進 busy 前的 disabled（原本停用的按鈕不可被 api 完成誤啟用） */
+  if("disabled" in el&&el.isConnected)el.disabled=el.dataset.busyWasDisabled==="1";
+  delete el.dataset.busyWasDisabled;
 }
 async function api(path,opt={}){
-  const busyEl=busyStart(lastTrigger);
+  /* lastTrigger 只給「這次點擊引發的第一個 api」：消費後清空，
+     之後 SSE/計時器引發的背景 api 不可再停用使用者上次點的按鈕 */
+  const trigger=lastTrigger;lastTrigger=null;
+  const busyEl=busyStart(trigger);
   try{
     const r=await fetch(path,{...opt,headers:{"Content-Type":"application/json","x-meowse-token":token,...(opt.headers||{})}});
     const t=await r.text();let d;try{d=JSON.parse(t)}catch(e){d={ok:false,error:t}}
-    if(!r.ok)throw new Error(d.error||("HTTP "+r.status));return d;
+    if(!r.ok){const e=new Error(d.error||("HTTP "+r.status));e.status=r.status;throw e}return d;
   }finally{busyEnd(busyEl)}
 }
 const get=p=>api(p), post=(p,b)=>api(p,{method:"POST",body:JSON.stringify(b||{})}),
@@ -845,7 +851,10 @@ function md(src){
   s=s.replace(/```(\w*)\n([\s\S]*?)```/g,(m,l,c)=>
     `<div class="code-head"><span>${l||"code"}</span><button data-copy-code type="button">複製</button></div><pre><code>${c}</code></pre>`);
   s=s.replace(/`([^`\n]+)`/g,"<code>$1</code>");
-  s=s.replace(/!\[([^\]]*)\]\((https?:[^)\s]+)\)/g,'<img alt="$1" src="$2" loading="lazy" decoding="async" data-zoom>');
+  /* 外部圖片不自動載入：訊息一渲染就連外網（追蹤像素/探內網）是意外副作用，
+     改點擊才載入；本機 Library 圖片走 fileUrl 不受影響 */
+  s=s.replace(/!\[([^\]]*)\]\((https?:[^)\s]+)\)/g,
+    '<button type="button" class="btn" data-extimg="$2" onclick="loadExternalImage(this)">載入外部圖片：$1</button>');
   s=s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
   s=s.replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>").replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<em>$2</em>");
   s=s.replace(/~~([^~]+)~~/g,"<del>$1</del>");
@@ -884,6 +893,12 @@ function md(src){
   closeList();closeQuote();if(inTable)out+="</table></div>";
   return out||"<p></p>";
 }
+function loadExternalImage(btn){
+  const img=document.createElement("img");
+  img.alt=btn.textContent.replace(/^載入外部圖片：/,"");
+  img.src=btn.dataset.extimg;img.loading="lazy";img.decoding="async";img.dataset.zoom="";
+  img.style.maxWidth="100%";btn.replaceWith(img);
+}
 function parseOptions(text){
   const m=(text||"").match(/選項[:：]\s*(.+)$/m);
   if(!m)return[];
@@ -913,10 +928,15 @@ function modal(html){$("#modalBox").innerHTML=html;$("#modalOverlay").classList.
 /* v0.19.1：對話框 Promise 必 resolve——Esc / 點遮罩 = 取消（fallback），
    流程永不懸掛。modalPending 存 {res,fallback,trigger}。 */
 let modalPending=null;
+function beginModal(res,fallback){
+  if(modalPending)settleModal(modalPending.fallback);
+  modalPending={res,fallback,trigger:lastTrigger};
+}
 function settleModal(value){
   const p=modalPending;modalPending=null;
   $("#modalOverlay").classList.remove("open");
-  if(p){if(p.trigger)lastTrigger=p.trigger;p.res(value)}
+  /* 取消（false/null）不還原 trigger：之後的背景 api 不可停用原按鈕 */
+  if(p){if(p.trigger&&value!==false&&value!==null&&value!==undefined)lastTrigger=p.trigger;p.res(value)}
 }
 function closeModal(){settleModal(modalPending?modalPending.fallback:undefined)}
 $("#modalOverlay").addEventListener("click",e=>{if(e.target.id==="modalOverlay")closeModal()});
@@ -936,7 +956,7 @@ document.addEventListener("keydown",e=>{
 /* v0.20.1 三選一對話框（取消與「不套用」可區分）；回傳 value 或 null */
 function choiceDialog(title,body,choices){
   return new Promise(res=>{
-    modalPending={res,fallback:null,trigger:lastTrigger};
+    beginModal(res,null);
     modal(`<h2>${esc(title)}</h2><p class="muted" style="white-space:pre-wrap">${esc(body)}</p>
       <div class="row" style="justify-content:flex-end;margin-top:18px;flex-wrap:wrap">
       <button class="btn" id="chNo">取消</button>
@@ -949,7 +969,7 @@ function choiceDialog(title,body,choices){
 }
 function confirmDialog(title,body,okLabel){
   return new Promise(res=>{
-    modalPending={res,fallback:false,trigger:lastTrigger};
+    beginModal(res,false);
     modal(`<h2>${esc(title)}</h2><p class="muted" style="white-space:pre-wrap">${esc(body)}</p>
       <div class="row" style="justify-content:flex-end;margin-top:18px">
       <button class="btn" id="cfNo">取消</button><button class="btn primary" id="cfYes">${esc(okLabel||"確認")}</button></div>`);
@@ -962,7 +982,7 @@ function confirmDialog(title,body,okLabel){
    回傳 {name:value} 或 null（取消/Esc/遮罩）。 */
 function formDialog(title,fields,okLabel,note){
   return new Promise(res=>{
-    modalPending={res,fallback:null,trigger:lastTrigger};
+    beginModal(res,null);
     modal(`<h2>${esc(title)}</h2>${note?`<p class="muted small">${esc(note)}</p>`:""}`+
       fields.map(f=>`<div class="field"><label for="fd-${esc(f.name)}">${esc(f.label)}</label>`+
         (f.type==="textarea"
@@ -1199,8 +1219,11 @@ function switchView(v){
   if(v==="chat")setTimeout(()=>$("#input").focus(),30);
 }
 /* ============ chats / side chats ============ */
+let chatsSeq=0;
 async function loadChats(){
+  const seq=++chatsSeq;
   const r=await get("/api/chats?limit=100&offset=0");
+  if(seq!==chatsSeq)return; /* 舊回應不可覆蓋新清單（藍點/未讀殘留） */
   state.chats=r.items||r;state.chatsTotal=r.total??state.chats.length;
   renderChatList();renderNav();
 }
@@ -1301,9 +1324,14 @@ function renderQueue(queue){
                ...fu.length?[`已排隊，接著處理（${fu.length}）`]:[]];
   q.style.display=parts.length?"block":"none";q.textContent=parts.join("　");
 }
+let chatSeq=0;
 async function openChat(id){
   saveDraftNow();saveChatUi();
-  state.chatId=id;state.msgShown=60;state.chat=await get("/api/chats/"+id+"?msgLimit=60");
+  const seq=++chatSeq;
+  state.chatId=id;state.msgShown=60;
+  const chat=await get("/api/chats/"+id+"?msgLimit=60");
+  if(seq!==chatSeq)return; /* 快速切換：晚到的舊對話不可蓋掉目前對話 */
+  state.chat=chat;
   markChatRead(id);
   state.running=!!state.chat.running;
   /* 切回/重整：串流進度與佇列狀態由後端補齊，不從零開始 */
@@ -1312,7 +1340,7 @@ async function openChat(id){
   const saved=restoreChatUi(id);
   renderChatList();renderMessages();restoreDraft();setRunning(state.running);
   renderQueue(state.chat.queue);
-  if(state.running)paintStream();
+  if(state.running)paintStream();else clearStreamBubble();
   if(saved&&!saved.nearBottom&&saved.scrollTop!=null){
     const box=$("#messages");box.scrollTop=saved.scrollTop;
     state.nearBottom=false;const j=$("#jumpBottom");if(j)j.style.display="block";
@@ -1757,8 +1785,11 @@ function renderMessages(keepScroll){
     const btn=$("#loadEarlier");
     if(btn)btn.onclick=()=>guard(prependEarlier());
   }
-  for(const h of state.helps.values())wrap.insertAdjacentHTML("beforeend",helpHtml(h.chatId,h.help));
-  bindMsgActions();bindWidgets();bindResume();renderChipBar();bindHome($("#msgWrap"));
+  /* 核准卡只屬於它的對話（chatId 空=全域）：切換對話不可把別的對話的卡帶過來，
+     重繪後也要重新綁定，否則按鈕是死的 */
+  for(const h of state.helps.values())
+    if(!h.chatId||h.chatId===state.chatId)wrap.insertAdjacentHTML("beforeend",helpHtml(h.chatId,h.help));
+  bindMsgActions();bindWidgets();bindResume();bindHelpCards();renderChipBar();bindHome($("#msgWrap"));
   if(keepScroll){box.scrollTop=prevTop+(box.scrollHeight-prevH)}
   else scrollBottom();
 }
@@ -2137,13 +2168,19 @@ async function answerHelp(chatId,id,act,card,value){
   else if(act==="cancel")body.cancelled=true;
   else if(act==="opt")body.value=value;
   else if(act==="submit")body.value=card.querySelector("[data-help-input]").value;
-  await post("/api/help",body);
+  try{await post("/api/help",body)}
+  catch(e){state.helps.delete(id);card.remove();
+    toast("這張卡已失效（逾時或已在別處回覆），已移除","error");
+    if($("#statusPanel").classList.contains("open"))guard(renderStatusPanel());return}
   state.helps.delete(id);card.remove();toast("已回覆");
   if($("#statusPanel").classList.contains("open"))guard(renderStatusPanel());
 }
 function showHelp(chatId,help){
+  const dup=state.helps.has(help.id);
   state.helps.set(help.id,{chatId,help});
-  if(chatId===state.chatId){$("#msgWrap").insertAdjacentHTML("beforeend",helpHtml(chatId,help));bindHelpCards();maybeScrollBottom()}
+  if(chatId===state.chatId&&!document.querySelector(`[data-help="${help.id}"]`)){
+    $("#msgWrap").insertAdjacentHTML("beforeend",helpHtml(chatId,help));bindHelpCards();maybeScrollBottom()}
+  if(dup)return;
   /* 正在看這個對話：核准卡本身可見，不再跳 toast 打斷 */
   const viewing=chatId===state.chatId&&!document.hidden&&state.view==="chat";
   if(!viewing)toast("需要你幫忙："+(help.title||"核准"),"",()=>openStatusPanel("approvals"));
@@ -2169,7 +2206,7 @@ input.addEventListener("keydown",e=>{
 $("#sendBtn").onclick=()=>guard(sendFromInput());
 $("#stopBtn").innerHTML=icon("stop");
 $("#stopBtn").onclick=()=>guard(stopStreaming());
-async function stopStreaming(){await post(`/api/chats/${state.chatId}/abort`,{});clearStreamBubble();setRunning(false);markListRunning(state.chatId,false);guard(loadChats());toast("已停止")}
+async function stopStreaming(){await post(`/api/chats/${state.chatId}/abort`,{});clearStreamBubble();setRunning(false);renderQueue(null);markListRunning(state.chatId,false);guard(loadChats());toast("已停止")}
 let draftTimer=null;
 function draftKey(){return "meowse-draft-"+state.chatId}
 function scheduleDraftSave(){clearTimeout(draftTimer);draftTimer=setTimeout(saveDraftNow,600)}
@@ -2284,6 +2321,7 @@ async function recordVoice(){
   if(!navigator.mediaDevices||!window.MediaRecorder)return toast("這個瀏覽器不支援錄音，換 Chrome／Edge 再試","error");
   try{
     const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    const recChatId=state.chatId||"";
     const rec=new MediaRecorder(stream);const chunks=[];
     const startedAt=Date.now();
     state.voiceRec=rec;
@@ -2317,11 +2355,11 @@ async function recordVoice(){
       const reader=new FileReader();
       reader.onload=async()=>{
         try{
-          const r=await post("/api/voice",{chatId:state.chatId||"",name:"語音訊息",
+          const r=await post("/api/voice",{chatId:recChatId,name:"語音訊息",
             mimeType:rec.mimeType||"audio/webm",durationMs,browserTranscript,
             data:String(reader.result).split(",")[1]||""});
           toast("語音已存入 Library（"+(r.transcriptStatus||"未轉錄")+"）");
-          if(state.chatId)guard(openChat(state.chatId));
+          if(recChatId&&recChatId===state.chatId)guard(openChat(state.chatId));
         }catch(e){toast("語音上傳失敗："+e.message,"error")}};
       reader.readAsDataURL(blob)};
     rec.start();
@@ -2340,7 +2378,8 @@ async function sendText(text,behaviorOverride){
   catch(e){restoreFailedSend(text,[],null);showInlineError(e.message||String(e));return}
   if(text)state.lastSentText=text;
   /* 執行中 Enter=steer 插話、Alt+Enter=followUp 排隊（做完目前這輪再處理） */
-  const behavior=state.running?(behaviorOverride==="followUp"?"followUp":"steer"):"prompt";
+  const wasRunning=state.running;
+  const behavior=wasRunning?(behaviorOverride==="followUp"?"followUp":"steer"):"prompt";
   const images=state.attachments.filter(a=>a.kind==="image")
     .map(a=>({name:a.name,data:a.data,mimeType:a.mimeType}));
   const files=state.attachments.filter(a=>a.kind==="file")
@@ -2357,6 +2396,7 @@ async function sendText(text,behaviorOverride){
   body.clientMsgId=tmpId;body.tabId=state.tabId;
   try{localStorage.setItem("meowse-pending-send",
     JSON.stringify({chatId:state.chatId,text,clientMsgId:tmpId,ts:Date.now()}))}catch(e){}
+  state.firstUnreadId="";
   if(state.chat){state.chat.messages.push({id:tmpId,role:"user",
     text:(behavior==="steer"?"↪ 插話：":behavior==="followUp"?"⏭ 排隊：":"")+text,steps:[],ts:Date.now(),reactions:[],
     replyQuote:body.replyQuote||""});renderMessages()}
@@ -2365,10 +2405,14 @@ async function sendText(text,behaviorOverride){
     try{localStorage.removeItem("meowse-pending-send")}catch(e){}
     saveChatUi();}
   catch(e){
-    /* v0.19.2 樂觀訊息失敗自動回滾：移除暫時泡泡、還原輸入/附件/引用，可直接重試 */
-    clearStreamBubble();setRunning(false);
+    /* v0.19.2 樂觀訊息失敗自動回滾：移除暫時泡泡、還原輸入/附件/引用，可直接重試。
+       插話/排隊送出失敗時原本那輪還在跑，不可清掉處理中狀態與串流文字；
+       伺服器有回應（HTTP 錯誤）代表確定沒接受，清掉 pending-send 避免
+       之後跳「上次送出未確認」跟已回滾的輸入框互相矛盾（斷線才保留）。 */
+    if(e.status)try{localStorage.removeItem("meowse-pending-send")}catch(_){}
+    if(!wasRunning){clearStreamBubble();setRunning(false)}
     if(state.chat)state.chat.messages=state.chat.messages.filter(m=>m.id!==tmpId);
-    renderMessages();
+    renderMessages();if(wasRunning)paintStream();
     restoreFailedSend(text,sentAttachments,sentReply);
     showInlineError(e.message||String(e));
   }
@@ -2442,9 +2486,11 @@ function connectSSE(){
 async function reconcileRunning(){
   await loadChats();
   if(!state.chatId)return;
+  const seq=chatSeq,chatId=state.chatId;
   /* 以後端為準補齊目前對話：訊息/串流文字/佇列/running（保留草稿與捲動） */
   try{
-    const fresh=await get("/api/chats/"+state.chatId+"?msgLimit=60");
+    const fresh=await get("/api/chats/"+chatId+"?msgLimit=60");
+    if(seq!==chatSeq||chatId!==state.chatId)return;
     const box=$("#messages");const keepScroll=state.nearBottom?null:box.scrollTop;
     state.chat=fresh;state.running=!!fresh.running;
     state.streamText=fresh.streamText||"";
@@ -2459,6 +2505,9 @@ function handleEvent(d){
     case "delta":if(mine&&state.running){state.streamText+=d.text||"";paintStream()}break;
     case "thinking": case "tool": break; /* v0.18 結果優先：過程事件不呈現 */
     case "help":if(d.help)showHelp(d.chatId||state.chatId,d.help);guard(refreshBadges());break;
+    case "help-resolved":state.helps.delete(d.helpId);
+      document.querySelectorAll(`[data-help="${d.helpId}"]`).forEach(el=>el.remove());
+      guard(refreshBadges());break;
     case "status":if(d.service){state.status=state.status||{};state.status.service=d.service;
       state.status.pendingApprovals=d.service.pendingApprovals;
       state.status.unreadInbox=d.service.unreadInbox;renderStatusLine();renderNav()}break;
@@ -2480,7 +2529,7 @@ function handleEvent(d){
     case "done":if(!mine){markListRunning(d.chatId,false);guard(loadChats());
         const c=state.chats.find(x=>x.id===d.chatId);
         toast(`「${c?c.title:"對話"}」已完成`,"",()=>{switchView("chat");guard(openChat(d.chatId))});
-      }else{clearStreamBubble();setRunning(false);avatarPop();markListRunning(state.chatId,false);
+      }else{clearStreamBubble();setRunning(false);renderQueue(null);avatarPop();markListRunning(state.chatId,false);
       /* v0.8 串流增量 append：直接把完成訊息接到 DOM，不全量 refetch 對話 */
       if(d.message&&state.chat&&!state.chat.messages.some(x=>x.id===d.message.id)){
         state.chat.messages.push(d.message);state.msgShown+=1;
@@ -2490,7 +2539,7 @@ function handleEvent(d){
         if(!document.hidden&&state.view==="chat")markChatRead(state.chatId);
       }else if(!d.message){guard(openChat(state.chatId))}
       guard(loadChats())}break;
-    case "error":if(mine){clearStreamBubble();setRunning(false);markListRunning(state.chatId,false);
+    case "error":if(mine){clearStreamBubble();setRunning(false);renderQueue(null);markListRunning(state.chatId,false);
       guard(loadChats());showInlineError(d.message||"這一輪沒完成，你的訊息還在。按「重試上一則」再試一次。")}
       else{markListRunning(d.chatId,false);guard(loadChats())}break;
     case "queue":if(mine)renderQueue(d);break;
@@ -2520,7 +2569,7 @@ function handleEvent(d){
       toast("連線已自動更新，不用做任何事")}break;
     case "avatar":state.identity.avatar=d.avatar||{};renderHeaderAvatar();avatarPop();break;
     case "reload":if(mine)guard(openChat(state.chatId));break;
-    case "running":markListRunning(d.chatId,!!d.running);if(mine){setRunning(!!d.running);if(!d.running)clearStreamBubble()}break;
+    case "running":markListRunning(d.chatId,!!d.running);if(mine){setRunning(!!d.running);if(!d.running){clearStreamBubble();renderQueue(null)}}break;
   }
 }
 async function refreshBadges(){
@@ -4050,9 +4099,12 @@ async function schedAction(s,act,e){
       switchView("chat");
       input.value=`修改排程「${s.name}」（id: ${s.id}，目前 ${s.kind} ${s.expr}）：請用 schedule_update 真的改成 `;
       autoGrow();input.focus();closeStatusPanel();}},
-    {label:"執行歷史",icon:"clock",fn:()=>{
-      modal(`<h2>${esc(s.name)} 執行歷史</h2>`+((s.runHistory&&s.runHistory.length)
-        ?s.runHistory.map(h=>`<div class="list-row"><span class="muted">${fmtTime(h.ts)}</span>
+    {label:"執行歷史",icon:"clock",fn:async()=>{
+      /* H5：列表只帶最近一筆，完整歷史點開才抓詳情 */
+      let hist=s.runHistory||[];
+      try{const d=await get("/api/schedules/"+encodeURIComponent(s.id));hist=d.runHistory||hist}catch(e){}
+      modal(`<h2>${esc(s.name)} 執行歷史</h2>`+(hist.length
+        ?hist.map(h=>`<div class="list-row"><span class="muted">${fmtTime(h.ts)}</span>
           <span class="grow">${esc(h.status)}<br><span class="small">${esc(h.summary||"")}</span></span></div>`).join("")
         :emptyState("尚無執行紀錄","這個排程還沒有跑過。")))}},
     {label:s.enabled?"暫停":"啟用",icon:"check",fn:async()=>{
@@ -4253,6 +4305,7 @@ async function pickPackageFile(){
       try{resolve(JSON.parse(await f.text()))}
       catch(e){toast("讀不到這個分享包，檔案可能損壞，請對方重新匯出再傳","error");resolve(null)}
     };
+    input.oncancel=()=>resolve(null);
     input.click();
   });
 }
@@ -4266,7 +4319,7 @@ const SHARE_SECTION_DESC={appearance:"主題、主題色",identity:"助理名字
    注意後端 sections=[] 代表全部匯入，所以 0 選時按鈕停用、永不送出空陣列。 */
 function sectionPickDialog(sections,detail){
   return new Promise(res=>{
-    modalPending={res,fallback:null,trigger:lastTrigger};
+    beginModal(res,null);
     const summary=name=>{
       const d=detail&&detail[name];
       if(!d||typeof d!=="object")return "";
@@ -4751,7 +4804,7 @@ async function setGeneral(body,seq){
       ${upd&&upd.lastError?`<p class="muted small">⚠️ 上次檢查失敗：${esc(upd.lastError)}</p>`:""}
       ${upd&&upd.lastCheckMs?`<p class="muted small">上次檢查：${fmtTime(upd.lastCheckMs)} · 來源 ${esc(upd.repo||"")}（${esc(upd.assetName||"")}）</p>`:""}
       <div class="set-row"><span class="grow"><label for="updEnabled">每日自動檢查更新</label><br>
-        <span class="muted small">關閉後不連外檢查（公司離線建議關閉或忽略失敗訊息）</span></span>
+        <span class="muted small">預設關閉（公司離線不非預期外連）；開啟後每日連 GitHub 檢查一次，關閉後不連外檢查</span></span>
         <label class="switch"><input type="checkbox" id="updEnabled" ${upd&&upd.enabled?"checked":""} aria-label="每日自動檢查更新"><i></i></label></div>
       <div class="set-row"><span class="grow"><label for="updMode">更新模式</label><br>
         <span class="muted small">只通知（預設）／自動下載暫存／自動套用並由 supervisor 重啟（新版啟動失敗自動回退舊版）</span></span>
@@ -5255,13 +5308,20 @@ async function mcpAction(s,act,card){
       await del("/api/mcp/servers/"+encodeURIComponent(s.name));guard(renderSetPane())}}
   else if(act==="edit")mcpEdit(s,"");
   else if(act==="oauth"){
-    const r=await post(`/api/v12/mcp/${encodeURIComponent(s.name)}/oauth/start`,{});
-    toast(r.message);
-    if(r.authorizationUrl)window.open(r.authorizationUrl,"_blank");
+    /* 先在點擊當下開空白分頁：await 後才 window.open 會被彈出封鎖擋下，
+       使用者只看到 toast、授權頁沒開（後端 pending 還留著） */
+    const win=window.open("about:blank","_blank");
+    try{
+      const r=await post(`/api/v12/mcp/${encodeURIComponent(s.name)}/oauth/start`,{});
+      toast(r.message);
+      if(r.authorizationUrl){if(win)win.location.href=r.authorizationUrl;
+        else toast("授權頁被瀏覽器封鎖，請允許彈出視窗後再按一次 OAuth","error")}
+      else if(win)win.close();
+    }catch(e){if(win)win.close();throw e}
   }
   else if(act==="tools"){
     const box=card.querySelector("[data-mcptools]");box.innerHTML=skeleton();
-    const r=await get("/api/mcp/tools?server="+encodeURIComponent(s.name));
+    const r=await post("/api/mcp/tools",{server:s.name});
     const tools=(r.servers&&r.servers[0]&&r.servers[0].tools)||s.tools||[];
     box.innerHTML=tools.length?tools.map(t=>`
       <div class="list-row"><span class="grow"><strong>${esc(t.name)}</strong>

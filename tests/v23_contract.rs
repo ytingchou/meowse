@@ -16,6 +16,23 @@ fn root() -> PathBuf {
 fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("讀 {rel} 失敗: {e}"))
 }
+/// v0.23.1 app.rs 拆成 src/app.rs + src/app/*.rs 子模組，契約字串
+/// 分散在各子模組，合併讀取才等價於拆分前的單檔檢查。
+fn read_app() -> String {
+    let mut out = read("src/app.rs");
+    let mut names: Vec<PathBuf> = std::fs::read_dir(root().join("src/app"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+        .collect();
+    names.sort();
+    assert!(!names.is_empty(), "src/app/ 應有子模組 .rs");
+    for f in names {
+        out.push_str(&std::fs::read_to_string(&f).unwrap());
+    }
+    out
+}
 fn extension_files() -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(root().join("extensions"))
         .unwrap()
@@ -70,12 +87,12 @@ fn c1_tool_names_unique_snake_and_not_reserved() {
 // C2: agent-tools 工具在 server 端有 dispatch 字串；browser/mcp 走專屬端點
 #[test]
 fn c2_extension_tools_have_server_dispatch() {
-    let app = read("src/app.rs");
+    let app = read_app();
     let agent = read("extensions/meowse-agent-tools.ts");
     for name in v162::registered_tool_names(&agent) {
         assert!(
             app.contains(&format!("\"{name}\"")),
-            "工具 {name} 在 extensions 註冊但 src/app.rs 無 dispatch 字串"
+            "工具 {name} 在 extensions 註冊但 src/app 無 dispatch 字串"
         );
     }
     // browser / mcp extension 不走 /api/agent/tools，契約是專屬端點存在於兩端
@@ -84,7 +101,7 @@ fn c2_extension_tools_have_server_dispatch() {
         ("extensions/meowse-mcp.ts", "/api/mcp/call"),
     ] {
         assert!(read(file).contains(endpoint), "{file} 應呼叫 {endpoint}");
-        assert!(app.contains(endpoint), "src/app.rs 應處理 {endpoint}");
+        assert!(app.contains(endpoint), "src/app 應處理 {endpoint}");
     }
     assert!(agent.contains("/api/agent/tools"));
     assert!(app.contains("/api/agent/tools"));
@@ -164,7 +181,7 @@ fn c5_pi_jsonl_wire_shape() {
 // C6: Network 訊息形狀 — 送出 payload 欄位與接收端讀取欄位一致
 #[test]
 fn c6_network_message_shape_both_sides() {
-    let app = read("src/app.rs");
+    let app = read_app();
     // 送出端 payload 欄位
     for field in [
         "fromPeerId", "kind", "text", "ts", "nonce", "sig", "msgId",
@@ -198,9 +215,9 @@ fn c6_network_message_shape_both_sides() {
 // C7: extension 環境變數契約 — 注入端與讀取端同名
 #[test]
 fn c7_extension_env_contract() {
-    let app = read("src/app.rs");
+    let app = read_app();
     for var in ["MEOWSE_API", "MEOWSE_CHAT_ID", "MEOWSE_BACKGROUND"] {
-        assert!(app.contains(var), "app.rs 應注入 {var}");
+        assert!(app.contains(var), "src/app 應注入 {var}");
     }
     for f in extension_files() {
         let src = read(&format!("extensions/{f}"));

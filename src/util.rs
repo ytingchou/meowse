@@ -4,6 +4,31 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// v0.23.1 B7：非互動子程序在 Windows 加 CREATE_NO_WINDOW，
+/// 避免無主控台常駐（autostart/匣）時閃黑窗。creation_flags 是覆寫
+/// 語意：呼叫端若之後還要設其他旗標（如程序樹 CREATE_NEW_PROCESS_GROUP），
+/// 須 OR 合併（見 v15::configure_child_tree_with_flags），不可再單獨呼叫本函式覆寫。
+/// 非 Windows 為 no-op。⚠️ Windows 未實機驗證。
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub fn hide_console_window(cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
+/// 建非互動子程序 Command（已套 hide_console_window），串接用法不變。
+pub fn command_no_window<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    hide_console_window(&mut cmd);
+    cmd
+}
+
 pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -58,6 +83,30 @@ pub fn user_home() -> PathBuf {
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| ".".to_string());
     PathBuf::from(home)
+}
+
+/// H4：小設定檔文字快取（mtime+size 失效，外部改檔自動重讀）。
+/// status/publish 每請求重讀 supervisor/update/v11 設定檔的解法；
+/// 只快取文字，解析仍每次做（小 JSON），語意不變。檔案不存在回 None
+/// 且不快取（建立後下次即讀到）。
+pub fn cached_file_text(path: &Path) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (u64, i128, String)>>> = OnceLock::new();
+    let meta = fs::metadata(path).ok()?;
+    let mtime_ns = meta.modified().ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as i128).unwrap_or(0);
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some((size, mt, text)) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(path).cloned() {
+        if size == meta.len() && mt == mtime_ns {
+            return Some(text);
+        }
+    }
+    let text = fs::read_to_string(path).ok()?;
+    cache.lock().unwrap_or_else(|e| e.into_inner())
+        .insert(path.to_path_buf(), (meta.len(), mtime_ns, text.clone()));
+    Some(text)
 }
 
 /// 原子寫入：先寫暫存檔再 rename，避免寫一半當機毀損。

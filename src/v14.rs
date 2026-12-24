@@ -167,7 +167,7 @@ pub fn supervisor_state_path(home: &Path) -> PathBuf {
 }
 
 pub fn load_supervisor_state(home: &Path) -> Option<SupervisorState> {
-    let text = fs::read_to_string(supervisor_state_path(home)).ok()?;
+    let text = util::cached_file_text(&supervisor_state_path(home))?;
     serde_json::from_str(&text).ok()
 }
 
@@ -314,7 +314,7 @@ pub fn pending_update_path(home: &Path) -> PathBuf {
 }
 
 pub fn load_pending_update(home: &Path) -> Option<PendingUpdate> {
-    let text = fs::read_to_string(pending_update_path(home)).ok()?;
+    let text = util::cached_file_text(&pending_update_path(home))?;
     serde_json::from_str(&text).ok()
 }
 

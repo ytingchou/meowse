@@ -1011,6 +1011,12 @@ fn wait_child_timeout(child: &mut Child, timeout: Duration) -> Option<ExitStatus
 #[cfg(windows)]
 fn run_taskkill(pid: u32, force: bool) -> io::Result<()> {
     let mut cmd = Command::new("taskkill");
+    // B7 非互動子程序不閃黑窗（內聯避免 v15->util 新模組邊）
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
     cmd.args(["/PID", &pid.to_string(), "/T"]);
     if force {
         cmd.arg("/F");

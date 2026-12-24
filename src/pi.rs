@@ -509,7 +509,7 @@ cmd.current_dir(home.join("workspace"))
 for (k, v) in envs {
 cmd.env(k, v);
 }
-crate::v15::configure_child_tree(&mut cmd);
+crate::v15::configure_child_tree_with_flags(&mut cmd, crate::v15::TreeMode::ProcessGroup, util::CREATE_NO_WINDOW);
 let mut child = cmd
 .spawn()
 .map_err(|e| format!("啟動 Pi 失敗（{}）：{}", pi_path, e))?;

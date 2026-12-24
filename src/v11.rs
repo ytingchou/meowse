@@ -2533,8 +2533,7 @@ pub fn v11_settings_path(home: &Path) -> PathBuf {
 }
 
 pub fn load_v11_settings(home: &Path) -> V11Settings {
-    std::fs::read_to_string(v11_settings_path(home))
-        .ok()
+    util::cached_file_text(&v11_settings_path(home))
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
@@ -3120,6 +3119,7 @@ pub fn run_with_timeout(
     cmd: &mut std::process::Command,
     timeout_secs: u64,
 ) -> Result<(bool, String, String), String> {
+    util::hide_console_window(cmd);
     let mut child = cmd
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -3158,7 +3158,37 @@ pub struct VoiceStatus {
     pub guide: Vec<String>,
 }
 
+/// v0.23.1 B1：whisper 類型探測快取（路徑+mtime+size 失效，比照
+/// browser detected()）。設定頁每次渲染都打 voice_status，不可每次
+/// spawn `whisper --help`（同「點設定開 Chrome」同類副作用）。
 fn detect_whisper_flavor(path: &Path) -> String {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, (u64, i64, String)>>> = OnceLock::new();
+    let (size, mtime_ms) = std::fs::metadata(path)
+        .map(|m| {
+            let ms = m.modified().ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64).unwrap_or(0);
+            (m.len(), ms)
+        })
+        .unwrap_or((0, 0));
+    let key = path.display().to_string();
+    if let Some(hit) = CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+        .lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned()
+    {
+        if hit.0 == size && hit.1 == mtime_ms {
+            return hit.2;
+        }
+    }
+    let flavor = detect_whisper_flavor_uncached(path);
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+        .lock().unwrap_or_else(|e| e.into_inner())
+        .insert(key, (size, mtime_ms, flavor.clone()));
+    flavor
+}
+
+fn detect_whisper_flavor_uncached(path: &Path) -> String {
     let mut cmd = std::process::Command::new(path);
     cmd.arg("--help");
     match run_with_timeout(&mut cmd, 5) {

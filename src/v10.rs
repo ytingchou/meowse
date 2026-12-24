@@ -1121,7 +1121,10 @@ pub fn valid_update_mode(mode: &str) -> bool {
 impl Default for UpdateSettings {
     fn default() -> Self {
         UpdateSettings {
-            enabled: true,
+            // v0.23.1 B5：預設關——公司離線環境不非預期外連 GitHub；
+            // 使用者可在 設定＞一般 開啟每日自動檢查（既有 update.json
+            // 明確 enabled 值照舊保留，不被預設覆蓋）
+            enabled: false,
             repo: DEFAULT_UPDATE_REPO.into(),
             api_base: "https://api.github.com".into(),
             last_check_ms: 0,
@@ -1137,7 +1140,7 @@ impl Default for UpdateSettings {
 
 pub fn load_update_settings(home: &Path) -> UpdateSettings {
     let mut s = UpdateSettings::default();
-    if let Ok(text) = fs::read_to_string(home.join("update.json")) {
+    if let Some(text) = util::cached_file_text(&home.join("update.json")) {
         if let Ok(v) = serde_json::from_str::<Value>(&text) {
             if let Some(b) = v["enabled"].as_bool() { s.enabled = b; }
             if let Some(r) = v["repo"].as_str() { if !r.trim().is_empty() { s.repo = r.trim().into(); } }
@@ -1546,6 +1549,22 @@ pub fn stage_update_bytes(home: &Path, version: &str, bytes: &[u8]) -> Result<Pa
         let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o755));
     }
     Ok(path)
+}
+
+/// H4：暫存包是否可用（只 stat + 讀 4 bytes 檔頭，不整檔讀入；
+/// status 每請求呼叫，整檔讀 8MB 是熱點）。判準與 load_staged_update 相同。
+pub fn staged_update_usable(home: &Path, version: &str) -> bool {
+    use std::io::Read;
+    let path = staged_update_path(home, version);
+    let Ok(meta) = fs::metadata(&path) else { return false };
+    if meta.len() < 1024 {
+        return false;
+    }
+    let mut head = [0u8; 4];
+    match fs::File::open(&path).and_then(|mut f| f.read_exact(&mut head)) {
+        Ok(()) => head.starts_with(b"\x7fELF") || head.starts_with(b"MZ"),
+        Err(_) => false,
+    }
 }
 
 /// 讀暫存更新包（存在且像執行檔才回 bytes；否則 None，呼叫端重新下載）。

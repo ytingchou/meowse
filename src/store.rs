@@ -1149,8 +1149,12 @@ impl Store {
             Err(e) => return Err(format!("journal append 失敗：{}", e)),
         }
         self.reindex_changed(&changed_chats);
-        let compact_bytes = (state.snapshot_bytes / 4).max(512 * 1024);
-        if state.journal_entries >= 1024 || state.journal_bytes >= compact_bytes {
+        // H1 門檻修正：舊門檻 max(512KB, 快照/4) 被單一長對話 upsert
+        // （medium 2.2MB）每回合跨過 → 每回合全量 snapshot compaction。
+        // 新門檻：journal 累積達 max(4MB, 快照大小) 才 compaction
+        // （重播成本與快照解析同量級）；entries 上限同步放寬。
+        let compact_bytes = state.snapshot_bytes.max(4 * 1024 * 1024);
+        if state.journal_entries >= 4096 || state.journal_bytes >= compact_bytes {
             // journal 已落盤，compaction 失敗不算 save 失敗，只留警告
             if let Err(e) = self.compact_locked(state) {
                 state.last_save_error = Some(e);
@@ -1990,14 +1994,56 @@ impl Store {
         }
     }
 
-    /// safe_path + 限子目錄（prefix 以 / 結尾或為完整檔名）
-    pub fn safe_path_in(&self, rel: &str, prefixes: &[&str]) -> Option<PathBuf> {
-        let norm = rel.replace('\\', "/");
-        let norm = norm.trim_start_matches("./");
-        if !prefixes.iter().any(|pre| norm == *pre || norm.starts_with(pre)) {
+    /// 相對路徑詞彙正規化：解 `.`/`..`（逃出根回 None）、反斜線轉 /。
+    /// 前綴檢查必須在正規化之後，否則
+    /// `workspace/library/../../evil.md` 會通過前綴卻寫到 home 根。
+    pub fn normalize_rel(rel: &str) -> Option<String> {
+        let rel = rel.replace('\\', "/");
+        if rel.is_empty() || rel.contains('\0') || rel.starts_with('/') {
             return None;
         }
-        self.safe_path(rel)
+        let bytes = rel.as_bytes();
+        if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+            return None;
+        }
+        let mut parts: Vec<&str> = Vec::new();
+        for part in rel.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    if parts.pop().is_none() {
+                        return None;
+                    }
+                }
+                _ => parts.push(part),
+            }
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        Some(parts.join("/"))
+    }
+
+    /// safe_path + 限子目錄（prefix 以 / 結尾或為完整檔名）。
+    /// 先正規化再驗前綴，且 canonical 結果須仍在該前綴目錄內
+    /// （symlink 逃逸一併擋）。
+    pub fn safe_path_in(&self, rel: &str, prefixes: &[&str]) -> Option<PathBuf> {
+        let norm = Self::normalize_rel(rel)?;
+        let matched = prefixes.iter().find(|pre| {
+            let pre_norm = pre.trim_end_matches('/');
+            norm == pre_norm || norm.starts_with(&format!("{}/", pre_norm))
+        })?;
+        let resolved = self.safe_path(&norm)?;
+        // canonical 含納檢查：前綴目錄（或完整檔名）的 canonical 位置
+        let home_canon = fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone());
+        let prefix_rel = matched.trim_end_matches('/');
+        let prefix_abs = home_canon.join(prefix_rel);
+        let prefix_canon = fs::canonicalize(&prefix_abs).unwrap_or(prefix_abs);
+        if resolved == prefix_canon || resolved.starts_with(&prefix_canon) {
+            Some(resolved)
+        } else {
+            None
+        }
     }
 
 

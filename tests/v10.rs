@@ -257,6 +257,10 @@ fn v10_update_check_download_apply_rollback_offline() {
     let app = App::new(home.clone(), auth.clone(), true);
     let api_port = start_server(app.clone());
 
+    // B5：每日檢查預設關，先明確開啟再檢查
+    let (_, st0) = http_req(api_port, "GET", "/api/update", &auth, None);
+    assert_eq!(st0["enabled"], false, "更新檢查預設應關：{}", st0);
+    http_req(api_port, "PUT", "/api/update", &auth, Some(json!({"enabled": true})));
     // 檢查：有新版
     let (status, v) = http_req(api_port, "POST", "/api/update/check", &auth, Some(json!({})));
     assert_eq!(status, 200, "check：{}", v);
@@ -299,6 +303,7 @@ fn v10_update_check_download_apply_rollback_offline() {
 
     // 離線：連不到的位址誠實報錯（明示離線不可用）
     let mut settings = v10::UpdateSettings::default();
+    settings.enabled = true; // B5 預設關，離線檢查需明確開啟
     settings.api_base = "http://127.0.0.1:1".into();
     settings.repo = "fake/meowse".into();
     let err = v10::check_update(&settings, "0.10.0").unwrap_err();

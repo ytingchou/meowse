@@ -378,11 +378,9 @@ fn v08c_blocked_unblock_and_interrupted_rerun() {
     let app2 = App::new(home2.clone(), auth2.clone(), true);
     let port2 = start_server(app2.clone());
     wait_until(|| {
-        let (_, schedules) = http_req(port2, "GET", "/api/schedules", &auth2, None);
-        let hist = schedules.as_array().map(|a| a.iter()
-            .find(|s| s["id"] == "sched-interrupted")
-            .and_then(|s| s["runHistory"].as_array().cloned())
-            .unwrap_or_default()).unwrap_or_default();
+        // H5：列表摘要只帶最近一筆，完整歷史走詳情端點
+        let (_, detail) = http_req(port2, "GET", "/api/schedules/sched-interrupted", &auth2, None);
+        let hist = detail["runHistory"].as_array().cloned().unwrap_or_default();
         hist.iter().any(|h| h["status"] == "interrupted")
             && hist.first().map(|h| h["status"] == "done").unwrap_or(false)
     }, "interrupted 標記 + 補跑完成");

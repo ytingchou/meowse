@@ -318,7 +318,7 @@ pub fn which(cmd: &str) -> Option<PathBuf> {
 #[cfg(target_os = "linux")]
 pub fn keychain_store_passphrase(_home: &Path, passphrase: &str) -> Result<String, String> {
     let bin = which("secret-tool").ok_or("找不到 secret-tool（libsecret），無法用 OS keychain")?;
-    let mut child = std::process::Command::new(bin)
+    let mut child = util::command_no_window(bin)
         .args(["store", "--label=Meowse Vault", "application", "meowse", "kind", "vault-passphrase"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
@@ -336,7 +336,7 @@ pub fn keychain_store_passphrase(_home: &Path, passphrase: &str) -> Result<Strin
 #[cfg(target_os = "linux")]
 pub fn keychain_load_passphrase(_home: &Path) -> Option<String> {
     let bin = which("secret-tool")?;
-    let out = std::process::Command::new(bin)
+    let out = util::command_no_window(bin)
         .args(["lookup", "application", "meowse", "kind", "vault-passphrase"])
         .output()
         .ok()?;
@@ -349,7 +349,7 @@ pub fn keychain_load_passphrase(_home: &Path) -> Option<String> {
 #[cfg(target_os = "linux")]
 pub fn keychain_clear_passphrase(_home: &Path) -> Result<String, String> {
     let bin = which("secret-tool").ok_or("找不到 secret-tool")?;
-    let out = std::process::Command::new(bin)
+    let out = util::command_no_window(bin)
         .args(["clear", "application", "meowse", "kind", "vault-passphrase"])
         .output()
         .map_err(|e| e.to_string())?;
@@ -381,7 +381,7 @@ pub fn dpapi_script(protect: bool) -> String {
 }
 #[cfg(windows)]
 fn run_powershell_stdin(script: &str, input: &str) -> Result<String, String> {
-    let mut child = std::process::Command::new("powershell.exe")
+    let mut child = util::command_no_window("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -1549,7 +1549,7 @@ pub fn tts_synthesize_wav(text: &str, engine: &str, voice: &str, rate: f64) -> R
                     args.push("-v".into());
                     args.push(voice.trim().into());
                 }
-                let mut child = std::process::Command::new(bin)
+                let mut child = util::command_no_window(bin)
                     .args(&args)
                     .stdin(std::process::Stdio::piped())
                     .stdout(std::process::Stdio::piped())
@@ -1572,7 +1572,7 @@ pub fn tts_synthesize_wav(text: &str, engine: &str, voice: &str, rate: f64) -> R
     {
         if engine == "auto" || engine == "windows-speech" {
             let script = windows_tts_script(voice, rate);
-            let mut child = std::process::Command::new("powershell.exe")
+            let mut child = util::command_no_window("powershell.exe")
                 .args(["-NoProfile", "-NonInteractive", "-Command", &script])
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
@@ -1716,7 +1716,7 @@ pub fn extract_video_frames(
 ) -> Result<Vec<PathBuf>, String> {
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     // 先探長度（ffmpeg -i stderr 解析 Duration）
-    let probe = std::process::Command::new(ffmpeg)
+    let probe = util::command_no_window(ffmpeg)
         .args(["-i", &video.to_string_lossy()])
         .output()
         .map_err(|e| e.to_string())?;
@@ -1725,7 +1725,7 @@ pub fn extract_video_frames(
     let mut frames = Vec::new();
     for (i, ts) in video_frame_timestamps(duration, count.clamp(1, 12)).iter().enumerate() {
         let out = out_dir.join(format!("frame-{:02}.jpg", i + 1));
-        let status = std::process::Command::new(ffmpeg)
+        let status = util::command_no_window(ffmpeg)
             .args([
                 "-y", "-ss", &format!("{:.2}", ts), "-i", &video.to_string_lossy(),
                 "-frames:v", "1", "-q:v", "3", &out.to_string_lossy(),
@@ -2552,7 +2552,7 @@ pub fn window_list_command() -> Option<(String, Vec<String>)> {
     }
 }
 pub fn run_capture(cmd: &str, args: &[String], stdin_text: Option<&str>) -> Result<String, String> {
-    let mut child = std::process::Command::new(cmd)
+    let mut child = util::command_no_window(cmd)
         .args(args)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -2612,7 +2612,7 @@ pub fn process_alive(pid: u32) -> bool {
     }
     #[cfg(windows)]
     {
-        std::process::Command::new("tasklist")
+        util::command_no_window("tasklist")
             .args(["/FI", &format!("PID eq {}", pid), "/NH"])
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))

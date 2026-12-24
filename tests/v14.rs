@@ -488,6 +488,8 @@ fn update_modes_download_stage_apply_confirm() {
     // 三檔模式：預設 notify、可切 download/auto、非法值拒絕
     let (_, st) = http_req(port, "GET", "/api/update", &auth, None);
     assert_eq!(st["mode"], "notify", "預設只通知：{}", st);
+    assert_eq!(st["enabled"], false, "B5 每日檢查預設關：{}", st);
+    http_req(port, "PUT", "/api/update", &auth, Some(json!({"enabled": true})));
     for mode in ["download", "auto", "notify"] {
         let (status, v) = http_req(port, "PUT", "/api/update", &auth, Some(json!({"mode": mode})));
         assert_eq!(status, 200, "mode {}：{}", mode, v);

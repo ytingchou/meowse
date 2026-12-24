@@ -1,11 +1,11 @@
-# Meowse 七層驗證清單（v0.23.0）
+# Meowse 七層驗證清單（v0.23.1）
 
 原則：每次糾正 agent，先問能不能變成一個可以重跑的檢查；寫不成，才加進 AGENTS.md。
 本文件逐項勾選：✅ 已落地並實跑、◐ 部分落地/替代證據、⬜ 誠實缺口（未做或未跑）。
 
 ## 第 1 層 Codebase 形狀
 - ✅ 型別讓非法狀態寫不出來：`src/http.rs` 新增 `BindAddr` enum（只有 AllInterfaces/Loopback 兩種合法狀態）與 `Port` newtype（NonZeroU16）；doctor 改用型別判讀不再比對字串。測試 `tests/v23_types.rs` 4 項。
-- ◐ Deep module：盤點 19 模組約 45,035 行，app.rs 14,381 行（32%）為耦合中心；本版只盤點+邊界白名單鎖定現況，未做大拆分（避免大重構風險）。
+- ✅ Deep module：v0.23.1 app.rs 14,380→272 行，拆 13 個領域子模組（api/chat/network/schedule/space/settings/approvals/agent_tools/integrations/status/memory/web/backup），機械搬移、公開路徑不變、邊界白名單逐模組登記。api.rs 2,637 行（handle_api 單函式約2,500行）列後續可選。
 - ◐ AST codemod：`tools/codemod_example.py` 為 regex codemod（無 TS AST parser、不加外部依賴），--check/--dry-run/--apply 冪等、--self-test 實跑 PASS。字串/註解內可能誤改，apply 前先 dry-run。
 - ✅ 刪 dead code：未用常數 2、未讀欄位 1、多餘 mut 2；cargo check 警告 5→0。
 
@@ -25,9 +25,9 @@
 - 真發現記錄：cron_next 只往後找 366 天，閏日排程在窗外回 None（測試明文斷言）。
 
 ## 第 4 層 形式化方法
-- ◐ TLA+：`formal/NetworkShare.tla`、`formal/TurnLifecycle.tla`＋.cfg 已寫；⬜ TLC 未跑（本機無 Java/tla2tools）。替代證據：`formal/check_models.py` Python BFS 鏡像（58+12 狀態、各 6 不變量全成立），但不解析 .tla 文字，改規格須同步改檢查器。
-- ⬜ Lean：未使用、未跑。
-- ⬜ Z3：未使用、未跑。
+- ✅ TLA+：TLC 真跑（Temurin JRE21+tla2tools2.0）：NetworkShare 58 states、TurnLifecycle 12 states 皆 No error，與 BFS 鏡像一致。未進 CI（workflow 未生效、公司離線），`tools/formal_check.py` 一鍵重跑。
+- ✅ Lean：Lean 4.37.1 三檔真跑無 sorry（佇列公平、狀態機安全、虛擬窗口不重疊/冪等；窗口為算術模型非渲染證明）。未進 CI 同上。
+- ✅ Z3：z3-solver 5.5.0 17/17（先問/封鎖/排程/速率/狀態機單步保持），抓修兩建模缺口。未進 CI 同上。
 - ✅ Design by contract：`tests/v23_invariants.rs` 7 條合約（Config 預設安全、Store roundtrip、fingerprint、safe_path、goal 循環、retention 等）。
 
 ## 第 5 層 Runtime
@@ -47,5 +47,6 @@
 - ✅ Review 證據優先：本報告＋各工具輸出即證據，不看 diff 猜。
 
 ## 勾選統計
-共 26 項：✅ 14、◐ 9、⬜ 3（Lean、Z3、容器 sandbox；另 TLC/clippy/CI 生效屬 ◐ 內的未跑子項）。
-剩什麼：TLC 真跑、Lean/Z3、clippy 首跑、CI 貼上生效、coverage-guided fuzz、全域 mutation、app.rs 拆分、Windows verify_fast 實機。
+共 26 項：✅ 18、◐ 7、⬜ 1（容器 sandbox；clippy/CI 生效屬 ◐ 內的未跑子項，形式化工具已真跑未進 CI）。
+剩什麼：clippy 首跑、CI 貼上生效、coverage-guided fuzz、全域 mutation、Windows 實機（verify_fast/CREATE_NO_WINDOW）、api.rs 再拆、效能 P1（dirty-tracking/索引/執行緒池）。
+v0.23.1 另加：副作用/狀態殘留全盤點修復（docs/side-effect-state-audit.zh-TW.md）、效能 P0（docs/perf-memory-v0231.zh-TW.md）、全功能 E2E 安全網 36 測＋覆蓋矩陣（docs/test-coverage-matrix.zh-TW.md）、形式化細節（docs/formal-v0231.zh-TW.md）。

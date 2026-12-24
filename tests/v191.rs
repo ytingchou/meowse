@@ -42,8 +42,14 @@ fn load_failures_show_inline_error_with_retry() {
 #[test]
 fn confirm_and_form_dialogs_always_resolve_on_escape() {
     let h = html();
-    assert!(h.contains("modalPending={res,fallback:false"), "confirm 缺取消 fallback");
-    assert!(h.contains("modalPending={res,fallback:null"), "表單缺取消 fallback");
+    // v0.23.1 F8 改版：beginModal 統一存 {res,fallback,trigger}，
+    // confirm fallback=false、表單/choice fallback=null，語意等價；
+    // 巢狀開啟先 settle 前一個（不懸掛），取消不還原 trigger。
+    assert!(h.contains("modalPending={res,fallback,trigger:lastTrigger}"), "modalPending 形狀");
+    assert!(h.contains("beginModal(res,false)"), "confirm 缺取消 fallback");
+    assert!(h.contains("beginModal(res,null)"), "表單缺取消 fallback");
+    assert!(h.contains("if(modalPending)settleModal(modalPending.fallback)"), "巢狀對話框未先 settle 前一個");
+    assert!(h.contains("value!==false&&value!==null"), "取消仍還原 trigger（F8 退回）");
     assert!(h.contains("function settleModal("), "缺 settleModal");
     assert!(
         h.contains(r##"e.key==="Escape"&&$("#modalOverlay").classList.contains("open")"##),

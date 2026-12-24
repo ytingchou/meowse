@@ -1,6 +1,24 @@
 //! v0.19.2 體感改善批次回歸測試（靜態 UI 斷言）。
 //! 硬規則：不含任何 credentials 字面量。
 
+/// v0.23.1 app.rs 拆成 src/app.rs + src/app/*.rs 子模組，合併讀取。
+fn app_src() -> String {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let mut out = std::fs::read_to_string(format!("{root}/src/app.rs")).unwrap();
+    let mut names: Vec<_> = std::fs::read_dir(format!("{root}/src/app"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+        .collect();
+    names.sort();
+    assert!(!names.is_empty(), "src/app/ 應有子模組 .rs");
+    for f in names {
+        out.push_str(&std::fs::read_to_string(&f).unwrap());
+    }
+    out
+}
+
 fn html() -> String {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/index.html"))
         .unwrap()
@@ -127,6 +145,6 @@ fn proactive_and_memory_hints() {
     assert!(h.contains("查不到就是記憶裡沒有，不會捏造"), "無命中缺誠實提示");
     assert!(h.contains("bindRetry(box,runMemSearch)"), "記憶搜尋失敗無重試");
     // 後端錯過通知含排程名稱
-    let app = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app.rs")).unwrap();
+    let app = app_src();
     assert!(app.contains("不連續補跑"), "後端錯過通知未說明補跑規則");
 }
