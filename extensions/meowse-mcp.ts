@@ -1,5 +1,5 @@
 /**
- * Meowse extension version: 0.22.0
+ * Meowse extension version: 0.22.2
  * meowse-mcp.ts -- Pi extension: company-internal MCP tools via Meowse.
  *
  * Registers tools for the agent:

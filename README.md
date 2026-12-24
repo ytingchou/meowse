@@ -1,10 +1,10 @@
 # Meowse（喵斯）
 
-**企業內網 AI 助理：跑在你自己電腦上的個人助理，資料不出公司、模型可換、好用的範本可以分享給同事。**
+**企業內網 AI 助理：跑在你自己電腦上的個人助理，對話與檔案預設只存你的電腦、模型可換、好用的範本可以分享給同事。**
 
-Meowse 是單一執行檔（Linux + Windows、免安裝），把串流對話、記憶、目標、排程、子代理、Feed/Ideas、成果庫與核准卡搬到你自己的電腦上跑。底層 agent 是 [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) 正式 RPC 模式（`pi --mode rpc`）：UI、記憶、排程與權限由 Meowse 負責，模型推理與工具執行交給 Pi。名字 = Muse + meow。目前版本：**v0.22.0**，更新重點見 [CHANGELOG.md](CHANGELOG.md)，詳細文件見 [README.zh-TW.md](README.zh-TW.md)。
+Meowse 是單一執行檔（Linux + Windows、免安裝），把串流對話、記憶、目標、排程、子代理、成果庫與核准卡搬到你自己的電腦上跑。模型用你 Pi 裡已有的設定。名字 = Muse + meow。目前版本：**v0.22.2**，更新重點見 [CHANGELOG.md](CHANGELOG.md)，詳細文件見 [README.zh-TW.md](README.zh-TW.md)。
 
-- **本地優先、資料不出公司**：對話、記憶、檔案與資料庫預設只存本機資料目錄，只綁 `127.0.0.1`；對外連線只有你自己設定開啟的項目（Pi 模型 provider、公司內 MCP、你開啟的瀏覽器頁面等，完整清單見下方常見問題）。公司內網、離線環境也能用。
+- **本地優先、對話與檔案預設只存你的電腦**：對話、記憶、檔案與資料庫預設只存本機資料目錄，只綁 `127.0.0.1`；對外連線只有你自己設定開啟的項目（Pi 模型 provider、公司內 MCP、你開啟的瀏覽器頁面等，完整清單見下方常見問題）。公司內網、離線環境也能用。
 - **模型可換**：Meowse 不綁模型供應商，讀你 Pi 既有設定（例如公司 LiteLLM）的模型清單做 deep/fast 路由；換 provider 或模型不用換助理，記憶與排程都在。
 - **範本分享**：Space、Bot、排程與公司內連接器都能打包分享給同事——分享包不含認證與個人資料，匯出前自動掃描攔截密鑰，對方匯入先預覽、填自己的認證即可用。
 - **結果優先**：工具步驟摺疊成一行進度，完成直接給結果；只有真正需要你決策／核准時才跳「🙋 需要你幫忙」卡。
@@ -210,7 +210,7 @@ Meowse 有單例鎖，同資料目錄只跑一個；第二個實例會提示既�
 
 ## 文件索引
 
-- [CHANGELOG.md](CHANGELOG.md) — 使用者版更新紀錄（v0.16 → v0.22.0 重點與升級注意）
+- [CHANGELOG.md](CHANGELOG.md) — 使用者版更新紀錄（v0.16 → v0.22.2 重點與升級注意）
 - [README.zh-TW.md](README.zh-TW.md) — 詳細文件：逐版功能紀錄、功能對照表、架構、資料目錄、誠實未驗證清單
 - [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 同事試用一頁安裝說明（另有[任務卡](docs/pilot-tasks.zh-TW.md)、[回饋表](docs/pilot-feedback.zh-TW.md)、[主持人手冊](docs/pilot-host-guide.zh-TW.md)）
 - [docs/parity.zh-TW.md](docs/parity.zh-TW.md) — 與 Muse 功能對照盤點
@@ -233,7 +233,7 @@ Meowse 有單例鎖，同資料目錄只跑一個；第二個實例會提示既�
 
 - 只綁 `127.0.0.1` + 隨機 token；不要把 port 轉發到外網。區網模式預設關，開啟有強警告與裝置 token。
 - agent 能操作本機檔案與指令；本地預設放行，需要逐次核准請開設定＞權限的「本地危險指令核准」。agent 程序只拿到範圍受限短期 token（只准 agent 工具端點），拿不到主 token。
-- Meowse Network 連線共享密鑰目前明文存於本機 `data.json`（不在加密憑證庫），請保護資料目錄權限。
+- 助理連線的共享密鑰存在加密憑證庫；舊版資料會自動遷移。
 - 密鑰不要寫進記憶檔；MCP 密鑰用 `$VAR` 引用或加密憑證庫，UI 遮罩顯示。
 
 ## 授權

@@ -94,7 +94,7 @@ fn main() {
             }
             let app = App::new(home, token, force_demo);
             if app.demo {
-                eprintln!("⚠️ DEMO 模式（找不到 Pi 或指定 --demo）：echo agent，非真 Pi。跑 `meowse doctor` 看修法。");
+                eprintln!("示範模式：還沒接上 Pi，回答不是真的（找不到 Pi 或指定 --demo）：echo agent，非真 Pi。跑 `meowse doctor` 看修法。");
             }
             start_ephemeral_api(&app);
             // 等模型探測完成（最多 5 秒）再路由
@@ -197,7 +197,7 @@ fn main() {
                     }
                 }
             }
-            println!("之後 Pi 執行危險指令（bash/PowerShell/cmd）前會跳核准卡；agent 可用 mcp_list / mcp_call 呼叫公司內 MCP、用 browser_* 操作本機 Chrome/Edge、用 schedule_*/memory_* 建排程與查/存/忘記憶、用 card_list/card_agenda/card_options 出結構化卡片、用 document_create 產 PDF/DOCX/XLSX/CSV/PPTX/HTML 文件進 Library（權限與接管都由 Meowse 把關）。");
+            println!("開啟本地核准後，Pi 執行危險指令（bash/PowerShell/cmd）前會跳核准卡；agent 可用 mcp_list / mcp_call 呼叫公司內 MCP、用 browser_* 操作本機 Chrome/Edge、用 schedule_*/memory_* 建排程與查/存/忘記憶、用 card_list/card_agenda/card_options 出結構化卡片、用 document_create 產 PDF/DOCX/XLSX/CSV/PPTX/HTML 文件進 Library（權限與接管都由 Meowse 把關）。");
         }
         Some("autostart") => match args.get(1).map(|s| s.as_str()) {
             Some("on") => match desktop::autostart_set(&home, true) {
@@ -304,6 +304,10 @@ fn main() {
         }
         Some("mcp") => mcp_cli(&home, &args[1..]),
         Some("browser") => browser_cli(&home, &args[1..]),
+        Some(cmd) if !cmd.starts_with("--") => {
+            eprintln!("不認識的指令「{}」。跑 `meowse --help` 看全部指令；直接啟動請不帶指令執行 meowse。", cmd);
+            std::process::exit(2);
+        }
         _ => {
             // v0.14 supervisor 模式（預設）：父程序監控子程序，崩潰退避
             // 重啟、連續崩潰熔斷、更新後帶新 binary 重啟/失敗回退。
@@ -631,7 +635,7 @@ fn doctor(home: &std::path::Path) {
     for line in meowse::v162::extension_doctor_lines(&meowse::v162::extension_dir()) {
         println!("{}", line);
     }
-    println!("（未安裝 approval 時危險指令不會跳核准卡；未安裝 agent-tools 時 agent 不能建排程/查記憶；每句出錯先跑 `meowse uninstall-extension` 驗證）");
+    println!("（是否跳核准卡取決於設定＞權限的「本地核准」（預設關）；未安裝 agent-tools 時 agent 不能建排程/查記憶；每句出錯先跑 `meowse uninstall-extension` 驗證）");
     let port = cfg.port;
     println!(
         "埠 {}：{}",

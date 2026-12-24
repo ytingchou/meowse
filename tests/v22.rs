@@ -197,12 +197,12 @@ fn v22_frontend_gates_and_continuity_hooks() {
         "manualModelMode", "databases", "進階功能",
         "今天要做什麼", "data-today-chip", "renderChipBar",
         "data-act=\"todo\"", "data-act=\"space\"", "data-act=\"schedule\"",
-        "我幫你修", "resumeHtml", "你上次做到這裡",
+        "幫我檢查", "resumeHtml", "你上次做到這裡",
         "chat=*", "clientMsgId", "meowse-pending-send",
         "saveChatUi", "restoreChatUi", "firstUnreadId", "以下為未讀",
         "renderQueue", "user-message", "streamText",
     ] {
         assert!(html.contains(needle), "index.html 缺 {}", needle);
     }
-    assert_eq!(meowse::app::VERSION, "0.22.0");
+    assert_eq!(meowse::app::VERSION, "0.22.2");
 }

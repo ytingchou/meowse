@@ -123,7 +123,7 @@ fn proactive_and_memory_hints() {
     assert!(h.contains("曾在 Meowse 未執行期間錯過"), "缺錯過排程提示");
     assert!(h.contains("電腦關機期間排程不會執行"), "未誠實標示本地限制");
     // 記憶搜尋：命中數/耗時/無命中建議/錯誤重試
-    assert!(h.contains("本地 TF-IDF 排序"), "記憶搜尋缺命中提示");
+    assert!(h.contains("依相關程度排序"), "記憶搜尋缺命中提示");
     assert!(h.contains("查不到就是記憶裡沒有，不會捏造"), "無命中缺誠實提示");
     assert!(h.contains("bindRetry(box,runMemSearch)"), "記憶搜尋失敗無重試");
     // 後端錯過通知含排程名稱

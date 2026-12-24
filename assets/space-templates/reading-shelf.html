@@ -164,7 +164,7 @@ dialog::backdrop{background:rgba(55,38,18,.45);backdrop-filter:blur(3px)}
 
 <dialog id="settingsDialog">
   <form method="dialog" class="dlg" id="settingsForm">
-    <h2>自訂這個 Space</h2>
+    <h2>自訂這個頁面</h2>
     <p class="hint">標題、副標題與主色會存起來，也可以請 Meowse 幫你改。</p>
     <div class="form">
       <label>標題<input id="sTitle" maxlength="60"></label>
@@ -187,8 +187,8 @@ dialog::backdrop{background:rgba(55,38,18,.45);backdrop-filter:blur(3px)}
 const $=s=>document.querySelector(s);
 const pending=new Map();let seq=0,mode="local",items=[],configItem=null;
 let config={title:"閱讀書架",subtitle:"想讀的、正在讀的、讀完的，都在這面牆上。",accent:"#b45309"};
-window.addEventListener("message",e=>{const d=e.data;if(!d||d.meowse!=="space-action-result")return;const p=pending.get(d.id);if(!p)return;pending.delete(d.id);clearTimeout(p.timer);if(d.ok)p.resolve(d.result);else p.reject(new Error(d.error||"Space bridge 回傳錯誤"));});
-function bridge(action,params){return new Promise((resolve,reject)=>{const id="rs-"+(++seq)+"-"+Date.now();const wait=window.parent===window?400:2500;const timer=setTimeout(()=>{pending.delete(id);reject(new Error("bridge 逾時"));},wait);pending.set(id,{resolve,reject,timer});try{window.parent.postMessage({meowse:"space-action",id,action,params:params||{}},"*");}catch(err){clearTimeout(timer);pending.delete(id);reject(err);}});}
+window.addEventListener("message",e=>{const d=e.data;if(!d||d.meowse!=="space-action-result")return;const p=pending.get(d.id);if(!p)return;pending.delete(d.id);clearTimeout(p.timer);if(d.ok)p.resolve(d.result);else p.reject(new Error(d.error||"儲存沒成功，請再試一次；一直失敗的話，重新整理頁面"));});
+function bridge(action,params){return new Promise((resolve,reject)=>{const id="rs-"+(++seq)+"-"+Date.now();const wait=window.parent===window?400:2500;const timer=setTimeout(()=>{pending.delete(id);reject(new Error("儲存沒成功，請再試一次"));},wait);pending.set(id,{resolve,reject,timer});try{window.parent.postMessage({meowse:"space-action",id,action,params:params||{}},"*");}catch(err){clearTimeout(timer);pending.delete(id);reject(err);}});}
 const LS_KEY=location.pathname;
 function readLocal(){try{const raw=localStorage.getItem(LS_KEY);return raw?JSON.parse(raw):null;}catch(e){return null;}}
 function writeLocal(patch){try{const cur=readLocal()||{};localStorage.setItem(LS_KEY,JSON.stringify(Object.assign(cur,patch)));}catch(e){if(mode==="local")showError("本機儲存失敗："+e.message);}}
@@ -216,7 +216,7 @@ async function loadStore(seedFn){
   const hasData=items.some(x=>x.kind!=="config");
   const seededBefore=(local&&local.seeded)||(configItem&&parseData(configItem).seeded);
   if(!hasData&&!seededBefore){for(const s of seedFn()){try{await storeAdd(s);}catch(e){showError("建立示範資料失敗："+e.message);break;}}writeLocal({seeded:1,config});if(mode==="local")persistLocal();else if(!configItem){try{configItem=await storeAdd({kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data:JSON.stringify(Object.assign({},config,{seeded:1}))});}catch(e){}}}
-  $("#modeHint").textContent=mode==="bridge"?"資料存在 Meowse Space，可以請 Meowse 幫你把想讀的書放上書架。":"目前以本機模式運作（離線可用），資料存在這台裝置的瀏覽器。";
+  $("#modeHint").textContent=mode==="bridge"?"資料存在 Meowse 裡，可以請 Meowse 幫你整理，可以請 Meowse 幫你把想讀的書放上書架。":"目前以本機模式運作（離線可用），資料存在這台裝置的瀏覽器。";
 }
 /* ---------- Demo data ---------- */
 const COVER_COLORS=["#7c3aed","#0f766e","#b45309","#be185d","#1d4ed8","#15803d","#334155","#c2410c"];

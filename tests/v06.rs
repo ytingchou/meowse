@@ -290,7 +290,7 @@ fn v06_patrol_change_detection_ideas_and_failure_retry() {
         .find(|i| i["title"].as_str().unwrap_or("").contains("必失敗排程"))
         .expect("失敗應 fallback Inbox（target chat 不存在）");
     assert!(fail_item["title"].as_str().unwrap().contains("執行失敗"), "誠實文案");
-    assert!(fail_item["body"].as_str().unwrap().contains("執行失敗"));
+    assert!(fail_item["body"].as_str().unwrap().contains("沒跑完"));
 
     // 每日萃取（fake-pi）：事實寫入 + 去重
     let (_, chat) = http_req(port, "POST", "/api/chats", auth(), Some(json!({"title": "萃取來源"})));
