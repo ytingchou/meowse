@@ -96,6 +96,16 @@ button[data-busy="1"]{opacity:.55;pointer-events:none}
 .doctor-row .k{flex:0 0 128px;color:var(--muted)}
 .doctor-row .v{flex:1;min-width:0;overflow-wrap:anywhere}
 .skel{height:16px;border-radius:8px;background:linear-gradient(90deg,var(--muted-bg),var(--hover),var(--muted-bg));margin:10px 0;animation:pulse 1.4s infinite}
+/* v0.22.4 連線新手引導 */
+.net-guide h4{margin:0 0 8px!important;font-size:15.5px!important}
+.net-steps{display:flex;flex-direction:column;gap:10px;margin:10px 0}
+.net-step{display:flex;gap:10px;align-items:flex-start}
+.net-step .n{flex:0 0 26px;width:26px;height:26px;border-radius:50%;background:var(--accent-soft);color:var(--accent-text);font-weight:700;display:flex;align-items:center;justify-content:center;font-size:13.5px}
+.net-step .grow{min-width:0}.net-step p{margin:2px 0 0}
+.net-mock{border:1px dashed var(--border);border-radius:14px;padding:12px 14px;margin:10px 0;background:var(--muted-bg)}
+.net-mock .bubble{background:var(--surface);border:1px solid var(--border);border-radius:16px;border-bottom-left-radius:6px;padding:9px 13px;max-width:92%}
+.net-check{margin:8px 0;padding-left:20px}.net-check li{margin:6px 0}
+.net-ex{display:block;width:100%;text-align:left;margin:6px 0}
 @keyframes pulse{50%{opacity:.5}}
 /* ---- chat column ---- */
 #chatHeader{padding:14px 16px 6px;text-align:center;position:relative}
@@ -1033,6 +1043,9 @@ function doctorHtml(d){
     sq.available===false?["不可用","bad"]:["正常","ok"]);
   add("資料存放位置",(d.home||"")+(d.homeExists===false?"（不存在）":""),
     d.homeExists===false?["異常","bad"]:null);
+  const bd=d.bind||{};
+  if(bd.addr)add("主 server 綁定",bd.addr+":"+(bd.port||"")+(bd.lanReachable?"（區網可達，靠隨機 token 保護）":"（只限本機）"),
+    bd.valid===false?["不合法","bad"]:bd.lanReachable?["區網可達","warn"]:["只限本機","ok"]);
   add("待處理","待核准 "+(d.pendingApprovals||0)+" 件 · 未讀通知 "+(d.unreadInbox||0)+" 則");
   const bad=rows.some(r=>r.includes('pill bad')),warn=rows.some(r=>r.includes('pill warn'));
   return `<div class="card" style="margin:6px 0">
@@ -1355,7 +1368,7 @@ function cardHtml(c){
         <div class="row"><strong class="grow">🙋 分享給 ${esc(c.ownerName||"對方")} 的助理前先確認</strong></div>
         <div class="body" style="margin-top:6px">${esc(c.text||"")}</div>
         <div class="row" style="margin-top:10px">
-        <button class="btn primary" data-netsend='${esc(JSON.stringify({connectionId:c.connectionId,kind:c.kind,text:c.text}))}'>確認傳送</button>
+        <button class="btn primary" data-netsend='${esc(JSON.stringify({connectionId:c.connectionId,kind:c.kind,text:c.text,clientMsgId:c.clientMsgId||""}))}'>確認傳送</button>
         <button class="btn" data-netcancel>取消</button></div>
       </div>`;
   if(c.type==="schedule")return `<div class="card" style="margin:8px 0">
@@ -2008,6 +2021,9 @@ function paintStream(){
   streamRaf=requestAnimationFrame(()=>{streamRaf=0;paintStreamNow()});
 }
 function paintStreamNow(){
+  /* done/error/停止已先處理完（running=false）時，pending rAF 不可
+     把「···處理中」泡泡畫回來（狀態列閒置、對話內殘留處理中） */
+  if(!state.running)return;
   let el=$("#streamMsg");
   if(!el){$("#msgWrap").insertAdjacentHTML("beforeend",
     `<div class="msg assistant" id="streamMsg">${avatarHtml("sm","working")}
@@ -2016,7 +2032,10 @@ function paintStreamNow(){
     '<span class="activity"><span class="typing"><i></i><i></i><i></i></span>處理中…</span>';
   maybeScrollBottom();
 }
-function clearStreamBubble(){const el=$("#streamMsg");if(el)el.remove();state.streamText=""}
+function clearStreamBubble(){
+  /* 取消尚未觸發的 rAF，否則它會在清除後重建處理中泡泡 */
+  if(streamRaf){cancelAnimationFrame(streamRaf);streamRaf=0}
+  const el=$("#streamMsg");if(el)el.remove();state.streamText=""}
 let runTimer=0;
 function fmtElapsed(ms){const sec=Math.floor(ms/1000);return sec<60?sec+" 秒":Math.floor(sec/60)+" 分 "+(sec%60)+" 秒"}
 function renderRunBar(){
@@ -4548,7 +4567,7 @@ async function setShare(body,seq){
     if(!await confirmDialog("傳送連接器分享包？",
       `把「${b.dataset.connSend}」的定義（不含認證）傳給對方助理；對方需預覽確認並填自己的認證才會匯入。`,"傳送"))return;
     const r=await post("/api/v20/connector/export",{name:b.dataset.connSend});
-    await post("/api/v20/share/network",{connectionId:target,package:r.package,
+    await post("/api/v20/share/network",{connectionId:target,package:r.package,approved:true,
       label:`連接器「${b.dataset.connSend}」分享包`});
     toast("已傳送給對方助理");
   })().catch(e=>result("#shareConnResult",errHtml(e)))));
@@ -4788,9 +4807,15 @@ async function setGeneral(body,seq){
     </details>`:""}
     <details class="card set-group"><summary>${t("lan")}</summary>
     <div class="card">
+      <div class="set-row"><span class="grow"><label for="bindAddr">主 server 綁定位址</label><br>
+        <span class="muted small">預設 0.0.0.0：同一區網的裝置連得到主埠，所有 API 需隨機 token（HTTP 明文，帶 token 的網址等同鑰匙、不要分享或轉發到外網）。改 127.0.0.1 = 只限本機。變更後重啟 Meowse 生效（也可用 --bind / MEOWSE_BIND 覆寫）。</span></span>
+        <select id="bindAddr">
+          <option value="0.0.0.0" ${cfg.bindAddr!=="127.0.0.1"?"selected":""}>0.0.0.0（區網可達）</option>
+          <option value="127.0.0.1" ${cfg.bindAddr==="127.0.0.1"?"selected":""}>127.0.0.1（只限本機）</option>
+        </select></div>
       <p class="small" style="color:var(--danger)">${esc(lan.warning||"")}</p>
-      <div class="set-row"><span class="grow"><label>開啟區網存取</label><br>
-        <span class="muted small">預設關。開啟後，同一網路的手機可以連入:${lan.port||7789}，手機同網路可用裝置 token 連入</span></span>
+      <div class="set-row"><span class="grow"><label>開啟區網存取（獨立 TLS listener）</label><br>
+        <span class="muted small">與上方主 server 綁定分開，預設關。開啟後另開 :${lan.port||7789}，手機同網路可用裝置 token 以 HTTPS 連入（加密＋可撤銷 token）</span></span>
         <label class="switch"><input type="checkbox" id="lanEnabled" ${lan.enabled?"checked":""}><i></i></label></div>
       <div class="field"><label>區網埠</label><input id="lanPort" type="number" value="${lan.port||7789}"></div>
       <div class="set-row"><span class="grow"><label>HTTPS（自簽憑證）</label><br>
@@ -4970,6 +4995,14 @@ async function setGeneral(body,seq){
   if(ntfyTest)ntfyTest.onclick=async()=>{
     try{const r=await post("/api/v11/ntfy/test",{});toast(r.message||"測試通知已送出")}
     catch(e){toast("ntfy 測試失敗："+e.message,"error")}};
+  const bindEl=$("#bindAddr");
+  if(bindEl)bindEl.onchange=async()=>{try{
+      await put("/api/config",{bindAddr:bindEl.value});
+      state.config.bindAddr=bindEl.value;
+      toast(bindEl.value==="127.0.0.1"
+        ?"已改為只綁 127.0.0.1，重啟 Meowse 後區網連不到"
+        :"已改為綁 0.0.0.0（區網可達、token 保護），重啟 Meowse 生效");
+    }catch(e){toast(e.message,"error");guard(renderSetPane())}};
   const lanSave=$("#lanSave");
   if(lanSave)lanSave.onclick=async()=>{
     const enabling=$("#lanEnabled").checked;
@@ -5320,29 +5353,54 @@ async function setNetwork(body,seq){
   const net=await get("/api/network");
   if(seq!==undefined&&seq!==state.setSeq)return;
   const ruleLabel={ask:"先問我（預設）",coordination:"只協調事項可直接傳",work:"工作進度可分享"};
+  const conns=net.connections||[];
+  const firstPeer=conns.find(c=>!c.blocked)||conns[0];
+  const peerName=firstPeer?(firstPeer.ownerName||"對方"):"某某";
+  const examples=[
+    `問一下${peerName}的助理：明天下午三點開會可以嗎？`,
+    `請${peerName}的助理確認上次會議的結論，整理給我`,
+    `跟${peerName}的助理協調：週報改到週五交，可以嗎？`];
   body.innerHTML=`
     <h3>助理連線</h3>
     <p class="muted">${esc(net.note||"")}</p>
-    <div class="card">
+    <div class="card net-guide" id="netGuide">
+      <h4>連線是什麼？</h4>
+      <p style="margin:0">把你的助理和同事的助理連起來，之後協調事情不用你自己傳話：在對話裡交代一句，你的助理就會去問對方的助理。分享任何東西出去之前，預設會先跳確認卡問你，你按了才會送。</p>
+      <div class="net-steps">
+        <div class="net-step"><span class="n">1</span><div class="grow">
+          <strong>先確認兩台電腦連得到彼此</strong>
+          <p class="muted small">同一個公司區網或 VPN 就可以，不用經過雲端。兩邊的 Meowse 都要開著。</p></div></div>
+        <div class="net-step"><span class="n">2</span><div class="grow">
+          <strong>一方產生邀請碼</strong>
+          <p class="muted small">在下面填好你的名字和這台電腦的區網位址，按「建立邀請碼」，把邀請碼用你平常聯絡的方式傳給對方（24 小時內有效，只能用一次）。</p>
+          <div class="row" style="margin-top:6px"><button class="btn" data-netgoto="netInviteCard">去產生邀請碼</button></div></div></div>
+        <div class="net-step"><span class="n">3</span><div class="grow">
+          <strong>對方貼上邀請碼接受</strong>
+          <p class="muted small">對方在自己的「設定＞連線」貼上邀請碼、按「接受並連線」，兩邊就連好了。收到對方給的邀請碼時，你也是貼在下面接受。</p>
+          <div class="row" style="margin-top:6px"><button class="btn" data-netgoto="netAcceptCard">去貼上邀請碼</button></div></div></div>
+      </div>
+    </div>
+    <div class="card" id="netInviteCard">
       <div class="row">${avatarHtml("sm","idle")}<span class="grow"><strong>${esc(net.assistantName||"喵斯")}</strong>
       <span class="muted small">你的助理</span></span></div>
       <div class="field"><label>你的名字（對方看到的）</label>
         <input id="netOwner" value="${esc(net.ownerName||"")}" placeholder="例如：Yuting"></div>
-      <div class="field"><label>你的可達位址（同區網/VPN，含埠）</label>
+      <div class="field"><label>這台電腦的區網位址（對方連你用的）</label>
         <input id="netEndpoint" value="${esc(net.endpoint||"")}" placeholder="http://192.168.1.10:7789">
-        <span class="muted small">需先在「一般＞區網存取」開啟區網模式，對方才連得到；或填反向代理位址。</span></div>
+        <span class="muted small">填這台電腦在區網的位址和埠，不要填 127.0.0.1（那只有你自己連得到）。Meowse 預設已開放區網連入；若你曾在「設定＞一般」改成只限本機，要改回區網可達並重新啟動。</span></div>
       <div class="row"><button class="btn" id="netSaveId">儲存身分</button>
       <button class="btn primary" id="netInvite">建立邀請碼</button></div>
       <div id="netInviteOut" style="margin-top:8px"></div>
     </div>
-    <div class="card">
+    <div class="card" id="netAcceptCard">
       <strong>接受邀請</strong>
+      <p class="muted small" style="margin:4px 0 0">對方給你邀請碼時貼在這裡；接受前先確認上面你的名字和區網位址填對了，對方之後就是用那個位址找你。</p>
       <div class="field"><label>貼上對方給的邀請碼</label>
         <textarea id="netAcceptText" rows="3" placeholder="meowse-invite:…"></textarea></div>
       <button class="btn primary" id="netAccept">接受並連線</button>
     </div>
-    <h4>已連線（${(net.connections||[]).length}）</h4>
-    ${(net.connections||[]).length?net.connections.map(c=>`
+    <h4>已連線（${conns.length}）</h4>
+    ${conns.length?conns.map(c=>`
     <div class="card" data-conn="${esc(c.id)}">
       <div class="row"><strong class="grow">${esc(c.assistantName||"助理")}（${esc(c.ownerName||"對方")} 的助理）</strong>
       ${c.blocked?'<span class="pill bad">已封鎖</span>':'<span class="pill ok">已連線</span>'}</div>
@@ -5351,12 +5409,56 @@ async function setNetwork(body,seq){
         <select data-netrule="${esc(c.id)}">${Object.entries(ruleLabel).map(([v,l])=>
           `<option value="${v}" ${c.rule===v?"selected":""}>${l}</option>`).join("")}</select></div>
       <div class="row" style="margin-top:6px">
-        <input class="grow" data-netmsg="${esc(c.id)}" placeholder="傳訊息給對方助理…">
+        <input class="grow" data-netmsg="${esc(c.id)}" placeholder="直接傳訊息給對方助理…">
         <button class="btn" data-netsendbtn="${esc(c.id)}">傳送</button></div>
       <div class="row" style="margin-top:8px">
         <button class="btn" data-netblock="${esc(c.id)}">${c.blocked?"解除封鎖":"封鎖"}</button>
         <button class="btn danger" data-netdisconnect="${esc(c.id)}">解除連線</button></div>
-    </div>`).join(""):emptyState("還沒有連線","建立邀請碼給對方，或貼上對方的邀請碼。")}`;
+    </div>`).join(""):emptyState("還沒有連線","照上面三步驟：產生邀請碼給對方，或貼上對方給的邀請碼。連上後這裡會出現對方助理。")}
+    <div class="card net-guide" id="netHowTo">
+      <h4>連上之後，怎麼互動？</h4>
+      <p style="margin:0 0 6px"><strong>方法一：在對話裡交代（最常用）</strong><br>
+      <span class="muted small">直接跟你的助理說要問什麼。送出前會先跳確認卡，給你看要分享的內容，你按「確認傳送」才會送；按取消就不送。</span></p>
+      ${examples.map((ex,i)=>`<button class="chip net-ex" data-netexample="${i}">「${esc(ex)}」</button>`).join("")}
+      <p class="muted small" style="margin:2px 0 10px">點一句會帶到對話輸入框，不會自動送出，你改好再按送出。${firstPeer?"":"（還沒連線時先用「某某」示意，連上後會換成對方的名字。）"}</p>
+      <p style="margin:0 0 6px"><strong>方法二：在這裡直接傳訊</strong><br>
+      <span class="muted small">上面每位已連線助理都有輸入框，寫好按「傳送」。分享規則是「先問我」時，會再跳一次確認。</span></p>
+      <p style="margin:0"><strong>分享檔案與範本</strong><br>
+      <span class="muted small">Space、連接器等分享包在「設定＞分享與範本」傳給對方助理；對方不會直接安裝，會先預覽、確認後才匯入。</span></p>
+      <div class="row" style="margin-top:8px"><button class="btn" onclick="openSettings('share')">去分享與範本</button></div>
+    </div>
+    <div class="card net-guide" id="netIncoming">
+      <h4>對方傳來時，會長什麼樣？</h4>
+      <p class="muted small" style="margin:0">訊息會進到一個專屬對話（標題像「喵斯（${esc(peerName)} 的助理）」），收件匣也會有一則通知，不會混進你平常的對話。示意：</p>
+      <div class="net-mock" aria-label="對方訊息示意">
+        <div class="muted small" style="margin-bottom:6px">收件匣通知：${esc(peerName)} 的助理傳來提問</div>
+        <div class="bubble">【${esc(peerName)} 的助理・提問】明天下午三點開會可以嗎？我們這邊可以配合。</div>
+      </div>
+      <p class="muted small" style="margin:0">要回覆就在對話裡交代你的助理，或在上面直接傳訊給對方助理。對方傳來的待辦在「先問我」規則下不會自動建立，要你決定；分享包也只會進待匯入區等你預覽。</p>
+    </div>
+    <div class="card net-guide" id="netTrouble">
+      <h4>連不上？照這張清單檢查</h4>
+      <ul class="net-check">
+        <li><strong>同一個網路嗎？</strong>兩台電腦要在同一個區網或 VPN；在家連公司電腦要先連 VPN。</li>
+        <li><strong>對方開機中嗎？</strong>對方電腦要開著、Meowse 要執行中；對方關機或休眠時訊息送不到，也不會排隊補送，開機後再傳一次就好。</li>
+        <li><strong>區網連入開著嗎？</strong>「設定＞一般」的綁定位址要是 0.0.0.0（區網可達，預設值）；若改過，改回後要重新啟動 Meowse。</li>
+        <li><strong>防火牆有擋嗎？</strong>Windows 第一次啟動若跳防火牆詢問，要允許 Meowse 在私人/公司網路通訊；被擋的話到防火牆設定把 Meowse 放行。</li>
+        <li><strong>位址填對嗎？</strong>邀請碼裡的位址要是對方連得到的區網位址（例如 http://192.168.1.10:7789），不能是 127.0.0.1。電腦換了網路、位址變了，重新產生邀請碼再連一次最穩。</li>
+        <li><strong>邀請碼還有效嗎？</strong>邀請碼 24 小時內有效、只能用一次；過期或用過就重新產生一組。</li>
+        <li><strong>重新連線卡住？</strong>同一位對方重新互加前，先在這裡「解除連線」刪掉舊的，雙方都刪乾淨再重新邀請。</li>
+      </ul>
+      <div class="row"><button class="btn" onclick="openSettings('general')">去檢查區網設定</button></div>
+    </div>`;
+  $$("#setBody [data-netgoto]").forEach(b=>b.onclick=()=>{
+    const el=document.getElementById(b.dataset.netgoto);
+    if(el){el.scrollIntoView({behavior:"smooth",block:"start"});
+      const f=el.querySelector("input,textarea");if(f)setTimeout(()=>f.focus(),350)}});
+  $$("#setBody [data-netexample]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const text=examples[+b.dataset.netexample];if(!text)return;
+    closeSettings();switchView("chat");await ensureChat();
+    input.value=input.value.trim()?input.value.replace(/\s+$/,"")+"\n"+text:text;
+    autoGrow();scheduleDraftSave();renderChipBar();input.focus();
+    toast("已帶入對話輸入框，檢查後再按送出（不會自動送）")})()));
   $("#netSaveId").onclick=()=>guard((async()=>{
     await post("/api/network/identity",{ownerName:$("#netOwner").value,endpoint:$("#netEndpoint").value});
     toast("已儲存")})());
@@ -5375,13 +5477,19 @@ async function setNetwork(body,seq){
   $$("#setBody [data-netsendbtn]").forEach(b=>b.onclick=()=>guard((async()=>{
     const input=document.querySelector(`[data-netmsg="${b.dataset.netsendbtn}"]`);
     const text=input.value.trim();if(!text)return toast("先輸入訊息","error");
-    try{await post("/api/network/send",{connectionId:b.dataset.netsendbtn,kind:"message",text});
-      input.value="";toast("已送到對方助理")}
+    /* v0.22.4 冪等鍵：同一則重按/重試沿用同一個 id，對方不會收到兩次 */
+    if(input.dataset.pendingText!==text||!input.dataset.pendingId){
+      input.dataset.pendingText=text;
+      input.dataset.pendingId="netmsg-"+Date.now().toString(36)+Math.random().toString(36).slice(2,10)}
+    const clientMsgId=input.dataset.pendingId;
+    const done=()=>{input.value="";delete input.dataset.pendingText;delete input.dataset.pendingId;
+      toast("已送到對方助理")};
+    try{await post("/api/network/send",{connectionId:b.dataset.netsendbtn,kind:"message",text,clientMsgId});done()}
     catch(e){
       if(String(e.message).includes("先問我")){
         if(await confirmDialog("確認分享？","分享規則為先問我。確認把這段文字傳給對方助理？\n\n"+text,"確認傳送")){
-          await post("/api/network/send",{connectionId:b.dataset.netsendbtn,kind:"message",text,approved:true});
-          input.value="";toast("已送到對方助理")}
+          await post("/api/network/send",{connectionId:b.dataset.netsendbtn,kind:"message",text,clientMsgId,approved:true});
+          done()}
       }else throw e}})()));
   $$("#setBody [data-netblock]").forEach(b=>b.onclick=()=>guard((async()=>{
     const c=net.connections.find(x=>x.id===b.dataset.netblock);

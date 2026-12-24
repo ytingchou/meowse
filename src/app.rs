@@ -4073,20 +4073,35 @@ impl App {
         mac.iter().map(|b| format!("{:02x}", b)).collect()
     }
 
-    fn network_send(&self, conn_id: &str, kind: &str, text: &str) -> Result<Value, String> {
+    /// v0.22.4：client_msg_id 為冪等鍵（重送同一則不重複進對方對話）；
+    /// payload 附目前名字與可達位址，讓對方改名/換位址後自動跟上
+    /// （位址更新在接收端以來源 IP 驗證，見 network_message）。
+    fn network_send(&self, conn_id: &str, kind: &str, text: &str,
+                    client_msg_id: &str) -> Result<Value, String> {
         let conn = {
             let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
             store.db.connections.iter().find(|c| c["id"].as_str() == Some(conn_id)).cloned()
                 .ok_or("找不到連線")?
         };
         if conn["blocked"].as_bool() == Some(true) { return Err("此連線已封鎖".into()); }
-        let (peer_id, _o, _a) = self.network_identity();
+        let (peer_id, owner, assistant) = self.network_identity();
+        let my_endpoint = {
+            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            store.db.config.network_endpoint.clone()
+        };
         let ts = util::now_ms();
         let nonce = crate::v11::random_hex(8)?;
         let signing_value = self.network_secret_for(&conn)?;
         let sig = Self::network_sign(&signing_value, &peer_id, kind, ts, &nonce, text);
+        let msg_id = if client_msg_id.trim().is_empty() {
+            util::new_id("netmsg")
+        } else {
+            client_msg_id.trim().chars().take(80).collect()
+        };
         let payload = json!({"fromPeerId": peer_id, "kind": kind, "text": text,
-                             "ts": ts, "nonce": nonce, "sig": sig});
+                             "ts": ts, "nonce": nonce, "sig": sig, "msgId": msg_id,
+                             "ownerName": owner, "assistantName": assistant,
+                             "endpoint": my_endpoint});
         let endpoint = conn["endpoint"].as_str().unwrap_or("").trim_end_matches('/');
         let (status, _h, body) = crate::v12::http_request_raw("POST",
             &format!("{}/api/network/message", endpoint),
@@ -4102,11 +4117,14 @@ impl App {
             c["lastSeenAt"] = json!(ts);
         }
         store.save();
-        Ok(json!({"ok": true, "message": "已送到對方助理"}))
+        Ok(json!({"ok": true, "duplicate": resp["duplicate"].as_bool().unwrap_or(false),
+                  "message": if resp["duplicate"].as_bool() == Some(true) {
+                      "對方已收到過這則（重送去重，未重複顯示）"
+                  } else { "已送到對方助理" }}))
     }
 
     /// 對方助理打來的訊息（免 token，靠 HMAC 簽章＋連線狀態驗證）
-    fn network_message(&self, body: &Value) -> Response {
+    fn network_message(&self, body: &Value, peer_ip: &str) -> Response {
         let from = body["fromPeerId"].as_str().unwrap_or("");
         let text = body["text"].as_str().unwrap_or("");
         let kind = body["kind"].as_str().unwrap_or("message");
@@ -4149,6 +4167,9 @@ impl App {
         if nonce.is_empty() || nonce.len() > 64 {
             return Response::json(400, &json!({"ok": false, "error": "nonce 不合法"}));
         }
+        // v0.22.4 冪等去重：同 msgId 重送（回應遺失後重試）不重複進對話/
+        // 收件匣/待匯入區，回 duplicate 讓送出端知道已收到。
+        let msg_id = body["msgId"].as_str().unwrap_or("").trim().to_string();
         {
             let conn_mut = store.db.connections.iter_mut()
                 .find(|c| c["peerId"].as_str() == Some(from)).unwrap();
@@ -4159,11 +4180,23 @@ impl App {
                 return Response::json(403, &json!({"ok": false,
                     "error": "nonce 已使用（疑似重放），已拒絕"}));
             }
+            let mut seen_ids: Vec<String> = conn_mut["recentMsgIds"].as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            if !msg_id.is_empty() && msg_id.len() <= 80 && seen_ids.contains(&msg_id) {
+                used.push(json!({"nonce": nonce, "ts": now}));
+                conn_mut["usedNonces"] = json!(used);
+                store.save();
+                return Response::json(200, &json!({"ok": true, "duplicate": true,
+                    "note": "已收到過這則，未重複顯示"}));
+            }
             let mut recent: Vec<i64> = conn_mut["recentMsgTs"].as_array()
                 .map(|a| a.iter().filter_map(|x| x.as_i64())
                     .filter(|t| *t > now - 60_000).collect())
                 .unwrap_or_default();
-            if recent.len() >= 20 {
+            // v0.22.4：20/分太低，正常連續協調/分享會被擋；已驗證的
+            // 連線 peer 放寬到 60/分，仍防失控灌爆。
+            if recent.len() >= 60 {
                 return Response::json(429, &json!({"ok": false,
                     "error": "訊息太頻繁，請稍後再試"}));
             }
@@ -4171,14 +4204,57 @@ impl App {
             recent.push(now);
             conn_mut["usedNonces"] = json!(used);
             conn_mut["recentMsgTs"] = json!(recent);
+            if !msg_id.is_empty() && msg_id.len() <= 80 {
+                seen_ids.push(msg_id);
+                if seen_ids.len() > 200 {
+                    seen_ids.drain(..seen_ids.len() - 200);
+                }
+                conn_mut["recentMsgIds"] = json!(seen_ids);
+            }
+            // v0.22.4 改名/換位址跟上：名字只影響顯示，簽章已驗證送出者
+            // 身分；位址只接受 host 與來源 IP 相同者，避免被導向第三方。
+            for (field, key) in [("ownerName", "ownerName"), ("assistantName", "assistantName")] {
+                if let Some(v) = body[field].as_str() {
+                    let v = v.trim();
+                    if !v.is_empty() && v.chars().count() <= 80 {
+                        conn_mut[key] = json!(v);
+                    }
+                }
+            }
+            if let Some(ep) = body["endpoint"].as_str() {
+                let ep = ep.trim().trim_end_matches('/');
+                let host = ep.split("://").nth(1).unwrap_or("")
+                    .split('/').next().unwrap_or("");
+                let host = if let Some(rest) = host.strip_prefix('[') {
+                    rest.split(']').next().unwrap_or("")
+                } else {
+                    host.split(':').next().unwrap_or("")
+                };
+                if (ep.starts_with("http://") || ep.starts_with("https://"))
+                    && ep.len() <= 300 && !ep.contains('@') && host == peer_ip {
+                    conn_mut["endpoint"] = json!(ep);
+                }
+            }
+            conn_mut["lastSeenAt"] = json!(now);
         }
-        let owner = conn["ownerName"].as_str().unwrap_or("對方").to_string();
-        let assistant = conn["assistantName"].as_str().unwrap_or("助理").to_string();
-        let rule = conn["rule"].as_str().unwrap_or("ask").to_string();
+        let (owner, assistant, rule) = {
+            let c = store.db.connections.iter()
+                .find(|c| c["peerId"].as_str() == Some(from)).unwrap();
+            (c["ownerName"].as_str().unwrap_or("對方").to_string(),
+             c["assistantName"].as_str().unwrap_or("助理").to_string(),
+             c["rule"].as_str().unwrap_or("ask").to_string())
+        };
         // 找/建與對方助理的對話，訊息標示來源
         let chat_id = {
             let existing = conn["chatId"].as_str().unwrap_or("").to_string();
             if !existing.is_empty() && store.db.chats.iter().any(|c| c.id == existing) {
+                // 改名後專屬對話標題跟上；只改仍是自動標題形狀者，
+                // 使用者自己改過的標題不覆蓋。
+                if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == existing) {
+                    if chat.title.ends_with(" 的助理）") {
+                        chat.title = format!("{}（{} 的助理）", assistant, owner);
+                    }
+                }
                 existing
             } else {
                 let id = util::new_id("chat");
@@ -4316,7 +4392,7 @@ impl App {
         }
         if req.method == "POST" && req.path == "/api/network/message" {
             let body: Value = serde_json::from_slice(&req.body).unwrap_or(json!({}));
-            return self.network_message(&body);
+            return self.network_message(&body, &req.peer);
         }
         // v0.11 PWA 殼公開（無資料；所有 API 仍需 token）：
         // service worker 快取殼、manifest/icon 供加到主畫面。
@@ -4840,7 +4916,8 @@ impl App {
                     err("分享規則為先問我：請主人確認要分享的內容後再送出")
                 } else {
                     match self.network_send(conn_id, body["kind"].as_str().unwrap_or("message"),
-                                            body["text"].as_str().unwrap_or("")) {
+                                            body["text"].as_str().unwrap_or(""),
+                                            body["clientMsgId"].as_str().unwrap_or("")) {
                         Ok(v) => ok(v), Err(e) => err(&e),
                     }
                 }
@@ -4933,11 +5010,14 @@ impl App {
             }
             ("GET", ["api", "doctor"]) => {
                 // 先取出 store 資料並釋放鎖，避免 routing() 再次 lock 死結
-                let (identity, unread) = {
+                let (identity, unread, bind_addr, bind_port) = {
                     let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     (store.identity_json(),
-                     store.db.inbox.iter().filter(|i| !i.read).count())
+                     store.db.inbox.iter().filter(|i| !i.read).count(),
+                     store.db.config.bind_addr.clone(),
+                     store.db.config.port)
                 };
+                let bind_norm = crate::http::normalize_bind_addr(&bind_addr);
                 let ext = util::user_home().join(".pi/agent/extensions/meowse-approval.ts");
                 ok(json!({
                     "version": VERSION,
@@ -4969,6 +5049,19 @@ impl App {
                     "extensions": crate::v162::extension_doctor_lines(
                         &crate::v162::extension_dir()),
                     "sqlite": crate::v13::doctor_json(&self.home),
+                    "bind": {
+                        "addr": bind_norm.clone().unwrap_or_else(|| bind_addr.clone()),
+                        "port": bind_port,
+                        "lanReachable": bind_norm.as_deref() == Some(crate::http::DEFAULT_BIND_ADDR),
+                        "valid": bind_norm.is_some(),
+                        "warning": if bind_norm.as_deref() == Some(crate::http::DEFAULT_BIND_ADDR) {
+                            "主 server 綁 0.0.0.0，區網可達，靠隨機 token 保護（HTTP 明文）；勿分享帶 token 的網址、勿轉發到外網。改回只限本機：設定 bindAddr=127.0.0.1 後重啟。"
+                        } else if bind_norm.is_some() {
+                            "主 server 只綁 127.0.0.1，區網連不到。"
+                        } else {
+                            "bindAddr 不合法，下次啟動會拒絕；請改為 0.0.0.0 或 127.0.0.1。"
+                        },
+                    },
                 }))
             }
             ("POST", ["api", "feed", "generate"]) => {
@@ -5927,6 +6020,7 @@ impl App {
                     "knownZones": crate::v11::known_zones(),
                     "timezoneNow": crate::v11::zone_time_json(util::now_ms(), &[cfg.timezone_name.as_str()]),
                     "piPath": cfg.pi_path, "onboarded": cfg.onboarded, "port": cfg.port,
+                    "bindAddr": cfg.bind_addr,
                     "assistantName": cfg.assistant_name, "assistantEmoji": cfg.assistant_emoji, "avatar": cfg.avatar,
                     "personality": cfg.personality, "theme": cfg.theme,
                     "feedPrompt": cfg.feed_prompt, "accent": cfg.accent, "language": cfg.language,
@@ -5941,6 +6035,15 @@ impl App {
                 }))
             }
             ("PUT", ["api", "config"]) | ("POST", ["api", "onboarding"]) => {
+                // 主 server 綁定位址：只允許 0.0.0.0（區網可達，預設）或
+                // 127.0.0.1（只限本機）；不合法整筆拒絕，不靜默忽略，
+                // 免得使用者以為已收回本機、實際仍區網可達。重啟生效。
+                if let Some(v) = body.get("bindAddr") {
+                    match v.as_str().and_then(crate::http::normalize_bind_addr) {
+                        Some(_) => {}
+                        None => return err("綁定位址只允許 0.0.0.0（區網可達）或 127.0.0.1（只限本機）"),
+                    }
+                }
                 if let Err(e) = self.save_browser_permissions(&body) {
                     return err(&e);
                 }
@@ -5960,6 +6063,8 @@ impl App {
                             }
                         }
                         if let Some(v) = body["piPath"].as_str() { cfg.pi_path = v.into(); }
+                        if let Some(v) = body["bindAddr"].as_str()
+                            .and_then(crate::http::normalize_bind_addr) { cfg.bind_addr = v; }
                         if let Some(v) = body["feedPrompt"].as_str() { cfg.feed_prompt = v.into(); }
                         if let Some(v) = body["accent"].as_str() { cfg.accent = v.into(); }
                         if let Some(v) = body["language"].as_str() {
@@ -7613,6 +7718,7 @@ impl App {
                     push_card(&mut store, &chat_id, "分享 Space 給對方助理前先確認",
                         json!({"type": "networkSend", "connectionId": conn_id,
                                "kind": "share-package", "text": text,
+                               "clientMsgId": util::new_id("netmsg"),
                                "ownerName": owner, "label": label}));
                     store.save();
                     drop(store);
@@ -7622,7 +7728,7 @@ impl App {
                     Ok(json!({"ok": true, "pendingApproval": true,
                         "message": "分享規則為先問我：確認卡已顯示，等主人按「確認傳送」；不要假裝已送出"}))
                 } else {
-                    self.share_package_network(conn_id, &package, &label)
+                    self.share_package_network(conn_id, &package, &label, "")
                 }
             }
             // v0.19 Meowse Network agent 工具：分享規則 ask 時出確認卡先問主人
@@ -7649,7 +7755,8 @@ impl App {
                     let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
                     push_card(&mut store, &chat_id, "分享給對方助理前先確認",
                         json!({"type": "networkSend", "connectionId": conn_id, "kind": kind,
-                               "text": text, "ownerName": owner}));
+                               "text": text, "clientMsgId": util::new_id("netmsg"),
+                               "ownerName": owner}));
                     store.save();
                     drop(store);
                     if !chat_id.is_empty() {
@@ -7658,7 +7765,7 @@ impl App {
                     Ok(json!({"ok": true, "pendingApproval": true,
                         "message": "分享規則為先問我：確認卡已顯示，等主人按「確認傳送」；不要假裝已送出"}))
                 } else {
-                    self.network_send(&conn_id, &kind, &text)
+                    self.network_send(&conn_id, &kind, &text, "")
                 }
             }
             "meowse_web_search" | "web_search" => self.web_search_tool(&args, &chat_id, background),
@@ -13641,14 +13748,14 @@ impl App {
             }}))
     }
 
-    fn share_package_network(&self, conn_id: &str, package: &Value, label: &str)
-        -> Result<Value, String> {
+    fn share_package_network(&self, conn_id: &str, package: &Value, label: &str,
+                             client_msg_id: &str) -> Result<Value, String> {
         crate::v20::package_scan_gate(package)?;
         let text = json!({"kind": "meowse-share", "label": label, "package": package}).to_string();
         if text.len() > 600_000 {
             return Err("分享包過大（上限約 600KB），請改用匯出檔案傳送".into());
         }
-        self.network_send(conn_id, "share-package", &text)
+        self.network_send(conn_id, "share-package", &text, client_msg_id)
     }
 
     fn pending_shares(&self) -> Vec<Value> {
@@ -13802,9 +13909,23 @@ impl App {
                 });
                 wrap(self.settings_import(&body["package"], sections.as_deref()))
             }
-            ("POST", ["api", "v20", "share", "network"]) => wrap(
-                self.share_package_network(body["connectionId"].as_str().unwrap_or(""),
-                    &body["package"], body["label"].as_str().unwrap_or("分享包"))),
+            ("POST", ["api", "v20", "share", "network"]) => {
+                // v0.22.4：分享包也受「先問我」規則管（先前此路由繞過，
+                // 只靠 UI 確認框）；UI 確認後帶 approved=true。
+                let conn_id = body["connectionId"].as_str().unwrap_or("");
+                let rule = {
+                    let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                    store.db.connections.iter().find(|c| c["id"].as_str() == Some(conn_id))
+                        .map(|c| c["rule"].as_str().unwrap_or("ask").to_string())
+                };
+                if rule.as_deref() == Some("ask") && body["approved"].as_bool() != Some(true) {
+                    err("分享規則為先問我：請主人確認要分享的內容後再送出")
+                } else {
+                    wrap(self.share_package_network(conn_id, &body["package"],
+                        body["label"].as_str().unwrap_or("分享包"),
+                        body["clientMsgId"].as_str().unwrap_or("")))
+                }
+            }
             ("GET", ["api", "v20", "share", "pending"]) => ok(json!({
                 "ok": true, "pending": self.pending_shares()})),
             ("POST", ["api", "v20", "share", "pending", "get"]) => {

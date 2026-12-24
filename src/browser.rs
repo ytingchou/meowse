@@ -739,7 +739,17 @@ fn kind_of(path: &str) -> String {
 }
 
 fn exe_version(path: &Path) -> String {
-    // Windows 的 chrome.exe --version 可能不輸出到 stdout，拿不到就誠實留空
+    // Windows 的 chrome.exe/msedge.exe 不是主控台程式：--version 不印版本
+    // 就結束，而是把請求轉給已在跑的瀏覽器、開一個新（空白）視窗。
+    // 設定＞一般每次載入都會打 /api/doctor 偵測瀏覽器，舊版因此每點一次
+    // 設定就多開一個 Chrome 視窗。Windows 一律不執行瀏覽器探版本，
+    // 版本誠實留空（UI 只顯示 kind，不假裝知道版本）。
+    #[cfg(windows)]
+    {
+        let _ = path;
+        return String::new();
+    }
+    #[cfg(not(windows))]
     match Command::new(path).arg("--version").output() {
         Ok(out) => {
             let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -1258,7 +1268,9 @@ impl BrowserManager {
 
     pub fn doctor_json(&self) -> Value {
         let cfg = load_config(&self.home);
-        let exe = detect_browser(&cfg.browser_path);
+        // 用快取偵測（與 status_json 共用，update_config 會失效）：
+        // 設定＞一般每次渲染都打 /api/doctor，不可每次重新探測/執行瀏覽器。
+        let exe = self.detected();
         let status = self.status_json();
         json!({
             "browserFound": exe.is_some(),

@@ -20,6 +20,10 @@ pub struct Config {
     pub pi_path: String,
     pub onboarded: bool,
     pub port: u16,
+    /// 主 server 綁定位址：預設 "0.0.0.0"（區網可達，靠隨機 token 保護）；
+    /// 改 "127.0.0.1" = 只限本機。舊 data.json 缺欄位時由 Default 補 0.0.0.0。
+    /// 與 v11 區網 listener（lan.enabled/port/useTls，預設關）是兩回事，互不影響。
+    pub bind_addr: String,
     /// v0.2 助理身分與外觀（舊 data.json 缺欄位時由 Default 補齊）
     pub assistant_name: String,
     pub assistant_emoji: String,
@@ -82,6 +86,7 @@ impl Default for Config {
             pi_path: String::new(),
             onboarded: false,
             port: 7788,
+            bind_addr: "0.0.0.0".into(),
             assistant_name: "喵斯".into(),
             assistant_emoji: "🐱".into(),
             avatar: json!({}),

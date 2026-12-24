@@ -310,14 +310,60 @@ pub fn parse_range(header: &str, total: u64) -> Option<(u64, u64)> {
 
 pub type Handler = Arc<dyn Fn(Request) -> Response + Send + Sync>;
 
+/// 主 server 預設綁定位址：所有 IPv4 介面（區網可達，靠隨機 token 保護）。
+pub const DEFAULT_BIND_ADDR: &str = "0.0.0.0";
+/// 只限本機的綁定位址（設定 bindAddr / MEOWSE_BIND / --bind 可改回）。
+pub const LOOPBACK_BIND_ADDR: &str = "127.0.0.1";
+
+/// 正規化綁定位址：只允許 0.0.0.0（區網可達）或 127.0.0.1/localhost
+/// （只限本機）。其餘（特定網卡 IP、IPv6、主機名）一律拒絕，避免使用者
+/// 以為改了某個位址就安全、實際暴露範圍不如預期。
+pub fn normalize_bind_addr(raw: &str) -> Option<String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "0.0.0.0" => Some(DEFAULT_BIND_ADDR.into()),
+        "127.0.0.1" | "localhost" => Some(LOOPBACK_BIND_ADDR.into()),
+        _ => None,
+    }
+}
+
+/// 解析主 server 綁定位址，優先序：--bind > MEOWSE_BIND > 設定 bindAddr。
+/// 回傳 (位址, 來源標籤)。任一來源給了不合法值就 Err（不靜默退回預設，
+/// 免得使用者以為已改回只限本機、實際仍區網可達）。
+pub fn resolve_bind_addr(
+    cli: Option<&str>,
+    env: Option<&str>,
+    config: &str,
+) -> Result<(String, &'static str), String> {
+    for (value, source) in [(cli, "--bind"), (env, "MEOWSE_BIND")] {
+        if let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) {
+            return normalize_bind_addr(v).map(|a| (a, source)).ok_or_else(|| {
+                format!("{} 的綁定位址「{}」不合法：只允許 0.0.0.0（區網可達）或 127.0.0.1（只限本機）", source, v)
+            });
+        }
+    }
+    let cfg = if config.trim().is_empty() { DEFAULT_BIND_ADDR } else { config };
+    normalize_bind_addr(cfg)
+        .map(|a| (a, "設定 bindAddr"))
+        .ok_or_else(|| format!(
+            "設定 bindAddr「{}」不合法：只允許 0.0.0.0（區網可達）或 127.0.0.1（只限本機）；可用 MEOWSE_BIND=127.0.0.1 覆寫後到設定頁修正",
+            config.trim()))
+}
+
 /// 手寫 HTTP server：thread-per-connection（上限 128 條，超限直接關閉）。
 /// v0.8：keep-alive、gzip（Accept-Encoding 協商）、ETag/304、413 明確錯誤。
 /// v0.11：可綁任意位址（區網模式）、可停（stop flag）、可選 TLS 1.3
-/// （手寫，見 v11::TlsStream）。主 server 只綁 127.0.0.1 明文；
-/// 區網 listener 另開埠，預設關閉。
+/// （手寫，見 v11::TlsStream）。主 server 預設綁 0.0.0.0 明文（區網可達，
+/// 設定可改回 127.0.0.1）；v11 區網 listener 另開埠（TLS+裝置 token），
+/// 預設關閉，與主 server 綁定互不影響。
+/// serve() 只綁 loopback，僅供 ask 臨時 API 與測試等內部用途，不得用於主 server。
 pub fn serve(port: u16, handler: Handler) -> std::io::Result<()> {
+    serve_on(LOOPBACK_BIND_ADDR, port, handler)
+}
+
+/// 主 server 入口：綁指定位址（呼叫端先以 resolve_bind_addr 驗證）。
+pub fn serve_on(bind_addr: &str, port: u16, handler: Handler) -> std::io::Result<()> {
     serve_bind(
-        "127.0.0.1",
+        bind_addr,
         port,
         handler,
         Arc::new(std::sync::atomic::AtomicBool::new(false)),

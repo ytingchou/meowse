@@ -12,7 +12,7 @@ use meowse::util;
 fn print_help() {
     println!(
         "Meowse（喵斯）v{} — Rust + Pi Coding Agent 本地個人助理\n\n\
-         用法：\n  meowse [--port N] [--no-open] [--demo]   啟動 server 並開瀏覽器（預設 supervisor 監控，崩潰自動重啟）\n  \
+         用法：\n  meowse [--port N] [--bind 位址] [--no-open] [--demo] 啟動 server 並開瀏覽器（預設綁 0.0.0.0 區網可達、隨機 token 保護；--bind 127.0.0.1 只限本機；預設 supervisor 監控，崩潰自動重啟）\n  \
          meowse --no-supervisor                   不用 supervisor 直接啟動（崩潰不自動重啟）\n  \
          meowse status [--json]                   服務狀態（supervisor/版本/核准/子代理/排程/更新聚合）\n  \
          meowse stop                              停止服務（supervisor 不重啟）\n  \
@@ -37,7 +37,7 @@ fn print_help() {
          meowse notify <標題> <內容> [--approval] 送原生通知（受免打擾設定管制）\n  \
          meowse update [--check]                  檢查 GitHub 最新版；無 --check 時下載+校驗 checksum+備份替換並請求服務重啟（失敗自動回退）\n  \
          meowse --version                         版本\n\n\
-         環境變數：MEOWSE_HOME（資料目錄）、MEOWSE_PI（pi 路徑）、MEOWSE_PORT、MEOWSE_TOKEN、MEOWSE_DEMO=1、MEOWSE_BROWSER（Chrome/Edge 路徑）",
+         環境變數：MEOWSE_HOME（資料目錄）、MEOWSE_PI（pi 路徑）、MEOWSE_PORT、MEOWSE_BIND（主 server 綁定位址，預設 0.0.0.0；設 127.0.0.1 只限本機）、MEOWSE_TOKEN、MEOWSE_DEMO=1、MEOWSE_BROWSER（Chrome/Edge 路徑）",
         VERSION
     );
 }
@@ -426,6 +426,21 @@ fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[Stri
         meowse::v14::heartbeat_path(&home),
         std::time::Duration::from_secs(2),
     );
+    // 主 server 綁定位址：--bind > MEOWSE_BIND > 設定 bindAddr（預設 0.0.0.0
+    // 區網可達、隨機 token 保護；改 127.0.0.1 只限本機）。不合法直接停，
+    // 不靜默退回預設，免得使用者以為已收回本機、實際仍區網可達。
+    let cfg_bind = meowse::store::load_db_readonly(&home)
+        .map(|db| db.config.bind_addr)
+        .unwrap_or_else(|| http::DEFAULT_BIND_ADDR.into());
+    let cli_bind = args.iter().position(|a| a == "--bind")
+        .and_then(|i| args.get(i + 1).map(|v| v.as_str()))
+        .or_else(|| args.iter().find_map(|a| a.strip_prefix("--bind=")));
+    let env_bind = std::env::var("MEOWSE_BIND").ok();
+    let (bind_addr, bind_source) = match http::resolve_bind_addr(
+        cli_bind, env_bind.as_deref(), &cfg_bind) {
+        Ok(v) => v,
+        Err(e) => { eprintln!("[meowse] {}", e); std::process::exit(2); }
+    };
     let app = App::new(home.clone(), token.clone(), force_demo);
     let mut port: u16 = std::env::var("MEOWSE_PORT")
         .ok()
@@ -436,10 +451,11 @@ fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[Stri
             port = v;
         }
     }
-    // 埠被占用就往上找（最多 +20）
+    // 埠被占用就往上找（最多 +20）；用實際綁定位址探測，
+    // 免得 loopback 空著、區網介面卻被占用，啟動才失敗。
     let mut chosen = None;
     for p in port..port.saturating_add(20) {
-        if std::net::TcpListener::bind(("127.0.0.1", p)).is_ok() {
+        if std::net::TcpListener::bind((bind_addr.as_str(), p)).is_ok() {
             chosen = Some(p);
             break;
         }
@@ -467,7 +483,19 @@ fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[Stri
         println!("   Pi：{}（{}）", info.path, info.version);
     }
     println!("   開啟：{}", url);
-    println!("   （只綁 localhost + 隨機 token；Ctrl+C 結束）");
+    if bind_addr == http::DEFAULT_BIND_ADDR {
+        let lan_urls: Vec<String> = meowse::v11::lan_ipv4_addresses().iter()
+            .map(|ip| format!("http://{}:{}/", ip, port)).collect();
+        println!("   ⚠️ 主 server 綁定 {}:{}（來源：{}）：同一區網的裝置連得到{}。",
+            bind_addr, port, bind_source,
+            if lan_urls.is_empty() { String::new() }
+            else { format!("（{}）", lan_urls.join("、")) });
+        println!("      所有 API 需隨機 token（無 token 一律拒絕＋失敗限流），但主埠是 HTTP 明文：");
+        println!("      帶 token 的完整網址等同鑰匙，不要分享、不要把埠轉發到外網；只想本機用請加 --bind 127.0.0.1（或設定＞一般＞區網存取改綁定位址，重啟生效）。Ctrl+C 結束");
+    } else {
+        println!("   （只綁 {} localhost + 隨機 token，區網連不到；來源：{}；Ctrl+C 結束）",
+            bind_addr, bind_source);
+    }
     let _ = std::io::stdout().flush();
 
     let sched_app = app.clone();
@@ -549,7 +577,9 @@ fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[Stri
     if !args.iter().any(|a| a == "--no-open" || a == "--autostart") {
         open_browser(&url);
     }
-    // v0.11 區網模式（預設關）：設定開啟才綁 0.0.0.0 + TLS + 裝置 token
+    // v0.11 區網模式（預設關，與主 server 綁定分開）：設定開啟才另綁
+    // 0.0.0.0:lan.port + TLS + 裝置 token；主 server 預設已區網可達，
+    // 區網模式的價值是 TLS 加密與可撤銷裝置 token，不是「能不能連」。
     let v11 = meowse::v11::load_v11_settings(&home);
     if v11.lan.enabled {
         match app.start_lan_server() {
@@ -566,8 +596,8 @@ fn serve(home: std::path::PathBuf, token: String, force_demo: bool, args: &[Stri
     }
     let handler_app = app.clone();
     let handler: http::Handler = Arc::new(move |req: Request| -> Response { handler_app.handle(req) });
-    if let Err(e) = http::serve(port, handler) {
-        eprintln!("server 啟動失敗：{}", e);
+    if let Err(e) = http::serve_on(&bind_addr, port, handler) {
+        eprintln!("server 啟動失敗（綁 {}:{}）：{}", bind_addr, port, e);
         std::process::exit(1);
     }
 }
@@ -637,15 +667,30 @@ fn doctor(home: &std::path::Path) {
     }
     println!("（是否跳核准卡取決於設定＞權限的「本地核准」（預設關）；未安裝 agent-tools 時 agent 不能建排程/查記憶；每句出錯先跑 `meowse uninstall-extension` 驗證）");
     let port = cfg.port;
-    println!(
-        "埠 {}：{}",
-        port,
-        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            "可用"
-        } else {
-            "被占用（啟動時會自動往上找）"
+    let env_bind = std::env::var("MEOWSE_BIND").ok();
+    match http::resolve_bind_addr(None, env_bind.as_deref(), &cfg.bind_addr) {
+        Ok((bind_addr, source)) => {
+            println!(
+                "主 server 綁定：{}:{}（來源：{}；啟動時 --bind 可再覆寫）{}",
+                bind_addr, port, source,
+                if bind_addr == http::DEFAULT_BIND_ADDR {
+                    " ⚠️ 區網可達，靠隨機 token 保護（HTTP 明文，勿分享帶 token 的網址、勿轉發到外網；改回只限本機：--bind 127.0.0.1 或設定 bindAddr）"
+                } else {
+                    "（只限本機，區網連不到）"
+                }
+            );
+            println!(
+                "埠 {}（{}）：{}",
+                port, bind_addr,
+                if std::net::TcpListener::bind((bind_addr.as_str(), port)).is_ok() {
+                    "可用"
+                } else {
+                    "被占用（啟動時會自動往上找；服務執行中也會顯示被占用）"
+                }
+            );
         }
-    );
+        Err(e) => println!("主 server 綁定：⚠️ {}", e),
+    }
     // v0.3 公司內 MCP
     let mgr = mcp::McpManager::new(home.to_path_buf());
     let mcp_doc = mgr.doctor_json(true);
@@ -705,7 +750,7 @@ fn doctor(home: &std::path::Path) {
         if v11.ntfy.enabled { "開" } else { "關" },
         v11.ntfy.server,
         if v11.ntfy.topic.is_empty() { "未設定" } else { "已設定" });
-    println!("區網存取：{}（埠 {}，{}）",
+    println!("區網存取（獨立 TLS listener，與主 server 綁定分開）：{}（埠 {}，{}）",
         if v11.lan.enabled { "開 ⚠️" } else { "關（預設）" },
         v11.lan.port,
         if v11.lan.use_tls { "HTTPS 自簽" } else { "HTTP 明文" });

@@ -203,8 +203,9 @@ fn network_share_pending_e2e_and_replay() {
     let (s, lst) = ca.call("GET", "/api/network", None);
     assert_eq!(s, 200);
     let a_conn = lst["connections"][0]["id"].as_str().unwrap().to_string();
+    // v0.22.4：分享包受「先問我」規則管，主人確認後帶 approved
     let (s, r) = ca.call("POST", "/api/v20/share/network", Some(json!({
-        "connectionId": a_conn,
+        "connectionId": a_conn, "approved": true,
         "package": exp["package"], "label": "demo-conn 連接器"
     })));
     assert_eq!(s, 200, "{}", r);

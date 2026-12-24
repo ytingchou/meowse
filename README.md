@@ -2,9 +2,9 @@
 
 **企業內網 AI 助理：跑在你自己電腦上的個人助理，對話與檔案預設只存你的電腦、模型可換、好用的範本可以分享給同事。**
 
-Meowse 是單一執行檔（Linux + Windows、免安裝），把串流對話、記憶、目標、排程、子代理、成果庫與核准卡搬到你自己的電腦上跑。模型用你 Pi 裡已有的設定。名字 = Muse + meow。目前版本：**v0.22.2**，更新重點見 [CHANGELOG.md](CHANGELOG.md)，詳細文件見 [README.zh-TW.md](README.zh-TW.md)。
+Meowse 是單一執行檔（Linux + Windows、免安裝），把串流對話、記憶、目標、排程、子代理、成果庫與核准卡搬到你自己的電腦上跑。模型用你 Pi 裡已有的設定。名字 = Muse + meow。目前版本：**v0.22.4**，更新重點見 [CHANGELOG.md](CHANGELOG.md)，詳細文件見 [README.zh-TW.md](README.zh-TW.md)。
 
-- **本地優先、對話與檔案預設只存你的電腦**：對話、記憶、檔案與資料庫預設只存本機資料目錄，只綁 `127.0.0.1`；對外連線只有你自己設定開啟的項目（Pi 模型 provider、公司內 MCP、你開啟的瀏覽器頁面等，完整清單見下方常見問題）。公司內網、離線環境也能用。
+- **本地優先、對話與檔案預設只存你的電腦**：對話、記憶、檔案與資料庫預設只存本機資料目錄；主 server 預設綁 `0.0.0.0`（同一區網連得到，靠隨機 token 保護、HTTP 明文），不想區網可達可在設定＞一般＞區網存取改綁 `127.0.0.1`（或 `--bind 127.0.0.1`／`MEOWSE_BIND=127.0.0.1`）只限本機。其他對外連線只有你自己設定開啟的項目（Pi 模型 provider、公司內 MCP、你開啟的瀏覽器頁面等，完整清單見下方常見問題）。公司內網、離線環境也能用。
 - **模型可換**：Meowse 不綁模型供應商，讀你 Pi 既有設定（例如公司 LiteLLM）的模型清單做 deep/fast 路由；換 provider 或模型不用換助理，記憶與排程都在。
 - **範本分享**：Space、Bot、排程與公司內連接器都能打包分享給同事——分享包不含認證與個人資料，匯出前自動掃描攔截密鑰，對方匯入先預覽、填自己的認證即可用。
 - **結果優先**：工具步驟摺疊成一行進度，完成直接給結果；只有真正需要你決策／核准時才跳「🙋 需要你幫忙」卡。
@@ -101,7 +101,7 @@ cargo build --release
 .\target\release\meowse.exe
 ```
 
-啟動後終端機會印出帶隨機 token 的 localhost URL（`http://127.0.0.1:7788/?token=...`）並自動開瀏覽器；只綁 localhost，不對外網開放。第一次啟動會跑歡迎精靈（助理名字、個性、外觀）。
+啟動後終端機會印出帶隨機 token 的本機 URL（`http://127.0.0.1:7788/` 後帶 token 參數）。主 server 預設綁 `0.0.0.0:7788`，同一區網的裝置也連得到主埠（無 token 一律拒絕），終端機會同時印出區網位址與警告；帶 token 的完整網址等同鑰匙，不要分享、不要把埠轉發到外網。只想本機用：`meowse --bind 127.0.0.1`（或設定 bindAddr／`MEOWSE_BIND`，重啟生效，`meowse doctor` 可看目前綁定）。第一次啟動會跑歡迎精靈（助理名字、個性、外觀）。
 
 建議接著安裝 agent 工具 extension（agent 排程/記憶/MCP/瀏覽器工具都靠它；危險指令核准閘門預設關閉、本地放行，可在設定＞權限開回）：
 
@@ -193,7 +193,7 @@ Meowse 有單例鎖，同資料目錄只跑一個；第二個實例會提示既�
 設定＞一般 關閉更新檢查即可；升級改手動下載 binary 覆蓋，或把更新來源指到內網鏡像（`update.json` 的 repo/apiBase）。
 
 **資料會不會上傳？**
-不會。Meowse 預設只綁 `127.0.0.1` + 隨機 token，資料存本機資料目錄。對外連線清單（全部需你設定/開啟）：Pi provider（模型）、公司內 MCP server、本機瀏覽器開啟的頁面、更新檢查（可關）、ntfy 推送（自備 topic）、Telegram bot（自備憑證）、Meowse Network 對方助理（邀請連線後直連）、區網模式（預設關、裝置 token）。不要把 port 轉發到外網。
+不會上傳到雲端，資料存本機資料目錄。但要分清楚：主 server 預設綁 `0.0.0.0`，同一區網連得到主埠，靠隨機 token 把關（無 token 拒絕＋失敗限流，主埠為 HTTP 明文）；拿到帶 token 網址的人就有完整存取權，不要分享、不要把 port 轉發到外網。不想區網可達，改綁 `127.0.0.1`（設定＞一般＞區網存取，或 `--bind 127.0.0.1`）。對外連線清單（其餘需你設定/開啟）：Pi provider（模型）、公司內 MCP server、本機瀏覽器開啟的頁面、更新檢查（可關）、ntfy 推送（自備 topic）、Telegram bot（自備憑證）、Meowse Network 對方助理（邀請連線後直連）、區網模式獨立 TLS listener（預設關、裝置 token，與主 server 綁定分開）。
 
 **agent 會不會亂刪檔案？**
 本地權限模型（v0.18 起）：前景本地動作預設放行、不跳核准卡（公司離線前提），核准歷史仍記錄；想要危險 bash/PowerShell/cmd 與敏感寫檔逐次核准，到設定＞權限開啟「本地危險指令核准」。背景任務的 ask/deny 不受影響（直接擋），憑證接管、workflow 人工核准點與 Network 分享永遠先問。
@@ -210,7 +210,7 @@ Meowse 有單例鎖，同資料目錄只跑一個；第二個實例會提示既�
 
 ## 文件索引
 
-- [CHANGELOG.md](CHANGELOG.md) — 使用者版更新紀錄（v0.16 → v0.22.2 重點與升級注意）
+- [CHANGELOG.md](CHANGELOG.md) — 使用者版更新紀錄（v0.16 → v0.22.4 重點與升級注意）
 - [README.zh-TW.md](README.zh-TW.md) — 詳細文件：逐版功能紀錄、功能對照表、架構、資料目錄、誠實未驗證清單
 - [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 同事試用一頁安裝說明（另有[任務卡](docs/pilot-tasks.zh-TW.md)、[回饋表](docs/pilot-feedback.zh-TW.md)、[主持人手冊](docs/pilot-host-guide.zh-TW.md)）
 - [docs/parity.zh-TW.md](docs/parity.zh-TW.md) — 與 Muse 功能對照盤點
@@ -231,7 +231,7 @@ Meowse 有單例鎖，同資料目錄只跑一個；第二個實例會提示既�
 
 ## 安全須知
 
-- 只綁 `127.0.0.1` + 隨機 token；不要把 port 轉發到外網。區網模式預設關，開啟有強警告與裝置 token。
+- 主 server 預設綁 `0.0.0.0` + 隨機 token：區網可達、HTTP 明文，token 是唯一門檻；不要分享帶 token 的網址、不要把 port 轉發到外網。只限本機請改綁 `127.0.0.1`（設定 bindAddr／`--bind`／`MEOWSE_BIND`，重啟生效）。區網模式（獨立 TLS listener）預設關，開啟有強警告與裝置 token；它與主 server 綁定分開，關著不代表主埠區網連不到。
 - agent 能操作本機檔案與指令；本地預設放行，需要逐次核准請開設定＞權限的「本地危險指令核准」。agent 程序只拿到範圍受限短期 token（只准 agent 工具端點），拿不到主 token。
 - 助理連線的共享密鑰存在加密憑證庫；舊版資料會自動遷移。
 - 密鑰不要寫進記憶檔；MCP 密鑰用 `$VAR` 引用或加密憑證庫，UI 遮罩顯示。

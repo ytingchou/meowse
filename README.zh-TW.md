@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.22.0
+# Meowse（喵斯）v0.22.4
 
 > 本檔是詳細文件（逐版紀錄／功能對照／架構）。GitHub 首頁與快速上手見 [README.md](README.md)，使用者版更新重點見 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -21,6 +21,12 @@ Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) �
 - [docs/pilot-host-guide.zh-TW.md](docs/pilot-host-guide.zh-TW.md) — 主持人手冊（招募、陪跑、彙整）
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)；分享與範本見 [docs/sharing-templates.zh-TW.md](docs/sharing-templates.zh-TW.md)。
+
+## v0.22.4 連線新手引導＋連線場景修復
+
+- **設定＞連線新手引導**：連線是什麼、三步驟互加（同區網/VPN→產生邀請碼→對方貼上接受，步驟鈕直達對應卡片）、連上後互動（對話交代範例句一鍵帶入輸入框不自動送出、直接傳訊、分享先問確認卡）、對方傳來示意（專屬對話標示＋收件匣通知）、連不上檢查清單（同網段/對方開機/0.0.0.0 綁定/防火牆/位址/邀請碼效期/重新連線先刪舊）。空狀態與已連狀態都顯示；範例句在已連時帶對方名字。
+- **雙實例場景測試**（tests/v224_network.rs，6 組）：邀請過期/錯碼/格式錯/重複使用/同時競搶、傳訊問答與專屬對話標示、規則先問拒絕與核准、待辦依規則自動建立與否、分享 Space/connector 待匯入預覽匯入、對方離線報錯與換位址重連、重送冪等去重、封鎖/解除、改名傳播、同時互傳、大量訊息完整性、解除後重新互加。報告見 [docs/network-scenarios.zh-TW.md](docs/network-scenarios.zh-TW.md)。
+- **抓修**：分享包路由（/api/v20/share/network）補「先問我」閘門，未核准拒絕（UI 確認框後帶 approved）；network 訊息加冪等鍵 msgId，確認卡/直接傳訊重按或回應遺失重試不重複進對方對話、收件匣與待匯入區；payload 附目前名字與可達位址，接收端驗證簽章後更新連線名稱/專屬對話標題，位址僅接受 host 與來源 IP 相同者（防導向第三方）；per-peer 速率上限 20→60/分。舊版 peer 仍可互傳（新欄位忽略），但無去重與跟上效果，建議雙方更新。
 
 ## v0.20.1 安全與場景修復
 
@@ -249,7 +255,7 @@ meowse-windows-x86_64.exe
 meowse-windows-x86_64.exe doctor
 ```
 
-啟動後會印出帶隨機 token 的 localhost URL（`http://127.0.0.1:7788/?token=...`）並自動開瀏覽器。只綁 localhost，不對外網開放。
+啟動後會印出帶隨機 token 的本機 URL（`http://127.0.0.1:7788/` 後帶 token 參數）。主 server 預設綁 `0.0.0.0:7788`，同一區網連得到主埠（無 token 拒絕、HTTP 明文，終端機會印區網位址與警告）；只限本機請 `--bind 127.0.0.1` 或設定 bindAddr／`MEOWSE_BIND`（重啟生效，`meowse doctor` 看目前綁定）。帶 token 的網址不要分享、不要轉發埠到外網。
 
 找不到 Pi 時不會靜默降級：UI 會紅色橫幅顯示原因與修法，並進入明確標示的 DEMO 模式（echo agent，非真 agent）讓你先體驗 UI。
 
@@ -257,7 +263,7 @@ meowse-windows-x86_64.exe doctor
 
 | 指令 | 說明 |
 |---|---|
-| `meowse [--port N] [--no-open] [--demo] [--no-supervisor]` | 啟動 server + 開瀏覽器（預設 supervisor watchdog 崩潰自動重啟，`--no-supervisor` 關閉） |
+| `meowse [--port N] [--bind 位址] [--no-open] [--demo] [--no-supervisor]` | 啟動 server + 開瀏覽器（主 server 預設綁 `0.0.0.0` 區網可達、隨機 token 保護，`--bind 127.0.0.1` 只限本機；預設 supervisor watchdog 崩潰自動重啟，`--no-supervisor` 關閉） |
 | `meowse status [--json]` | 服務狀態聚合（狀態列 headline/核准/子代理/對話/排程/更新/supervisor；連不上誠實顯示離線） |
 | `meowse stop` / `meowse restart` | 請求服務停止（不重啟）/重啟（supervisor 帶起，更新後自動回退保護） |
 | `meowse doctor` | 檢查 Pi 路徑/版本/可用模型/路由結果/資料目錄/埠/extension/supervisor/更新狀態 |
@@ -322,7 +328,7 @@ Meowse 不發明 provider model ID。啟動時用 Pi RPC `get_available_models` 
 
 ```
 瀏覽器 UI（內嵌單檔 HTML/CSS/JS，無 CDN）
-   │  HTTP + SSE（127.0.0.1 + token）
+   │  HTTP + SSE（預設 0.0.0.0 區網可達 + 隨機 token；可改綁 127.0.0.1 只限本機）
 Meowse（Rust 單一執行檔，僅 serde/serde_json 依賴，手寫 HTTP server）
    ├─ 對話 session 管理、模型路由、記憶注入、排程器、子代理
    ├─ data.json 快照＋data.journal.jsonl（append-only）+ 記憶 Markdown 檔 + workspace/ + OS SQLite（dlopen，databases/ 與 space data.db）
@@ -376,6 +382,6 @@ v0.2.0 已驗證（本機）：`cargo test` 全過（新增反應 toggle、跨�
 
 ## 安全須知
 
-- 只綁 `127.0.0.1` + 隨機 token；不要把 port 轉發到外網。
+- 主 server 預設綁 `0.0.0.0` + 隨機 token（區網可達、HTTP 明文，token 是唯一門檻）；不要分享帶 token 的網址、不要把 port 轉發到外網，只限本機改綁 `127.0.0.1`。區網模式獨立 TLS listener 預設關，與主 server 綁定分開。
 - agent 能操作本機檔案與指令，核准閘門 extension 強烈建議安裝（`meowse install-extension`）。
 - 密鑰不要寫進記憶檔；設定頁的密鑰欄位會遮罩顯示。
