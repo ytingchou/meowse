@@ -2,7 +2,7 @@
 
 **企業內網 AI 助理：跑在你自己電腦上的個人助理，對話與檔案預設只存你的電腦、模型可換、好用的範本可以分享給同事。**
 
-Meowse 是單一執行檔（Linux + Windows、免安裝），把串流對話、記憶、目標、排程、子代理、成果庫與核准卡搬到你自己的電腦上跑。模型用你 Pi 裡已有的設定。名字 = Muse + meow。目前版本：**v0.24.2**，更新重點見 [CHANGELOG.md](CHANGELOG.md)，詳細文件見 [README.zh-TW.md](README.zh-TW.md)。
+Meowse 是單一執行檔（Linux + Windows、免安裝），把串流對話、記憶、目標、排程、子代理、成果庫與核准卡搬到你自己的電腦上跑。模型用你 Pi 裡已有的設定。名字 = Muse + meow。目前版本：**v0.24.3**，更新重點見 [CHANGELOG.md](CHANGELOG.md)，詳細文件見 [README.zh-TW.md](README.zh-TW.md)。
 
 - **本地優先、對話與檔案預設只存你的電腦**：對話、記憶、檔案與資料庫預設只存本機資料目錄；主 server 預設綁 `0.0.0.0`（同一區網連得到，靠隨機 token 保護、HTTP 明文），不想區網可達可在設定＞一般＞區網存取改綁 `127.0.0.1`（或 `--bind 127.0.0.1`／`MEOWSE_BIND=127.0.0.1`）只限本機。其他對外連線只有你自己設定開啟的項目（Pi 模型 provider、公司內 MCP、你開啟的瀏覽器頁面等，完整清單見下方常見問題）。公司內網、離線環境也能用。
 - **模型可換**：Meowse 不綁模型供應商，讀你 Pi 既有設定（例如公司 LiteLLM）的模型清單做 deep/fast 路由；換 provider 或模型不用換助理，記憶與排程都在。
@@ -15,7 +15,7 @@ Meowse 是單一執行檔（Linux + Windows、免安裝），把串流對話、�
 
 | 文件 | 給誰 | 內容 |
 |---|---|---|
-| [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) | 試用同事 | 一頁安裝說明（v0.24.2）：取得、第一次啟動、連線互加、舊版資料自動 migration、常見卡點白話排解 |
+| [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) | 試用同事 | 一頁安裝說明（v0.24.3）：取得、第一次啟動、連線互加、舊版資料自動 migration、常見卡點白話排解 |
 | [docs/pilot-tasks.zh-TW.md](docs/pilot-tasks.zh-TW.md) | 試用同事 | 15 分鐘任務卡：對話＋催進度、範本、排程、分享與連線互加傳話 |
 | [docs/pilot-feedback.zh-TW.md](docs/pilot-feedback.zh-TW.md) | 試用同事 | 試用回饋表：可用性評分、任務卡結果與 A/B 對照量測 |
 | [docs/pilot-host-guide.zh-TW.md](docs/pilot-host-guide.zh-TW.md) | 主持人 | 發放前檢查、招募話術、兩週 A/B 陪跑流程與回饋彙整 |
@@ -117,7 +117,7 @@ cargo test
 
 公司離線環境注意：
 
-- `cargo build` 需要能抓 crates.io 的 `serde`/`serde_json`，或先在有網的機器 `cargo vendor` 後帶進去；Meowse 本身執行時不連外網（更新檢查可在 Settings 關閉，離線會誠實顯示錯誤）。
+- `cargo build` 需要能抓 crates.io 的 `serde`/`serde_json`，或先在有網的機器 `cargo vendor` 後帶進去；Meowse 本身執行時不連外網（尋找更新版預設關閉、也不預設連任何外部網站；要查新版先在 Settings 設定自己的私人 GitLab/Azure/manifest 來源）。
 - 公司電腦只能用免安裝程式時，建議走下面的 binary 方式，不用裝 Rust。
 - 模型走 Pi 的 provider 設定（例如公司 LiteLLM），Meowse 不直接連模型 API。
 
@@ -155,7 +155,7 @@ Linux binary 是 glibc 動態連結，需要相對新的 glibc；太舊的發行
 ### 資料在哪、怎麼更新、怎麼移除
 
 - 資料目錄：Linux `~/.meowse`、Windows `%APPDATA%\Meowse`（`MEOWSE_HOME` 環境變數可改）。對話、記憶、目標、排程、成果庫、資料庫都在這裡；binary 本身不存資料，換 binary 不影響資料。
-- 更新：設定＞一般 可選三檔（只通知／自動下載／自動套用重啟），或 CLI `meowse update`（下載＋checksum 校驗＋備份替換，新版崩潰自動回退舊版）。也可以手動下載新版 binary 蓋掉舊的。
+- 更新：尋找更新版預設關閉，也不再預設連 GitHub。先在設定＞一般＞軟體更新設定你自己的更新來源（私人 GitLab／私人 Azure DevOps／自訂 manifest URL，認證只填環境變數或憑證庫條目名稱），再手動檢查；每日自動檢查要另外開啟。更新模式可選三檔（只通知／自動下載／自動套用重啟），或 CLI `meowse update`（下載＋SHA256 校驗＋備份替換，新版崩潰自動回退舊版）。也可以手動下載新版 binary 蓋掉舊的。設定說明見 [docs/update-source.zh-TW.md](docs/update-source.zh-TW.md)。
 - 備份：`meowse export` 匯出（含記憶/目標/排程/對話/資料庫，可加密），`meowse import <路徑>` 還原。
 - 移除：刪掉 binary；要連資料一起清，再刪資料目錄。開機啟動若開過，先跑 `meowse autostart off`。
 
@@ -170,7 +170,7 @@ Linux binary 是 glibc 動態連結，需要相對新的 glibc；太舊的發行
 | `meowse install-extension` | 安裝核准閘門＋agent 工具 extension 到 Pi |
 | `meowse uninstall-extension` | 移除四個 meowse-*.ts（agent 每句出錯/無輸出時先移除驗證是否 extension 引起） |
 | `meowse export [路徑] [--encrypt]` / `import <路徑>` | 備份匯出/還原 |
-| `meowse update [--check]` | 檢查/套用新版（失敗自動回退） |
+| `meowse update [--check]` | 依自己設定的私人 GitLab/Azure/manifest 來源檢查/套用新版（未設定不連線；失敗自動回退） |
 | `meowse mcp list\|test\|tools\|call` | 公司內 MCP 管理 |
 | `meowse browser status\|open\|extract\|screenshot\|close` | 本機瀏覽器自動化 |
 | `meowse autostart on\|off\|status` | 開機自動啟動 |
@@ -190,10 +190,10 @@ Meowse 讀的是 Pi 的模型清單。先在 Pi 裡確認 provider 設定與模�
 Meowse 有單例鎖，同資料目錄只跑一個；第二個實例會提示既有 pid/埠。要換埠用 `--port N`，要第二份資料用不同的 `MEOWSE_HOME`。
 
 **公司電腦不能連外網，更新檢查一直失敗？**
-設定＞一般 關閉更新檢查即可；升級改手動下載 binary 覆蓋，或把更新來源指到內網鏡像（`update.json` 的 repo/apiBase）。
+尋找更新版預設關閉、也不預設連任何外部網站，所以不會自己一直失敗。要查新版，在設定＞一般＞軟體更新把來源指到公司內網的私人 GitLab、私人 Azure DevOps 或 manifest 位址（見 docs/update-source.zh-TW.md）；或手動下載 binary 覆蓋。
 
 **資料會不會上傳？**
-不會上傳到雲端，資料存本機資料目錄。但要分清楚：主 server 預設綁 `0.0.0.0`，同一區網連得到主埠，靠隨機 token 把關（無 token 拒絕＋失敗限流，主埠為 HTTP 明文）；拿到帶 token 網址的人就有完整存取權，不要分享、不要把 port 轉發到外網。不想區網可達，改綁 `127.0.0.1`（設定＞一般＞區網存取，或 `--bind 127.0.0.1`）。對外連線清單（其餘需你設定/開啟）：Pi provider（模型）、公司內 MCP server、本機瀏覽器開啟的頁面、更新檢查（可關）、ntfy 推送（自備 topic）、Telegram bot（自備憑證）、Meowse Network 對方助理（邀請連線後直連）、區網模式獨立 TLS listener（預設關、裝置 token，與主 server 綁定分開）。
+不會上傳到雲端，資料存本機資料目錄。但要分清楚：主 server 預設綁 `0.0.0.0`，同一區網連得到主埠，靠隨機 token 把關（無 token 拒絕＋失敗限流，主埠為 HTTP 明文）；拿到帶 token 網址的人就有完整存取權，不要分享、不要把 port 轉發到外網。不想區網可達，改綁 `127.0.0.1`（設定＞一般＞區網存取，或 `--bind 127.0.0.1`）。對外連線清單（其餘需你設定/開啟）：Pi provider（模型）、公司內 MCP server、本機瀏覽器開啟的頁面、更新檢查（預設關、來源自己設定）、ntfy 推送（自備 topic）、Telegram bot（自備憑證）、Meowse Network 對方助理（邀請連線後直連）、區網模式獨立 TLS listener（預設關、裝置 token，與主 server 綁定分開）。
 
 **agent 會不會亂刪檔案？**
 本地權限模型（v0.18 起）：前景本地動作預設放行、不跳核准卡（公司離線前提），核准歷史仍記錄；想要危險 bash/PowerShell/cmd 與敏感寫檔逐次核准，到設定＞權限開啟「本地危險指令核准」。背景任務的 ask/deny 不受影響（直接擋），憑證接管、workflow 人工核准點與 Network 分享永遠先問。
@@ -210,7 +210,7 @@ Meowse 有單例鎖，同資料目錄只跑一個；第二個實例會提示既�
 
 ## 文件索引
 
-- [CHANGELOG.md](CHANGELOG.md) — 使用者版更新紀錄（v0.16 → v0.24.2 重點與升級注意）
+- [CHANGELOG.md](CHANGELOG.md) — 使用者版更新紀錄（v0.16 → v0.24.3 重點與升級注意）
 - [README.zh-TW.md](README.zh-TW.md) — 詳細文件：逐版功能紀錄、功能對照表、架構、資料目錄、誠實未驗證清單
 - [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 同事試用一頁安裝說明（另有[任務卡](docs/pilot-tasks.zh-TW.md)、[回饋表](docs/pilot-feedback.zh-TW.md)、[主持人手冊](docs/pilot-host-guide.zh-TW.md)）
 - [docs/parity.zh-TW.md](docs/parity.zh-TW.md) — 與 Muse 功能對照盤點

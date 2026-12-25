@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.22.4
+# Meowse（喵斯）v0.24.3
 
 > 本檔是詳細文件（逐版紀錄／功能對照／架構）。GitHub 首頁與快速上手見 [README.md](README.md)，使用者版更新重點見 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -15,12 +15,18 @@ Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) �
 
 ## 同事試用包
 
-- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.2（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
+- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.3（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
 - [docs/pilot-tasks.zh-TW.md](docs/pilot-tasks.zh-TW.md) — 15 分鐘任務卡（含催進度與連線互加）
 - [docs/pilot-feedback.zh-TW.md](docs/pilot-feedback.zh-TW.md) — 試用回饋表（含 A/B 對照量測）
 - [docs/pilot-host-guide.zh-TW.md](docs/pilot-host-guide.zh-TW.md) — 主持人手冊（發放前檢查、招募、兩週 A/B 陪跑、彙整）
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)；分享與範本見 [docs/sharing-templates.zh-TW.md](docs/sharing-templates.zh-TW.md)。
+
+## v0.24.3 更新來源改造：私人 GitLab/Azure、自訂 manifest、預設關閉
+
+- **不再預設連 GitHub 找更新版，尋找更新版預設關閉**。更新來源改由使用者在「設定＞一般＞軟體更新」自己設定：私人 GitLab（releases/tags）、私人 Azure DevOps（tags + repo 內執行檔）、或自訂 manifest URL（內網靜態 JSON）；位址、專案路徑、repo、tag 規則、repo 內執行檔路徑、認證方式（不需認證/環境變數/加密憑證庫條目，只填名稱不填值）都可設定。未設定來源時手動檢查只引導先設定、零連線；每日自動檢查預設關、要另外開啟。
+- 舊版更新設定升級自動遷移為「未設定來源 + 自動檢查關閉」，舊 repo/apiBase 不沿用。下載/套用維持確認、SHA256 校驗（來源有提供時）、備份與 supervisor 回退；redirect 跨主機剝除認證。設定說明見 [docs/update-source.zh-TW.md](docs/update-source.zh-TW.md)。誠實未驗證：真私人 GitLab/Azure 公司環境（本機假 server 已驗 API 形狀與認證 header）。
+- 升級注意：更新後重跑 `meowse install-extension`（extension 版本同步為 0.24.3）。
 
 ## v0.22.4 連線新手引導＋連線場景修復
 
@@ -271,7 +277,7 @@ meowse-windows-x86_64.exe doctor
 | `meowse export [路徑]` / `meowse import <路徑>` | 備份匯出/還原（含記憶、目標、排程、對話） |
 | `meowse install-extension` | 安裝核准閘門（bash/PowerShell/cmd）＋MCP＋瀏覽器＋排程/記憶/目標/追蹤/子代理/Feed/Ideas＋結構化卡片（`card_list`/`card_agenda`/`card_options`）＋文件產出（`document_create`）extension 到 `~/.pi/agent/extensions/` |
 | `meowse uninstall-extension` | 移除四個 meowse-*.ts extension（agent 每句出錯/無輸出時先移除驗證是否 extension 引起；核准閘門一併移除） |
-| `meowse update [--check]` | 檢查 GitHub 最新版；無 `--check` 時下載+校驗 checksum+備份替換，服務執行中自動請求重啟（新版崩潰自動回退） |
+| `meowse update [--check]` | 依設定＞一般的私人 GitLab/Azure/manifest 來源檢查新版（未設定不連線、預設關閉自動檢查）；無 `--check` 時下載+校驗+備份替換，服務執行中自動請求重啟（新版崩潰自動回退） |
 | `meowse browser status` / `open <url> [--headless]` / `extract` / `screenshot` / `close` | 本機瀏覽器自動化（CDP 直連 Chrome/Edge，獨立 profile） |
 | `meowse mcp list` / `test <name>` / `tools <name>` / `call <name> <tool> '<json>'` | 公司內 MCP 管理與呼叫（遵守 allow/ask/deny 權限） |
 | `meowse --version` | 版本 |

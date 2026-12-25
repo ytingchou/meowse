@@ -158,6 +158,8 @@ ALLOWED_EDGES = {
     "v10/docs_pdf": {"effects", "mcp", "util", "v09"},  # Phase3 子模組
     "v10/office": {"effects", "mcp", "util", "v09"},  # Phase3 子模組
     "v10/update": {"effects", "mcp", "util", "v09"},  # Phase3 子模組
+    "v10/update_source": {"effects", "mcp", "util", "v09"},  # v0.24.3 更新來源
+    "v10/update_http": {"effects", "mcp", "util", "v09"},  # v0.24.3 更新傳輸
     "v20/connector_apply_diag": set(),  # Phase3 子模組
     "v20/connector_export": set(),  # Phase3 子模組
     "v20/secret_scan": set(),  # Phase3 子模組

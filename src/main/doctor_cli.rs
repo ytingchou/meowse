@@ -129,6 +129,10 @@ pub(super) fn doctor_v11(home: &std::path::Path, cfg: &meowse::store::Config) {
         effects::out!("{}", line);
     }
     let upd = meowse::v10::load_update_settings(home);
+    effects::out!("更新來源：{}；每日自動檢查 {}；認證方式 {}（只存引用名稱）",
+        upd.source_label(),
+        if upd.enabled { "開" } else { "關（預設）" },
+        upd.auth_kind);
     effects::out!("更新模式：{}（notify 只通知 / download 自動下載 / auto 自動套用重啟）；最新已知 {}；已下載 {}；上次套用確認 {}",
         upd.mode,
         if upd.last_latest.is_empty() { "未知".into() } else { format!("v{}", upd.last_latest) },

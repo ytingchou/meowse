@@ -216,7 +216,7 @@ fn v10_document_pipeline_formats_and_card() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// 本機 fake GitHub release server：/repos/o/r/releases/latest、/dl/asset、
+/// 本機 fake manifest server：/manifest.json、/dl/asset、
 /// /dl/SHA256SUMS.txt（checksum 由測試組裝）
 fn fake_release_server(asset: Vec<u8>, sums: String, latest: &str) -> u16 {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -233,20 +233,16 @@ fn fake_release_server(asset: Vec<u8>, sums: String, latest: &str) -> u16 {
                 let n = stream.read(&mut buf).unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
                 let path = req.split_whitespace().nth(1).unwrap_or("").to_string();
-                let (ctype, body): (&str, Vec<u8>) = if path.contains("/releases/latest") {
+                let (ctype, body): (&str, Vec<u8>) = if path.contains("/manifest.json") {
                     let v = json!({
-                        "tag_name": format!("v{}", latest),
-                        "html_url": "http://127.0.0.1/release",
-                        "published_at": "2026-12-21T00:00:00Z",
-                        "body": "fake release notes",
+                        "version": latest,
+                        "notes": "fake manifest notes",
                         "assets": [
                             {"name": v10::platform_asset_name(),
-                             "browser_download_url": format!("http://127.0.0.1:{}/dl/asset", port),
-                             "size": asset.len()},
-                            {"name": "SHA256SUMS.txt",
-                             "browser_download_url": format!("http://127.0.0.1:{}/dl/SHA256SUMS.txt", port),
-                             "size": sums.len()}
-                        ]
+                             "url": format!("http://127.0.0.1:{}/dl/asset", port),
+                             "size": asset.len()}
+                        ],
+                        "checksumsUrl": format!("http://127.0.0.1:{}/dl/SHA256SUMS.txt", port)
                     });
                     ("application/json", v.to_string().into_bytes())
                 } else if path == "/dl/asset" {
@@ -285,16 +281,16 @@ fn v10_update_check_download_apply_rollback_offline() {
 
     let home = temp_home("update");
     let auth = util::new_id("auth");
-    std::env::set_var("MEOWSE_UPDATE_API", format!("http://127.0.0.1:{}", port));
-    std::env::set_var("MEOWSE_UPDATE_REPO", "fake/meowse");
+    std::env::set_var("MEOWSE_UPDATE_SOURCE_KIND", "manifest");
+    std::env::set_var("MEOWSE_UPDATE_SOURCE_URL", format!("http://127.0.0.1:{}/manifest.json", port));
     let app = App::new(home.clone(), auth.clone(), true);
     let api_port = start_server(app.clone());
 
-    // B5：每日檢查預設關，先明確開啟再檢查
+    // v0.24.3：每日自動檢查預設關；手動檢查不受 enabled 影響
     let (_, st0) = http_req(api_port, "GET", "/api/update", &auth, None);
-    assert_eq!(st0["enabled"], false, "更新檢查預設應關：{}", st0);
-    http_req(api_port, "PUT", "/api/update", &auth, Some(json!({"enabled": true})));
-    // 檢查：有新版
+    assert_eq!(st0["enabled"], false, "自動檢查預設應關：{}", st0);
+    assert_eq!(st0["sourceKind"], "manifest", "env 覆寫來源：{}", st0);
+    // 檢查：有新版（enabled=false 仍可手動查）
     let (status, v) = http_req(api_port, "POST", "/api/update/check", &auth, Some(json!({})));
     assert_eq!(status, 200, "check：{}", v);
     assert_eq!(v["updateAvailable"], true);
@@ -334,24 +330,21 @@ fn v10_update_check_download_apply_rollback_offline() {
     assert_eq!(std::fs::read(&backup).unwrap(), b"OLD-BINARY-CONTENT", "舊版備份");
     assert!(backup.file_name().unwrap().to_string_lossy().contains("bak-99.0.0"));
 
-    // 離線：連不到的位址誠實報錯（明示離線不可用）
+    // 連不上：誠實報錯並給下一步
     let mut settings = v10::UpdateSettings::default();
-    settings.enabled = true; // B5 預設關，離線檢查需明確開啟
-    settings.api_base = "http://127.0.0.1:1".into();
-    settings.repo = "fake/meowse".into();
-    let err = v10::check_update(&settings, "0.10.0").unwrap_err();
-    assert!(err.contains("離線") || err.contains("連線"), "離線報錯：{}", err);
+    settings.source_kind = "manifest".into();
+    settings.source_url = "http://127.0.0.1:1/manifest.json".into();
+    let err = v10::check_update(&settings, "0.10.0", None).unwrap_err();
+    assert!(err.contains("下一步"), "連不上要有下一步：{}", err);
 
-    // 關閉檢查：明確拒絕
-    let (status, _) = http_req(api_port, "PUT", "/api/update", &auth,
-        Some(json!({"enabled": false})));
-    assert_eq!(status, 200);
-    // env 覆寫 apiBase/repo 但 enabled 存檔；check 應被拒
-    let (status, v) = http_req(api_port, "POST", "/api/update/check", &auth, Some(json!({})));
-    assert_ne!(status, 200, "關閉後 check 應拒絕：{}", v);
+    // 未設定來源：不連線、引導先設定
+    let settings = v10::UpdateSettings::default();
+    assert!(!settings.enabled && !settings.configured());
+    let err = v10::check_update(&settings, "0.10.0", None).unwrap_err();
+    assert!(err.contains("尚未設定更新來源"), "未設定引導：{}", err);
 
-    std::env::remove_var("MEOWSE_UPDATE_API");
-    std::env::remove_var("MEOWSE_UPDATE_REPO");
+    std::env::remove_var("MEOWSE_UPDATE_SOURCE_KIND");
+    std::env::remove_var("MEOWSE_UPDATE_SOURCE_URL");
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&exe_dir);
 }

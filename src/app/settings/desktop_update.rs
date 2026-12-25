@@ -91,7 +91,11 @@ impl App {
             && crate::v10::staged_update_usable(&self.home, &s.downloaded_version);
         let pending = crate::v14::load_pending_update(&self.home);
         json!({"ok": true, "current": VERSION, "enabled": s.enabled,
-            "repo": s.repo, "apiBase": s.api_base,
+            "sourceKind": s.source_kind, "sourceUrl": s.source_url,
+            "project": s.project, "repo": s.repo,
+            "tagPattern": s.tag_pattern, "assetPath": s.asset_path,
+            "authKind": s.auth_kind, "authRef": s.auth_ref,
+            "configured": s.configured(), "sourceLabel": s.source_label(),
             "lastCheckMs": s.last_check_ms, "lastLatest": s.last_latest,
             "lastError": s.last_error,
             "offline": !s.last_error.is_empty(),
@@ -105,7 +109,34 @@ impl App {
             "pendingRestart": pending.is_some(),
             "pendingVersion": pending.as_ref().map(|p| p.to_version.clone()).unwrap_or_default(),
             "supervised": crate::v14::is_supervised(),
-            "note": "每日自動檢查預設關閉（公司離線不非預期外連），可在本頁開啟。查 GitHub 最新 release；公司離線/防火牆擋外網時誠實報錯（lastError），請手動 sync 新版 binary。更新模式：只通知（預設）/自動下載暫存/自動套用並由 supervisor 重啟（新版啟動失敗自動回退舊版）。自我更新會備份舊版並校驗 SHA256SUMS。"})
+            "note": "尋找更新版預設關閉，也不再預設連任何外部網站。先設定你自己的私人 GitLab、私人 Azure DevOps 或內網 manifest 位址，才可手動檢查；每日自動檢查要另外開啟。認證只填環境變數名稱或憑證庫條目名稱，不填值。更新模式：只通知（預設）/自動下載暫存/自動套用並由 supervisor 重啟（新版啟動失敗自動回退舊版）。自我更新會備份舊版並校驗 SHA256（來源有提供時）。"})
+    }
+
+
+    /// v0.24.3 認證解析：vault 條目值只在記憶體傳給 auth_headers，
+    /// 不進設定檔/log/回傳。未設定來源時回 None，讓 check_update
+    /// 先給「先設定來源」引導，不被憑證庫錯誤蓋掉。
+    pub(super) fn update_vault_value(
+        &self,
+        s: &crate::v10::UpdateSettings,
+    ) -> Result<Option<String>, String> {
+        if s.auth_kind != "vault" || !s.configured() {
+            return Ok(None);
+        }
+        let vault = self.vault.lock_recover();
+        let (_pass, data) = vault.as_ref().ok_or_else(|| {
+            format!(
+                "憑證庫未解鎖，讀不到條目「{}」；下一步：到 設定＞資料 解鎖憑證庫，再檢查更新",
+                s.auth_ref
+            )
+        })?;
+        let entry = data.get(&s.auth_ref).ok_or_else(|| {
+            format!(
+                "憑證庫裡找不到條目「{}」；下一步：到 設定＞資料 新增該條目，或改認證方式",
+                s.auth_ref
+            )
+        })?;
+        Ok(Some(entry.value.clone()))
     }
 
 
@@ -113,15 +144,19 @@ impl App {
     /// checksum 校驗後存 home/updates/，狀態進 Activity/Inbox/狀態列。
     pub(in crate::app) fn run_update_download(self: &Arc<Self>) -> Result<Value, String> {
         let s = crate::v10::load_update_settings(&self.home);
-        let info = crate::v10::check_update(&s, VERSION)?;
+        let vault_value = self.update_vault_value(&s)?;
+        let info = crate::v10::check_update(&s, VERSION, vault_value.as_deref())?;
         if info["updateAvailable"].as_bool() != Some(true) {
             return Err(format!("目前已是最新版（{}），不需下載", VERSION));
         }
         let latest = info["latest"].as_str().unwrap_or("").to_string();
-        let (bytes, verified, digest) = crate::v10::download_update(
+        let headers = crate::v10::auth_headers(&s, vault_value.as_deref())?;
+        let (bytes, verified, digest) = crate::v10::download_update_auth(
             info["assetUrl"].as_str().unwrap_or(""),
             info["checksumsUrl"].as_str().unwrap_or(""),
             info["assetName"].as_str().unwrap_or(""),
+            &headers,
+            info["sha256"].as_str().unwrap_or(""),
         )?;
         let path = crate::v10::stage_update_bytes(&self.home, &latest, &bytes)?;
         let mut s2 = crate::v10::load_update_settings(&self.home);
@@ -135,7 +170,7 @@ impl App {
             store.log_activity("update", &format!(
                 "新版 v{} 已下載暫存（{} bytes，checksum {}），尚未套用",
                 latest, bytes.len(),
-                if verified { "已校驗" } else { "release 無 SHA256SUMS 未校驗" }));
+                if verified { "已校驗" } else { "來源未提供 SHA256 未校驗" }));
             store.save();
         }
         self.publish_status();
@@ -162,7 +197,9 @@ impl App {
 
     pub(in crate::app) fn run_update_check(&self) -> Result<Value, String> {
         let mut s = crate::v10::load_update_settings(&self.home);
-        let result = crate::v10::check_update(&s, VERSION);
+        let result = self
+            .update_vault_value(&s)
+            .and_then(|v| crate::v10::check_update(&s, VERSION, v.as_deref()));
         s.last_check_ms = util::now_ms();
         match &result {
             Ok(v) => {
@@ -183,10 +220,12 @@ impl App {
     /// 自動重啟帶新 binary（restart=false 可只套用不重啟）。
     pub(in crate::app) fn run_update_apply_opts(self: &Arc<Self>, restart: bool) -> Result<Value, String> {
         let s = crate::v10::load_update_settings(&self.home);
-        let info = crate::v10::check_update(&s, VERSION)?;
+        let vault_value = self.update_vault_value(&s)?;
+        let info = crate::v10::check_update(&s, VERSION, vault_value.as_deref())?;
         if info["updateAvailable"].as_bool() != Some(true) {
             return Err(format!("目前已是最新版（{}），不需更新", VERSION));
         }
+        let headers = crate::v10::auth_headers(&s, vault_value.as_deref())?;
         let latest = info["latest"].as_str().unwrap_or("").to_string();
         let (bytes, verified, digest) =
             if s.downloaded_version == latest {
@@ -195,17 +234,21 @@ impl App {
                         let digest = crate::v09::sha256_hex(&staged);
                         (staged, true, digest)
                     }
-                    None => crate::v10::download_update(
+                    None => crate::v10::download_update_auth(
                         info["assetUrl"].as_str().unwrap_or(""),
                         info["checksumsUrl"].as_str().unwrap_or(""),
                         info["assetName"].as_str().unwrap_or(""),
+                        &headers,
+                        info["sha256"].as_str().unwrap_or(""),
                     )?,
                 }
             } else {
-                crate::v10::download_update(
+                crate::v10::download_update_auth(
                     info["assetUrl"].as_str().unwrap_or(""),
                     info["checksumsUrl"].as_str().unwrap_or(""),
                     info["assetName"].as_str().unwrap_or(""),
+                    &headers,
+                    info["sha256"].as_str().unwrap_or(""),
                 )?
             };
         // MEOWSE_UPDATE_EXE：測試/特殊部署覆寫替換目標（預設目前執行檔）
@@ -233,7 +276,7 @@ impl App {
             store.log_activity("update", &format!(
                 "自我更新 {} -> {}（checksum {}，舊版備份 {}），{}",
                 VERSION, latest,
-                if verified { "已校驗" } else { "release 無 SHA256SUMS 未校驗" },
+                if verified { "已校驗" } else { "來源未提供 SHA256 未校驗" },
                 backup.display(),
                 if restart_scheduled { "supervisor 自動重啟中" } else { "重啟後生效" }));
             store.db.inbox.insert(0, InboxItem {
@@ -246,7 +289,7 @@ impl App {
                 body: format!(
                     "新版 binary 已替換（{} bytes，sha256 {}…，checksum {}）。舊版備份：{}。{}若新版啟動失敗，supervisor 會自動回退舊版並通知。",
                     bytes.len(), &digest[..12.min(digest.len())],
-                    if verified { "已校驗通過" } else { "release 無 SHA256SUMS，未校驗（誠實標示）" },
+                    if verified { "已校驗通過" } else { "來源未提供 SHA256，未校驗（誠實標示）" },
                     backup.display(),
                     if restart_scheduled {
                         "supervisor 正在帶新版重啟，稍後重新整理頁面。"
@@ -280,7 +323,8 @@ impl App {
 
     pub(in crate::app) fn maybe_daily_update_check(self: &Arc<Self>, now: i64) {
         let s = crate::v10::load_update_settings(&self.home);
-        if !s.enabled || now - s.last_check_ms < 24 * 3600 * 1000 {
+        // v0.24.3：自動檢查預設關；未設定來源也零請求、零 spawn
+        if !s.enabled || !s.configured() || now - s.last_check_ms < 24 * 3600 * 1000 {
             return;
         }
         // 先寫 lastCheck 佔位，避免每 15 秒 tick 重複觸發

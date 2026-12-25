@@ -130,19 +130,31 @@ impl App {
             ("PUT", ["api", "update"]) => Some({
                 let mut settings = crate::v10::load_update_settings(&self.home);
                 if let Some(b) = body["enabled"].as_bool() { settings.enabled = b; }
-                if let Some(r) = body["repo"].as_str() {
-                    let r = r.trim();
-                    if !r.is_empty() { settings.repo = r.into(); }
+                // v0.24.3 更新來源欄位：允許清空（回到未設定），儲存前驗證
+                for (key, slot) in [
+                    ("sourceKind", &mut settings.source_kind),
+                    ("sourceUrl", &mut settings.source_url),
+                    ("project", &mut settings.project),
+                    ("repo", &mut settings.repo),
+                    ("tagPattern", &mut settings.tag_pattern),
+                    ("assetPath", &mut settings.asset_path),
+                    ("authKind", &mut settings.auth_kind),
+                    ("authRef", &mut settings.auth_ref),
+                ] {
+                    if let Some(v) = body[key].as_str() {
+                        *slot = v.trim().trim_end_matches('/').to_string();
+                    }
                 }
-                if let Some(a) = body["apiBase"].as_str() {
-                    let a = a.trim().trim_end_matches('/');
-                    if !a.is_empty() { settings.api_base = a.into(); }
-                }
+                if settings.tag_pattern.is_empty() { settings.tag_pattern = "v*".into(); }
+                if settings.asset_path.is_empty() { settings.asset_path = "dist/{asset}".into(); }
                 if let Some(m) = body["mode"].as_str() {
                     if !crate::v10::valid_update_mode(m) {
                         return Some( err("更新模式只能是 notify（只通知）/ download（自動下載）/ auto（自動套用重啟）"));
                     }
                     settings.mode = m.into();
+                }
+                if let Err(e) = settings.validate() {
+                    return Some( err(&e));
                 }
                 match crate::v10::save_update_settings(&self.home, &settings) {
                     Ok(()) => {

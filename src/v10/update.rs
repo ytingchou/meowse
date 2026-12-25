@@ -3,15 +3,31 @@
 use super::*;
 
 
-/// 下載新版 binary 並校驗 checksum（有 SHA256SUMS 才校驗；沒有就誠實回
-/// verified=false，不假裝驗過）。回 (bytes, verified, sha256)。
+/// 下載新版 binary 並校驗 checksum（無認證相容版）。
 pub fn download_update(asset_url: &str, checksums_url: &str, asset_name: &str)
     -> Result<(Vec<u8>, bool, String), String>
 {
+    download_update_auth(asset_url, checksums_url, asset_name, &[], "")
+}
+
+/// 下載新版 binary 並校驗：manifest 直接給 sha256 就用它校驗；
+/// 有 SHA256SUMS.txt 也校驗；兩者都沒有就誠實回 verified=false，
+/// 不假裝驗過。認證 header 由呼叫端組裝（auth_headers），不進 log。
+/// 回 (bytes, verified, sha256)。
+pub fn download_update_auth(
+    asset_url: &str,
+    checksums_url: &str,
+    asset_name: &str,
+    headers: &[(String, String)],
+    expected_sha256: &str,
+) -> Result<(Vec<u8>, bool, String), String> {
     if asset_url.is_empty() {
-        return Err(format!("release 沒有本平台 asset（{}），無法自我更新，請手動下載", asset_name));
+        return Err(format!(
+            "更新來源沒有本平台執行檔（{}），無法自我更新；下一步：確認來源已放該檔，或手動 sync 新版",
+            asset_name
+        ));
     }
-    let (_s, bytes) = http_get_bytes(asset_url)?;
+    let (_s, bytes) = http_get_bytes_auth(asset_url, headers)?;
     if bytes.len() < 1024 {
         return Err(format!("下載的 binary 只有 {} bytes，不像執行檔，已中止", bytes.len()));
     }
@@ -22,25 +38,45 @@ pub fn download_update(asset_url: &str, checksums_url: &str, asset_name: &str)
     }
     let digest = sha256_hex(&bytes);
     let mut verified = false;
+    let expected = expected_sha256.trim().to_lowercase();
+    if !expected.is_empty() {
+        if expected.len() != 64 || !expected.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err("manifest 提供的 sha256 格式不合法，已中止更新（不冒險）".into());
+        }
+        if expected != digest {
+            return Err(format!(
+                "checksum 不符：manifest 記載 {}，下載檔案為 {}，已中止更新（不替換）",
+                expected, digest
+            ));
+        }
+        verified = true;
+    }
     if !checksums_url.is_empty() {
-        let (_s, sums) = http_get_bytes(checksums_url)?;
-        let text = String::from_utf8_lossy(&sums).to_string();
-        match checksum_for(&text, asset_name) {
-            Some(expect) => {
-                if expect != digest {
-                    return Err(format!(
-                        "checksum 不符：SHA256SUMS 記載 {}，下載檔案為 {}，已中止更新（不替換）",
-                        expect, digest
-                    ));
+        match http_get_bytes_auth(checksums_url, headers) {
+            Ok((_s, sums)) => {
+                let text = String::from_utf8_lossy(&sums).to_string();
+                match checksum_for(&text, asset_name) {
+                    Some(expect) => {
+                        if expect != digest {
+                            return Err(format!(
+                                "checksum 不符：SHA256SUMS 記載 {}，下載檔案為 {}，已中止更新（不替換）",
+                                expect, digest
+                            ));
+                        }
+                        verified = true;
+                    }
+                    None => {
+                        return Err(format!(
+                            "SHA256SUMS.txt 裡找不到 {} 的 checksum，已中止更新（不冒險）",
+                            asset_name
+                        ));
+                    }
                 }
-                verified = true;
             }
-            None => {
-                return Err(format!(
-                    "SHA256SUMS.txt 裡找不到 {} 的 checksum，已中止更新（不冒險）",
-                    asset_name
-                ));
-            }
+            // 已有 manifest sha256 校驗通過時，SHA256SUMS 抓不到不擋；
+            // 沒有任何校驗來源時誠實報錯，不假裝驗過。
+            Err(e) if !verified => return Err(e),
+            Err(_) => {}
         }
     }
     Ok((bytes, verified, digest))

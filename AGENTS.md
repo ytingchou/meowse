@@ -58,7 +58,7 @@
 | `src/desktop.rs` + `desktop/` | 匣/通知/autostart/平台整合 |
 | `src/http.rs` + `http/pool.rs` | 自製 HTTP server/client 基礎；pool = 動態執行緒池 + SSE multiplexer（v0.24.1） |
 | `src/util.rs` | 葉子工具（已知例外：引用 v11 的 random_hex） |
-| `src/v09.rs`…`src/v20.rs`（+同名子目錄） | 世代功能模組：v09 基礎、v10 文件/更新、v11 語音/備份/TLS、v12 OAuth/workflow、v13 資料庫/Space、v14 桌面、v15 程序守護、v162 擴充安裝、v20 connector 匯出入。新功能優先放 app 領域模組，不要再開新 vNN，除非是獨立世代功能 |
+| `src/v09.rs`…`src/v20.rs`（+同名子目錄） | 世代功能模組：v09 基礎、v10 文件/更新（update_source 私人 GitLab/Azure/manifest 來源、預設關閉，v0.24.3；update_http 傳輸）、v11 語音/備份/TLS、v12 OAuth/workflow、v13 資料庫/Space、v14 桌面、v15 程序守護、v162 擴充安裝、v20 connector 匯出入。新功能優先放 app 領域模組，不要再開新 vNN，除非是獨立世代功能 |
 
 模組邊界白名單在 `tools/check_boundaries.py`（R1）：新增子模組或
 跨模組引用必須先在該檔登記，否則檢查擋下。app 子模組共用

@@ -58,7 +58,7 @@ fn print_help() {
          meowse autostart on|off|status           開機自動啟動（Windows HKCU Run / Linux XDG autostart）\n  \
          meowse quick-chat [--start]              開啟/聚焦 Quick chat（Wayland 自訂快捷鍵綁此指令）\n  \
          meowse notify <標題> <內容> [--approval] 送原生通知（受免打擾設定管制）\n  \
-         meowse update [--check]                  檢查 GitHub 最新版；無 --check 時下載+校驗 checksum+備份替換並請求服務重啟（失敗自動回退）\n  \
+         meowse update [--check]                  依 設定＞一般 的私人 GitLab/Azure/manifest 來源檢查新版（未設定不連線）；無 --check 時下載+校驗+備份替換並請求服務重啟（失敗自動回退）\n  \
          meowse --version                         版本\n\n\
          環境變數：MEOWSE_HOME（資料目錄）、MEOWSE_PI（pi 路徑）、MEOWSE_PORT、MEOWSE_BIND（主 server 綁定位址，預設 0.0.0.0；設 127.0.0.1 只限本機）、MEOWSE_TOKEN、MEOWSE_DEMO=1、MEOWSE_BROWSER（Chrome/Edge 路徑）",
         VERSION

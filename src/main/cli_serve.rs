@@ -261,19 +261,22 @@ fn cli_extension_desktop_b(args: &[String], home: &std::path::Path, _token: &str
 
 
 /// Phase3 深度攤平：update 檢查結果處理（原 cli_update arm 本體）。
-fn cli_update_info(args: &[String], home: &std::path::Path, info: &serde_json::Value) {
+fn cli_update_info(args: &[String], home: &std::path::Path, info: &serde_json::Value,
+                   headers: &[(String, String)]) {
     let latest = info["latest"].as_str().unwrap_or("");
     if info["updateAvailable"].as_bool() != Some(true) {
-        effects::out!("已是最新版 v{}（最新 release v{}）", VERSION, latest);
+        effects::out!("已是最新版 v{}（來源最新 v{}，{}）", VERSION, latest, info["sourceLabel"].as_str().unwrap_or(""));
     } else if args.iter().any(|a| a == "--check") {
         effects::out!("有新版 v{}（目前 v{}）：{}", latest, VERSION,
             info["htmlUrl"].as_str().unwrap_or(""));
         effects::out!("執行 `meowse update` 下載並替換（備份舊版+校驗 checksum，重啟生效）");
     } else {
-        match meowse::v10::download_update(
+        match meowse::v10::download_update_auth(
             info["assetUrl"].as_str().unwrap_or(""),
             info["checksumsUrl"].as_str().unwrap_or(""),
             info["assetName"].as_str().unwrap_or(""),
+            headers,
+            info["sha256"].as_str().unwrap_or(""),
         ) {
             Ok((bytes, verified, digest)) => {
                 let exe = effects::current_exe().unwrap_or_else(|_| {
@@ -308,7 +311,7 @@ fn cli_update_info(args: &[String], home: &std::path::Path, info: &serde_json::V
                         effects::out!(
                             "已更新 v{} -> v{}（{} bytes，sha256 {}…，checksum {}）。舊版備份：{}。{}",
                             VERSION, latest, bytes.len(), &digest[..12],
-                            if verified { "已校驗" } else { "release 無 SHA256SUMS，未校驗" },
+                            if verified { "已校驗" } else { "來源未提供 SHA256，未校驗" },
                             backup.display(), restart_note)
                     }
                     Err(e) => { effects::log!("更新失敗：{}", e); effects::process_exit(1); }
@@ -326,8 +329,14 @@ pub(super) fn cli_update(args: &[String], home: &std::path::Path, _token: &str, 
     match args.first().map(|s| s.as_str()) {
             Some("update") => {
             let settings = meowse::v10::load_update_settings(&home);
-            match meowse::v10::check_update(&settings, VERSION) {
-                Ok(info) => cli_update_info(&args, &home, &info),
+            // CLI 讀不到已解鎖憑證庫：vault 認證會誠實報錯並給下一步
+            let checked = meowse::v10::check_update(&settings, VERSION, None)
+                .and_then(|info| {
+                    meowse::v10::auth_headers(&settings, None)
+                        .map(|headers| (info, headers))
+                });
+            match checked {
+                Ok((info, headers)) => cli_update_info(&args, &home, &info, &headers),
                 Err(e) => {
                     effects::log!("檢查更新失敗：{}", e);
                     effects::process_exit(1);

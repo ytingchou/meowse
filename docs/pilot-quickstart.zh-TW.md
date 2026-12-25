@@ -1,4 +1,4 @@
-# Meowse 同事試用：一頁安裝說明（v0.24.2）
+# Meowse 同事試用：一頁安裝說明（v0.24.3）
 
 給第一次用的同事：不用安裝、不用管理員權限、資料只存在你自己的電腦。
 
@@ -13,7 +13,7 @@
 2. **clone**：`git clone` 專案後用 `dist/meowse-windows-x86_64.exe`（不用自己 build）。
 
 把 exe 放到你喜歡的資料夾（例如桌面 `Meowse` 資料夾）。
-拿到後先確認版本：在 exe 資料夾開 PowerShell 跑 `.\meowse-windows-x86_64.exe --version`，應顯示 `meowse 0.24.2`；不是的話跟主持人換一份，不要用舊版試。
+拿到後先確認版本：在 exe 資料夾開 PowerShell 跑 `.\meowse-windows-x86_64.exe --version`，應顯示 `meowse 0.24.3`；不是的話跟主持人換一份，不要用舊版試。
 
 ## 第一次啟動（約 3 分鐘）
 
@@ -32,7 +32,7 @@
 .\meowse-windows-x86_64.exe doctor
 ```
 
-doctor 全綠（Pi 找到、模型配對、extension 已安裝）就是就緒。更新 Meowse 後重跑一次 `install-extension`。
+doctor 全綠（Pi 找到、模型配對、extension 已安裝）就是就緒。更新 Meowse 後重跑一次 `install-extension`。尋找更新版預設關閉、也不預設連外部網站；要查新版先在設定＞一般＞軟體更新設定公司私人 GitLab/Azure/manifest 來源（見 docs/update-source.zh-TW.md）。
 
 ## 跟同事的助理連線（試用任務卡會帶你做一次）
 
@@ -45,7 +45,7 @@ doctor 全綠（Pi 找到、模型配對、extension 已安裝）就是就緒。
 
 ## 從舊版升級（資料自動 migration）
 
-之前用過舊版 Meowse 的人，換 v0.24.2 exe 直接開就好：
+之前用過舊版 Meowse 的人，換 v0.24.3 exe 直接開就好：
 
 - 舊資料（v0.7 以前到 v0.24.1 都支援）啟動時**自動升級**，不用手動搬檔或匯出匯入。
 - 升級前會自動備份到資料目錄 `backups/migration-<時間戳>-…/`（保留最近 3 份），升級後自動驗證筆數；失敗會自動還原並進入唯讀保護，不會毀資料。中途關掉或斷電，下次啟動會自動處理。

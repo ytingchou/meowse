@@ -84,6 +84,19 @@ schedule 定義/驗證 → scheduler 執行（running 登記 RAII 防重疊）
   → 背景回合（chat）→ 結果進 Inbox/通知（desktop）
 ```
 
+### 更新檢查（v0.24.3）
+
+```
+設定＞一般（11-settings-general）→ PUT /api/update（api_settings 驗證）
+  → update.json（v10::update_source 設定/遷移；舊設定遷移為未設定+關閉）
+手動檢查/每日自動（預設關）→ app::settings::desktop_update
+  → v10::check_update（未設定零請求）
+  → 私人 GitLab releases/tags | 私人 Azure tags | manifest JSON
+  → v10::update_http（effects 閘門 + OS TLS；跨主機 redirect 剝認證）
+下載/套用 → v10::update（SHA256 校驗/備份/替換）→ v14 pending 回退
+認證：env 變數或 vault 條目（只存引用名稱；vault 值由 app 層解鎖後傳入）
+```
+
 ## 邊界規則
 
 - 模組引用白名單：`tools/check_boundaries.py` R1，新增邊先登記。

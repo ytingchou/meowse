@@ -1,7 +1,7 @@
-# Meowse 試用主持人手冊（給 Yuting，v0.24.2）
+# Meowse 試用主持人手冊（給 Yuting，v0.24.3）
 
 ## 發放前檢查（主持人先做，別讓同事踩）
-- [ ] exe 版本確認：`--version` 顯示 `meowse 0.24.2`。注意 dist 內 Windows exe 曾因本機缺 mingw 未重建（v0.24.2 遷移版 Windows 產物待 CI 或有 mingw 機器補建），發放前務必驗版本，不要發到舊 exe。
+- [ ] exe 版本確認：`--version` 顯示 `meowse 0.24.3`。注意 dist 內 Windows exe 曾因本機缺 mingw 未重建（v0.24.3 遷移版 Windows 產物待 CI 或有 mingw 機器補建），發放前務必驗版本，不要發到舊 exe。
 - [ ] 自己先跑一次 `install-extension` + `doctor` 全綠，含資料版本顯示。
 - [ ] 若同事有舊版資料：提醒先手動複製一份資料目錄，再換新版開（自動 migration 有備份/回滾，Windows 真機未實機驗證，多一層保險）；升級後重跑 `install-extension`；不要降版。
 - [ ] 連線任務需要兩台同區網/VPN 且防火牆放行：先跟一位同事互加成功一次，確認公司網路不擋，再排進任務卡時段。

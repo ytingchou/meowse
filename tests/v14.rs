@@ -429,20 +429,18 @@ fn fake_release_server(asset: Vec<u8>, sums: String, latest: &str) -> u16 {
                 let n = stream.read(&mut buf).unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
                 let path = req.split_whitespace().nth(1).unwrap_or("").to_string();
-                let (ctype, body): (&str, Vec<u8>) = if path.contains("/releases/latest") {
+                let (ctype, body): (&str, Vec<u8>) = if path.contains("/manifest.json") {
                     let v = json!({
-                        "tag_name": format!("v{}", latest),
-                        "html_url": "http://127.0.0.1/release",
-                        "published_at": "2026-12-21T00:00:00Z",
-                        "body": "fake release notes",
+                        "version": latest,
+                        "htmlUrl": "http://127.0.0.1/release",
+                        "publishedAt": "2026-12-21T00:00:00Z",
+                        "notes": "fake manifest notes",
                         "assets": [
                             {"name": meowse::v10::platform_asset_name(),
-                             "browser_download_url": format!("http://127.0.0.1:{}/dl/asset", port),
-                             "size": asset.len()},
-                            {"name": "SHA256SUMS.txt",
-                             "browser_download_url": format!("http://127.0.0.1:{}/dl/SHA256SUMS.txt", port),
-                             "size": sums.len()}
-                        ]
+                             "url": format!("http://127.0.0.1:{}/dl/asset", port),
+                             "size": asset.len()}
+                        ],
+                        "checksumsUrl": format!("http://127.0.0.1:{}/dl/SHA256SUMS.txt", port)
                     });
                     ("application/json", v.to_string().into_bytes())
                 } else if path == "/dl/asset" {
@@ -479,8 +477,8 @@ fn update_modes_download_stage_apply_confirm() {
     let exe = exe_dir.join("meowse");
     std::fs::write(&exe, b"OLD-BINARY-CONTENT").unwrap();
     let auth = util::new_id("auth");
-    std::env::set_var("MEOWSE_UPDATE_API", format!("http://127.0.0.1:{}", rel_port));
-    std::env::set_var("MEOWSE_UPDATE_REPO", "fake/meowse");
+    std::env::set_var("MEOWSE_UPDATE_SOURCE_KIND", "manifest");
+    std::env::set_var("MEOWSE_UPDATE_SOURCE_URL", format!("http://127.0.0.1:{}/manifest.json", rel_port));
     std::env::set_var("MEOWSE_UPDATE_EXE", exe.display().to_string());
     let app = App::new(home.clone(), auth.clone(), true);
     let port = start_server(app.clone());
@@ -556,8 +554,8 @@ fn update_modes_download_stage_apply_confirm() {
         items
     );
 
-    std::env::remove_var("MEOWSE_UPDATE_API");
-    std::env::remove_var("MEOWSE_UPDATE_REPO");
+    std::env::remove_var("MEOWSE_UPDATE_SOURCE_KIND");
+    std::env::remove_var("MEOWSE_UPDATE_SOURCE_URL");
     std::env::remove_var("MEOWSE_UPDATE_EXE");
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&exe_dir);

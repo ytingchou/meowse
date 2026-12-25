@@ -145,13 +145,45 @@ function genAdvancedHtml(g){
     </details>
     <details class="card set-group"><summary>${t("update")}</summary>
     <div class="card">
-      <div class="row"><span class="grow">Meowse v${esc(status.version)}${upd&&upd.lastLatest?` · 最新已知 v${esc(upd.lastLatest)}`:""}
+      <div class="row"><span class="grow">目前版本 Meowse v${esc(status.version)}${upd&&upd.lastLatest?` · 最新已知 v${esc(upd.lastLatest)}`:""}
         ${upd&&upd.updateAvailable?'<span class="pill warn">有新版</span>':""}</span></div>
       <p class="muted small">${upd?esc(upd.note||""):"讀不到更新狀態"}</p>
+      <p class="muted small">目前來源：${upd?esc(upd.sourceLabel||"尚未設定更新來源"):"尚未設定更新來源"}${upd&&upd.configured?"":"（未設定前不會連線檢查）"}</p>
       ${upd&&upd.lastError?`<p class="muted small">⚠️ 上次檢查失敗：${esc(upd.lastError)}</p>`:""}
-      ${upd&&upd.lastCheckMs?`<p class="muted small">上次檢查：${fmtTime(upd.lastCheckMs)} · 來源 ${esc(upd.repo||"")}（${esc(upd.assetName||"")}）</p>`:""}
+      ${upd&&upd.lastCheckMs?`<p class="muted small">上次檢查：${fmtTime(upd.lastCheckMs)} · 本平台執行檔 ${esc(upd.assetName||"")}</p>`:""}
+      <div class="field"><label for="updKind">更新來源</label>
+        <select id="updKind" aria-label="更新來源">
+          <option value="none" ${!upd||upd.sourceKind==="none"?"selected":""}>未設定（不尋找更新版）</option>
+          <option value="gitlab" ${upd&&upd.sourceKind==="gitlab"?"selected":""}>私人 GitLab</option>
+          <option value="azure" ${upd&&upd.sourceKind==="azure"?"selected":""}>私人 Azure DevOps</option>
+          <option value="manifest" ${upd&&upd.sourceKind==="manifest"?"selected":""}>自訂 manifest URL（內網靜態 JSON）</option>
+        </select></div>
+      <div class="field"><label for="updUrl">來源位址</label>
+        <input id="updUrl" value="${upd?esc(upd.sourceUrl||""):""}" placeholder="https://gitlab.example.internal">
+        <span class="muted small">GitLab 填服務基底（例 https://gitlab.example.internal）；Azure 填組織/collection 基底（例 https://azure.example.internal/DefaultCollection）；manifest 填 JSON 完整位址（例 https://files.example.internal/meowse/manifest.json）。</span></div>
+      <div class="field"><label for="updProject">專案路徑／專案名稱</label>
+        <input id="updProject" value="${upd?esc(upd.project||""):""}" placeholder="team/meowse">
+        <span class="muted small">GitLab 填群組/專案路徑（例 team/meowse）；Azure 填專案名稱；manifest 不用填。</span></div>
+      <div class="field"><label for="updRepo">Repo 名稱（只有 Azure 需要）</label>
+        <input id="updRepo" value="${upd?esc(upd.repo||""):""}" placeholder="meowse"></div>
+      <div class="field"><label for="updTagPattern">Tag 規則</label>
+        <input id="updTagPattern" value="${upd?esc(upd.tagPattern||"v*"):"v*"}" placeholder="v*">
+        <span class="muted small">符合規則的 tag 裡挑最高版本，* 是萬用字元（例 v*）。manifest 不用填。</span></div>
+      <div class="field"><label for="updAssetPath">Repo 內執行檔路徑</label>
+        <input id="updAssetPath" value="${upd?esc(upd.assetPath||"dist/{asset}"):"dist/{asset}"}" placeholder="dist/{asset}">
+        <span class="muted small">GitLab 無 release 附件、Azure 查 tag 時，用這個路徑抓執行檔（{asset} 會代入本平台檔名，同目錄放 SHA256SUMS.txt 一起校驗）。</span></div>
+      <div class="field"><label for="updAuthKind">認證方式</label>
+        <select id="updAuthKind" aria-label="認證方式">
+          <option value="none" ${!upd||upd.authKind==="none"?"selected":""}>不需認證</option>
+          <option value="env" ${upd&&upd.authKind==="env"?"selected":""}>環境變數</option>
+          <option value="vault" ${upd&&upd.authKind==="vault"?"selected":""}>加密憑證庫條目</option>
+        </select></div>
+      <div class="field"><label for="updAuthRef">環境變數名稱／憑證庫條目名稱</label>
+        <input id="updAuthRef" value="${upd?esc(upd.authRef||""):""}" placeholder="MEOWSE_UPDATE_CREDENTIAL">
+        <span class="muted small">只填名稱，不要填值：值放在環境變數或憑證庫裡，不會顯示在畫面上。</span></div>
+      <div class="row"><button class="btn" id="updSaveSource">儲存更新來源</button></div>
       <div class="set-row"><span class="grow"><label for="updEnabled">每日自動檢查更新</label><br>
-        <span class="muted small">預設關閉（公司離線不非預期外連）；開啟後每日連 GitHub 檢查一次，關閉後不連外檢查</span></span>
+        <span class="muted small">預設關閉；開啟後每日連你上面設定的來源檢查一次，關閉後不自動連線（手動按「檢查更新」仍可查）</span></span>
         <label class="switch"><input type="checkbox" id="updEnabled" ${upd&&upd.enabled?"checked":""} aria-label="每日自動檢查更新"><i></i></label></div>
       <div class="set-row"><span class="grow"><label for="updMode">更新模式</label><br>
         <span class="muted small">只通知（預設）／自動下載暫存／自動套用並由 supervisor 重啟（新版啟動失敗自動回退舊版）</span></span>
@@ -168,7 +200,6 @@ function genAdvancedHtml(g){
         <button class="btn primary" id="updApply" ${upd&&upd.updateAvailable?"":"disabled"}>${t("applyUpdate")}</button>
       </div>
       <div id="updOut" style="margin-top:10px" role="status" aria-live="polite"></div>
-    </div>
     </details>`;
 }
 function genSystemHtml(g){
@@ -314,22 +345,47 @@ function bindGenDesktopUpdate(saveCfg,saveDesktop){
   $("#cfgLang").onchange=async e=>{
     await saveCfg({language:e.target.value});
     applyI18n();renderNav();guard(renderSetPane())};
+  const updSaveEl=$("#updSaveSource");
+  if(updSaveEl)updSaveEl.onclick=async()=>{
+    const out=$("#updOut");
+    try{
+      await put("/api/update",{
+        sourceKind:$("#updKind").value,
+        sourceUrl:$("#updUrl").value.trim(),
+        project:$("#updProject").value.trim(),
+        repo:$("#updRepo").value.trim(),
+        tagPattern:$("#updTagPattern").value.trim()||"v*",
+        assetPath:$("#updAssetPath").value.trim()||"dist/{asset}",
+        authKind:$("#updAuthKind").value,
+        authRef:$("#updAuthRef").value.trim()});
+      toast("更新來源已儲存");
+      guard(renderSetPane());
+    }catch(e){
+      setHtml(out,`<p class="small">⚠️ 儲存失敗：${esc(e.message||String(e))}</p>`);
+    }};
   const updEnabledEl=$("#updEnabled");
   if(updEnabledEl)updEnabledEl.onchange=async e=>{
-    await put("/api/update",{enabled:e.target.checked});toast(t("saved"))};
+    try{
+      await put("/api/update",{enabled:e.target.checked});toast(t("saved"));
+    }catch(err){
+      e.target.checked=!e.target.checked;
+      const out=$("#updOut");
+      if(out)setHtml(out,`<p class="small">⚠️ ${esc(err.message||String(err))}</p>`);
+    }};
   const updModeEl=$("#updMode");
   if(updModeEl)updModeEl.onchange=async e=>{
     await put("/api/update",{mode:e.target.value});
     toast("更新模式已儲存："+e.target.selectedOptions[0].textContent)};
   const updDownloadEl=$("#updDownload");
   if(updDownloadEl)updDownloadEl.onclick=async()=>{
+    if(!await confirmDialog("下載新版？","將從你設定的更新來源下載新版並校驗 SHA256（來源有提供時），先暫存不套用；按「套用更新」才會替換執行檔。","下載"))return;
     const out=$("#updOut");setHtml(out,'<p class="muted small">下載並校驗中…</p>');
     try{
       const r=await post("/api/update/download",{});
       setHtml(out,`<p class="small">✅ ${esc(r.message||"已下載暫存")}</p>`);
       guard(renderSetPane());
     }catch(e){
-      setHtml(out,`<p class="small">⚠️ 下載失敗：${esc(e.message||String(e))}（離線時請手動 sync 新版）</p>`);
+      setHtml(out,`<p class="small">⚠️ 下載失敗：${esc(e.message||String(e))}</p>`);
     }};
   const updCheckEl=$("#updCheck");
   if(updCheckEl)updCheckEl.onclick=async()=>{
@@ -337,15 +393,15 @@ function bindGenDesktopUpdate(saveCfg,saveDesktop){
     try{
       const r=await post("/api/update/check",{});
       setHtml(out,r.updateAvailable
-        ?`<p class="small">有新版 v${esc(r.latest)}（目前 v${esc(r.current)}）。${r.assetUrl?"可按「下載並更新」（備份舊版+校驗 checksum）。":"此 release 無本平台 asset，請手動下載。"}</p>`
-        :`<p class="small">已是最新版 v${esc(r.current)}。</p>`);
+        ?`<p class="small">有新版 v${esc(r.latest)}（目前 v${esc(r.current)}，來源：${esc(r.sourceLabel||"")}）。${r.assetUrl?"可按「下載新版」下載並校驗，之後再套用。":"來源沒有本平台執行檔，下一步：確認來源已放該檔，或手動 sync 新版。"}</p>`
+        :`<p class="small">已是最新版 v${esc(r.current)}（來源：${esc(r.sourceLabel||"")}，最新 v${esc(r.latest)}）。</p>`);
       guard(renderSetPane());
     }catch(e){
-      setHtml(out,`<p class="small">⚠️ 檢查失敗：${esc(e.message||String(e))}（離線/防火牆擋外網時請手動 sync 新版）</p>`);
+      setHtml(out,`<p class="small">⚠️ 檢查失敗：${esc(e.message||String(e))}</p>`);
     }};
   const updApplyEl=$("#updApply");
   if(updApplyEl)updApplyEl.onclick=async()=>{
-    if(!await confirmDialog("套用更新？","將校驗 SHA256SUMS、備份舊版後替換執行檔；supervisor 會自動帶新版重啟，啟動失敗自動回退舊版。","更新"))return;
+    if(!await confirmDialog("套用更新？","將從你設定的來源下載（或用已下載暫存）、校驗 SHA256（來源有提供時）、備份舊版後替換執行檔；supervisor 會自動帶新版重啟，啟動失敗自動回退舊版。","更新"))return;
     const out=$("#updOut");setHtml(out,'<p class="muted small">套用更新中…</p>');
     try{
       const r=await post("/api/update/apply",{});
