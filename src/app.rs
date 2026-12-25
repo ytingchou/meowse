@@ -269,13 +269,25 @@ impl App {
         // v0.20.1 背景預熱對話＋記憶索引：只短暫借 store 取 Arc/home/對話
         // 快照，建索引期間不握 store 鎖；完成前搜尋 API 標 indexing
         {
-            let (chat_idx, mem_idx, home, chats) = app.store
+            let (chat_idx, mem_idx, home) = app.store
                 .lock_recover().index_handles();
             let app2 = app.clone();
             effects::spawn_thread(move || {
                 mem_idx.write_recover().sync_home(&home);
-                chat_idx.write_recover()
-                    .sync_chats(&chats, true);
+                // v0.24.1 分批預熱：每批短暫鎖 store clone 32 個對話，
+                // 不 clone 全庫、不長時間握鎖擋 API。
+                let mut start = 0usize;
+                loop {
+                    let batch = app2.store.lock_recover()
+                        .clone_chats_batch(start, 32);
+                    if batch.is_empty() {
+                        break;
+                    }
+                    start += batch.len();
+                    chat_idx.write_recover().warm_add(&batch);
+                }
+                let live = app2.store.lock_recover().chat_ids();
+                chat_idx.write_recover().warm_finish(&live);
                 app2.search_warming.store(false, std::sync::atomic::Ordering::SeqCst);
             });
         }

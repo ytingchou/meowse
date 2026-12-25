@@ -9,6 +9,10 @@ use std::time::Duration;
 use crate::util;
 use crate::util::LockExt;
 
+mod pool;
+pub use self::pool::thread_pool_stats;
+use self::pool::{ConnPool, SseHub};
+
 pub struct Request {
     pub method: String,
     pub path: String,
@@ -415,7 +419,9 @@ pub fn resolve_bind_addr(
             config.trim()))
 }
 
-/// 手寫 HTTP server：thread-per-connection（上限 128 條，超限直接關閉）。
+/// 手寫 HTTP server：動態執行緒池（上限 64 worker + 佇列 64，
+/// 總連線上限 128，超限直接關閉；SSE 走單執行緒 multiplexer，
+/// 見 http/pool.rs）。
 /// v0.8：keep-alive、gzip（Accept-Encoding 協商）、ETag/304、413 明確錯誤。
 /// v0.11：可綁任意位址（區網模式）、可停（stop flag）、可選 TLS 1.3
 /// （手寫，見 v11::TlsStream）。主 server 預設綁 0.0.0.0 明文（區網可達，
@@ -472,6 +478,8 @@ pub fn serve_bind(
         });
     }
     let active = Arc::new(AtomicUsize::new(0));
+    let conn_pool = ConnPool::new();
+    let sse_hub = SseHub::new(stop.clone());
     loop {
         if stop.load(Ordering::SeqCst) {
             return Ok(());
@@ -488,9 +496,19 @@ pub fn serve_bind(
                 let h = handler.clone();
                 let active = active.clone();
                 let tls = tls.clone();
+                let hub = sse_hub.clone();
                 let peer = peer_addr.ip().to_string();
                 active.fetch_add(1, Ordering::SeqCst);
-                effects::spawn_thread(move || serve_conn(s, h, peer, active, tls));
+                let active_job = active.clone();
+                let submitted = conn_pool.submit(move || {
+                    serve_conn(s, h, peer, active_job, tls, hub)
+                });
+                if !submitted {
+                    // 佇列滿背壓：關閉連線（s 已移入 job 一併 drop），
+                    // 計數由 job 內的 ActiveGuard 在 drop 時歸還——
+                    // job 未執行即 drop，guard 不存在，這裡手動歸還。
+                    active.fetch_sub(1, Ordering::SeqCst);
+                }
             }
             Err(_) => {
                 if stop.load(Ordering::SeqCst) {
@@ -511,12 +529,18 @@ fn wants_keep_alive(req: &Request) -> bool {
     }
 }
 
-fn handle_conn<S: Read + Write>(stream: S, handler: Handler, peer: String) {
+enum ConnEnd<S> {
+    Done,
+    /// SSE：把 stream 還給呼叫端決定 mux 交接或原地寫入
+    Sse(BufReader<S>, SseReceiver),
+}
+
+fn handle_conn<S: Read + Write>(stream: S, handler: Handler, peer: String) -> ConnEnd<S> {
     let mut reader = BufReader::new(stream);
     loop {
         let mut req = match parse_request(&mut reader) {
             ParseResult::Req(r) => r,
-            ParseResult::Closed => return,
+            ParseResult::Closed => return ConnEnd::Done,
             ParseResult::TooLarge => {
                 let body = "{\"error\":\"請求 body 超過 64MB 上限\"}";
                 let head = format!(
@@ -526,7 +550,7 @@ fn handle_conn<S: Read + Write>(stream: S, handler: Handler, peer: String) {
                 let _ = reader.get_mut().write_all(head.as_bytes());
                 let _ = reader.get_mut().write_all(body.as_bytes());
                 let _ = reader.get_mut().flush();
-                return;
+                return ConnEnd::Done;
             }
         };
         req.peer = peer.clone();
@@ -549,12 +573,11 @@ fn handle_conn<S: Read + Write>(stream: S, handler: Handler, peer: String) {
             Response::Bytes { status, content_type, body, extra_headers } => {
                 if !write_bytes_response(reader.get_mut(), status, content_type, body,
                     extra_headers, keep_alive, accept_gzip, &if_none_match, is_get) {
-                    return;
+                    return ConnEnd::Done;
                 }
             }
             Response::Sse(rx) => {
-                write_sse_response(reader.get_mut(), rx);
-                return;
+                return ConnEnd::Sse(reader, rx);
             }
         }
     }
@@ -665,7 +688,7 @@ fn write_sse_response<S: Write>(w: &mut S, rx: SseReceiver) {
 
 /// v0.20.1：有界佇列（256）——慢訂閱者不再無界累積記憶體；
 /// broadcast 端 try_send，滿了就斷開該訂閱（前端 EventSource 自動重連）。
-pub(crate) fn sse_channel() -> (SyncSender<String>, SseReceiver, Arc<AtomicBool>) {
+pub fn sse_channel() -> (SyncSender<String>, SseReceiver, Arc<AtomicBool>) {
     let (tx, rx) = sync_channel(256);
     let alive = Arc::new(AtomicBool::new(true));
     (tx, SseReceiver { rx, alive: alive.clone() }, alive)
@@ -679,6 +702,7 @@ fn serve_conn(
     peer: String,
     active: Arc<AtomicUsize>,
     tls: Option<Arc<crate::v11::TlsServerConfig>>,
+    hub: SseHub,
 ) {
     // v0.15：RAII 歸還計數＋catch_unwind 隔離。
     // handler panic 不再洩漏 active 計數（累積 128 次
@@ -697,13 +721,24 @@ fn serve_conn(
     let _ = s.set_write_timeout(Some(Duration::from_secs(30)));
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         match tls {
-            // TLS 握手失敗直接關閉（不洩漏細節）
+            // TLS 握手失敗直接關閉（不洩漏細節）；TLS SSE 維持
+            // 連線執行緒寫入（TlsStream 無法進 mux，量少語意不變）
             Some(cfg) => {
                 if let Ok(stream) = crate::v11::TlsStream::accept(s, &cfg) {
-                    handle_conn(stream, h, peer)
+                    if let ConnEnd::Sse(mut reader, rx) = handle_conn(stream, h, peer) {
+                        write_sse_response(reader.get_mut(), rx);
+                    }
                 }
             }
-            None => handle_conn(s, h, peer),
+            None => {
+                if let ConnEnd::Sse(reader, rx) = handle_conn(s, h, peer) {
+                    // 明文 SSE 交 mux 單執行緒管理，worker 立即釋放；
+                    // mux 滿退回原地寫入（舊行為）
+                    if let Err((mut stream, rx)) = hub.submit(reader.into_inner(), rx) {
+                        write_sse_response(&mut stream, rx);
+                    }
+                }
+            }
         }
     }));
     if result.is_err() {

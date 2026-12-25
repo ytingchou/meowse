@@ -419,22 +419,34 @@ impl Store {
                 e.1 += 1;
             }
         }
-        let mut scored: Vec<(f64, u32, Value)> = Vec::with_capacity(acc.len());
+        // v0.24.1：先計分排序取 top-k，Value/snippet 只建給回傳筆數
+        // （舊版對全部命中建 Value + to_lowercase，common 詞數千筆全付）。
+        // 片語加分用 contains_lower 零配置檢查，公式/排序語意不變。
+        let mut scored: Vec<(f64, u32, usize)> = Vec::with_capacity(acc.len());
         for (id, (mut score, matched)) in acc {
             let doc = &idx.docs[id as usize];
             score *= 0.5 + 0.5 * (matched as f64 / terms.len() as f64);
-            if ql.chars().count() >= 2 && doc.text.to_lowercase().contains(&ql) { score += 2.0; }
-            scored.push((score, id, json!({"path": doc.path, "line": doc.line,
-                "score": (score * 1000.0).round() / 1000.0, "method": "tfidf-bigram",
-                "matchedTerms": matched, "totalTerms": terms.len(),
-                "snippet": doc.text.chars().take(200).collect::<String>()})));
+            if ql.chars().count() >= 2 && contains_lower(&doc.text, &ql, doc.has_cased) { score += 2.0; }
+            scored.push((score, id, matched));
         }
         // 分數降冪；同分以文件序（檔案/行序）穩定排序，與舊全掃一致
-        scored.sort_by(|a, b| b.0.partial_cmp(&a.0)
-            .unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+        let cmp = |a: &(f64, u32, usize), b: &(f64, u32, usize)| {
+            b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1))
+        };
         let total = scored.len();
         let truncated = total > limit;
-        let mut out: Vec<Value> = scored.into_iter().take(limit).map(|(_, _, v)| v).collect();
+        if limit > 0 && total > limit {
+            scored.select_nth_unstable_by(limit - 1, cmp);
+            scored.truncate(limit);
+        }
+        scored.sort_by(cmp);
+        let mut out: Vec<Value> = scored.into_iter().take(limit).map(|(score, id, matched)| {
+            let doc = &idx.docs[id as usize];
+            json!({"path": idx.doc_path(doc), "line": doc.line,
+                "score": (score * 1000.0).round() / 1000.0, "method": "tfidf-bigram",
+                "matchedTerms": matched, "totalTerms": terms.len(),
+                "snippet": doc.text.chars().take(200).collect::<String>()})
+        }).collect();
         for v in out.iter_mut() {
             v["truncated"] = json!(truncated);
             v["totalMatches"] = json!(total);

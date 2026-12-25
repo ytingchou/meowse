@@ -291,12 +291,12 @@ fn backup_preview_dry_run_and_restore_consistency() {
 
 #[test]
 fn version_bumped_and_extensions_synced() {
-    assert_eq!(meowse::app::VERSION, "0.24.0");
+    assert_eq!(meowse::app::VERSION, "0.24.1");
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     for name in ["meowse-agent-tools.ts", "meowse-approval.ts",
                  "meowse-browser.ts", "meowse-mcp.ts"] {
         let text = std::fs::read_to_string(root.join("extensions").join(name)).unwrap();
-        assert!(text.contains("Meowse extension version: 0.24.0"),
+        assert!(text.contains("Meowse extension version: 0.24.1"),
             "{} 版本字串未同步", name);
     }
 }

@@ -51,12 +51,12 @@
 | `src/app/integrations.rs` + `integrations/` | 媒體/workflow/Telegram/Library 匯入 |
 | `src/app/space.rs` / `status.rs` / `memory.rs` / `backup.rs` / `web.rs` | Space 資料層 / 狀態彙總 / 記憶 / 備份還原 / web_search·fetch 與 citations |
 | `src/effects.rs` | **副作用閘門**（見下） |
-| `src/store.rs` + `store/` | 本地資料模型、journal、index、持久化 |
+| `src/store.rs` + `store/` | 本地資料模型、journal、index、持久化（`store/diff.rs` 增量 diff/訊息級 journal op、`store/memindex.rs` 記憶 TF-IDF 索引，v0.24.1） |
 | `src/pi.rs` + `pi/` | Pi Coding Agent 程序發現與 session RPC |
 | `src/mcp.rs` + `mcp/` | MCP client（stdio/HTTP/TLS） |
 | `src/browser.rs` + `browser/` | 本機瀏覽器 CDP 自動化 |
 | `src/desktop.rs` + `desktop/` | 匣/通知/autostart/平台整合 |
-| `src/http.rs` | 自製 HTTP server/client 基礎 |
+| `src/http.rs` + `http/pool.rs` | 自製 HTTP server/client 基礎；pool = 動態執行緒池 + SSE multiplexer（v0.24.1） |
 | `src/util.rs` | 葉子工具（已知例外：引用 v11 的 random_hex） |
 | `src/v09.rs`…`src/v20.rs`（+同名子目錄） | 世代功能模組：v09 基礎、v10 文件/更新、v11 語音/備份/TLS、v12 OAuth/workflow、v13 資料庫/Space、v14 桌面、v15 程序守護、v162 擴充安裝、v20 connector 匯出入。新功能優先放 app 領域模組，不要再開新 vNN，除非是獨立世代功能 |
 

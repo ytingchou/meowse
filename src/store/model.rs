@@ -406,11 +406,28 @@ pub(super) const META_FILE: &str = "data.meta.json";
 pub(super) const BAK_FILE: &str = "data.json.bak-v07";
 
 
+/// v0.24.1 P1 dirty-tracking 的 baseline：已落盤狀態的指紋表。
+/// compute_diff 只產生「待套用」delta（PendingBaseline，見 diff.rs），
+/// journal append 成功才套用——append 失敗 baseline 不動、下次 save
+/// 重試同一批 ops，崩潰安全語意與舊版全量重建 baseline 相同，
+/// 但不再每 save 重建全部 HashMap/order Vec（字串 clone O(全庫)）。
 #[derive(Default)]
 pub(super) struct Baseline {
-    coll: HashMap<&'static str, HashMap<String, u64>>,
-    order: HashMap<&'static str, Vec<String>>,
-    fields: HashMap<&'static str, u64>,
+    pub(super) coll: HashMap<&'static str, HashMap<String, u64>>,
+    pub(super) order: HashMap<&'static str, Vec<String>>,
+    pub(super) fields: HashMap<&'static str, u64>,
+    /// 每對話的 meta 指紋 + 逐訊息 (id 雜湊, 指紋)：訊息級 journal op 用
+    pub(super) chat_detail: HashMap<String, ChatDetail>,
+    /// diff 重用緩衝（序列化/逐訊息指紋），避免每 save 配置
+    pub(super) scratch: Vec<u8>,
+    pub(super) scratch_fps: Vec<u64>,
+    pub(super) scratch_ids: Vec<u64>,
+}
+
+pub(super) struct ChatDetail {
+    pub(super) meta_fp: u64,
+    pub(super) msg_id_hashes: Vec<u64>,
+    pub(super) msg_fps: Vec<u64>,
 }
 
 
@@ -432,7 +449,7 @@ pub(super) struct PersistState {
 
 
 /// 快速雜湊（8 bytes 一步的 FxHash 變體）：entity 變更偵測用，非密碼學。
-fn fast_hash(data: &[u8], mut h: u64) -> u64 {
+pub(super) fn fast_hash(data: &[u8], mut h: u64) -> u64 {
     let mut chunks = data.chunks_exact(8);
     for c in &mut chunks {
         h = (h.rotate_left(5) ^ u64::from_le_bytes(c.try_into().unwrap()))
@@ -471,7 +488,8 @@ pub const MSG_FINGERPRINT_FIELDS: &[&str] = &[
 pub const STEP_FINGERPRINT_FIELDS: &[&str] = &["name", "detail", "status"];
 
 
-pub fn chat_fingerprint(c: &Chat) -> u64 {
+/// 對話 meta 指紋（不含 messages、draft 走 sidecar 不進指紋）。
+pub(super) fn chat_meta_fingerprint(c: &Chat) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     h = hash_str(&c.id, h);
     h = hash_str(&c.title, h);
@@ -479,208 +497,73 @@ pub fn chat_fingerprint(c: &Chat) -> u64 {
     h = hash_i64(c.created_at, h);
     h = hash_i64(c.updated_at, h);
     h = fast_hash(&c.context_percent.to_bits().to_le_bytes(), h);
-    // v0.20.1 draft 不進指紋：草稿走 drafts.json sidecar，
-    // autosave 不再觸發整段對話 upsert（寫入放大主因）。
     h = hash_i64(c.pinned as i64, h);
     h = hash_i64(c.is_main as i64, h);
     h = hash_i64(c.last_read_at, h);
     h = hash_str(&c.turn_state, h);
-    h = hash_i64(c.turn_started_at, h);
-    h = hash_i64(c.messages.len() as i64, h);
-    for m in &c.messages {
-        h = hash_str(&m.id, h);
-        h = hash_str(&m.role, h);
-        h = hash_str(&m.text, h);
-        h = hash_i64(m.ts, h);
-        h = hash_str(&m.model, h);
-        h = hash_str(&m.reply_to, h);
-        h = hash_str(&m.reply_quote, h);
-        h = hash_str(&m.client_id, h);
-        h = hash_i64(m.reactions.len() as i64, h);
-        for r in &m.reactions {
-            h = hash_str(r, h);
+    hash_i64(c.turn_started_at, h)
+}
+
+/// Value 遞迴雜湊（不 stringify 配置字串；Map 為 BTree 順序確定）。
+fn hash_value(v: &Value, mut h: u64) -> u64 {
+    match v {
+        Value::Null => hash_i64(0, h),
+        Value::Bool(b) => hash_i64(1 + *b as i64, h),
+        Value::Number(n) => {
+            h = hash_i64(3, h);
+            if let Some(i) = n.as_i64() { hash_i64(i, h) }
+            else if let Some(u) = n.as_u64() { fast_hash(&u.to_le_bytes(), h) }
+            else { fast_hash(&n.as_f64().unwrap_or(0.0).to_bits().to_le_bytes(), h) }
         }
-        h = hash_i64(m.steps.len() as i64, h);
-        for st in &m.steps {
-            h = hash_str(&st.name, h);
-            h = hash_str(&st.detail, h);
-            h = hash_str(&st.status, h);
+        Value::String(t) => hash_str(t, hash_i64(4, h)),
+        Value::Array(a) => {
+            h = hash_i64(5 + a.len() as i64, h);
+            for x in a { h = hash_value(x, h); }
+            h
         }
-        h = hash_i64(m.usage.is_some() as i64, h);
-        if let Some(u) = &m.usage {
-            h = fast_hash(u.to_string().as_bytes(), h);
-        }
-        h = hash_i64(m.card.is_some() as i64, h);
-        if let Some(card) = &m.card {
-            h = fast_hash(card.to_string().as_bytes(), h);
-        }
-        h = hash_i64(m.attachments.len() as i64, h);
-        for a in &m.attachments {
-            h = fast_hash(a.to_string().as_bytes(), h);
+        Value::Object(o) => {
+            h = hash_i64(6 + o.len() as i64, h);
+            for (k, x) in o { h = hash_value(x, hash_str(k, h)); }
+            h
         }
     }
+}
+
+/// 單則訊息指紋（全欄位；新增 Msg/Step 欄位必須同步，見上方警告）。
+pub(super) fn msg_fingerprint(m: &Msg) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    h = hash_str(&m.id, h);
+    h = hash_str(&m.role, h);
+    h = hash_str(&m.text, h);
+    h = hash_i64(m.ts, h);
+    h = hash_str(&m.model, h);
+    h = hash_str(&m.reply_to, h);
+    h = hash_str(&m.reply_quote, h);
+    h = hash_str(&m.client_id, h);
+    h = hash_i64(m.reactions.len() as i64, h);
+    for r in &m.reactions { h = hash_str(r, h); }
+    h = hash_i64(m.steps.len() as i64, h);
+    for st in &m.steps {
+        h = hash_str(&st.name, h);
+        h = hash_str(&st.detail, h);
+        h = hash_str(&st.status, h);
+    }
+    h = hash_i64(m.usage.is_some() as i64, h);
+    if let Some(u) = &m.usage { h = hash_value(u, h); }
+    h = hash_i64(m.card.is_some() as i64, h);
+    if let Some(card) = &m.card { h = hash_value(card, h); }
+    h = hash_i64(m.attachments.len() as i64, h);
+    for a in &m.attachments { h = hash_value(a, h); }
     h
 }
 
-
-fn entity_hash<T: Serialize>(v: &T) -> (u64, Vec<u8>) {
-    let bytes = serde_json::to_vec(v).unwrap_or_default();
-    (fast_hash(&bytes, 0xcbf2_9ce4_8422_2325), bytes)
-}
-
-
-fn diff_coll<T: Serialize>(
-    name: &'static str,
-    items: &[T],
-    id_of: impl Fn(&T) -> &str,
-    fingerprint: Option<impl Fn(&T) -> u64>,
-    baseline: &Baseline,
-    ops: &mut Vec<String>,
-    new_coll: &mut HashMap<String, u64>,
-    changed_ids: &mut Vec<String>,
-    build_ops: bool,
-) -> Vec<String> {
-    let old = baseline.coll.get(name);
-    let mut order: Vec<String> = Vec::with_capacity(items.len());
-    for item in items {
-        let id = id_of(item);
-        order.push(id.to_string());
-        let (hash, bytes) = match &fingerprint {
-            Some(f) => (f(item), Vec::new()),
-            None => entity_hash(item),
-        };
-        new_coll.insert(id.to_string(), hash);
-        if build_ops && old.and_then(|m| m.get(id)) != Some(&hash) {
-            let raw = if bytes.is_empty() {
-                serde_json::to_vec(item).unwrap_or_default()
-            } else {
-                bytes
-            };
-            ops.push(format!(
-                "{{\"op\":\"upsert\",\"coll\":\"{}\",\"id\":{},\"v\":{}}}",
-                name,
-                serde_json::to_string(id).unwrap_or_else(|_| "\"\"".into()),
-                String::from_utf8_lossy(&raw)
-            ));
-            changed_ids.push(id.to_string());
-        }
+pub fn chat_fingerprint(c: &Chat) -> u64 {
+    let mut h = chat_meta_fingerprint(c);
+    h = hash_i64(c.messages.len() as i64, h);
+    for m in &c.messages {
+        h = hash_i64(msg_fingerprint(m) as i64, h);
     }
-    if build_ops {
-      if let Some(old_map) = old {
-        for id in old_map.keys() {
-            if !new_coll.contains_key(id) {
-                ops.push(format!(
-                    "{{\"op\":\"delete\",\"coll\":\"{}\",\"id\":{}}}",
-                    name,
-                    serde_json::to_string(id).unwrap_or_else(|_| "\"\"".into())
-                ));
-                changed_ids.push(id.clone());
-            }
-        }
-      }
-    }
-    if build_ops && baseline.order.get(name) != Some(&order) {
-        ops.push(format!(
-            "{{\"op\":\"order\",\"coll\":\"{}\",\"ids\":{}}}",
-            name,
-            serde_json::to_string(&order).unwrap_or_else(|_| "[]".into())
-        ));
-    }
-    order
-}
-
-
-fn diff_field<T: Serialize>(
-    name: &'static str,
-    value: &T,
-    baseline: &Baseline,
-    ops: &mut Vec<String>,
-    new_fields: &mut HashMap<&'static str, u64>,
-    build_ops: bool,
-) {
-    let (hash, bytes) = entity_hash(value);
-    new_fields.insert(name, hash);
-    if build_ops && baseline.fields.get(name) != Some(&hash) {
-        ops.push(format!(
-            "{{\"op\":\"field\",\"name\":\"{}\",\"v\":{}}}",
-            name,
-            String::from_utf8_lossy(&bytes)
-        ));
-    }
-}
-
-
-/// 計算 db 相對 baseline 的全部 ops 與新 baseline；回傳 (ops, new_baseline, 變更的 chat id)
-pub(super) fn compute_diff(db: &Db, baseline: &Baseline, build_ops: bool) -> (Vec<String>, Baseline, Vec<String>) {
-    let mut ops: Vec<String> = Vec::new();
-    let mut nb = Baseline::default();
-    let mut changed_chats: Vec<String> = Vec::new();
-    let mut sink: Vec<String> = Vec::new();
-    macro_rules! coll {
-        ($name:literal, $items:expr, $changed:expr) => {{
-            let mut m = HashMap::new();
-            let order = diff_coll(
-                $name,
-                $items,
-                |x| x.id.as_str(),
-                None::<fn(&_) -> u64>,
-                baseline,
-                &mut ops,
-                &mut m,
-                $changed,
-                build_ops,
-            );
-            nb.coll.insert($name, m);
-            nb.order.insert($name, order);
-        }};
-    }
-    {
-        let mut m = HashMap::new();
-        let order = diff_coll(
-            "chats",
-            &db.chats,
-            |x: &Chat| x.id.as_str(),
-            Some(chat_fingerprint as fn(&Chat) -> u64),
-            baseline,
-            &mut ops,
-            &mut m,
-            &mut changed_chats,
-            build_ops,
-        );
-        nb.coll.insert("chats", m);
-        nb.order.insert("chats", order);
-    }
-    coll!("goals", &db.goals, &mut sink);
-    coll!("tracking", &db.tracking, &mut sink);
-    coll!("schedules", &db.schedules, &mut sink);
-    coll!("feed", &db.feed, &mut sink);
-    coll!("ideas", &db.ideas, &mut sink);
-    coll!("inbox", &db.inbox, &mut sink);
-    coll!("subagents", &db.subagents, &mut sink);
-    diff_field("config", &db.config, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("usageDays", &db.usage_days, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("routes", &db.routes, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("connectors", &db.connectors, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("pinnedFiles", &db.pinned_files, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("trash", &db.trash, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("permissions", &db.permissions, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("taste", &db.taste, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("activity", &db.activity, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("patrolSnapshot", &db.patrol_snapshot, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("patrolDay", &db.patrol_day, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("patrolCount", &db.patrol_count, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("quietReviewDay", &db.quiet_review_day, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("quietReviewCount", &db.quiet_review_count, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("lastQuietReviewAt", &db.last_quiet_review_at, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("proactiveDay", &db.proactive_day, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("proactiveCounts", &db.proactive_counts, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("approvalHistory", &db.approval_history, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("alwaysAllow", &db.always_allow, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("claims", &db.claims, baseline, &mut ops, &mut nb.fields, build_ops);
-    // v0.20.1 Network 連線/邀請必須進 journal，否則重啟遺失（快照 compaction 前）
-    diff_field("connections", &db.connections, baseline, &mut ops, &mut nb.fields, build_ops);
-    diff_field("networkInvites", &db.network_invites, baseline, &mut ops, &mut nb.fields, build_ops);
-    (ops, nb, changed_chats)
+    h
 }
 
 
@@ -693,7 +576,9 @@ pub(super) fn apply_op(db: &mut Db, op: &Value) {
 fn apply_op_a(db: &mut Db, op: &Value) -> bool {
     let kind = op["op"].as_str().unwrap_or("");
     match kind {
-        "upsert" | "delete" | "order" => return apply_op_a_arm1(db, op),
+        "upsert" | "delete" | "order" | "chat-meta" | "msg-upsert" => {
+            return apply_op_a_arm1(db, op)
+        }
         _ => return false,
     }
 }
@@ -727,6 +612,30 @@ fn apply_op_a_arm1(db: &mut Db, op: &Value) -> bool {
                         }
                     }
                 };
+            }
+            // v0.24.1 訊息級 op：chat-meta 只換 meta 保留 messages；
+            // msg-upsert 以 id 取代或 append。舊 op（整段 upsert）相容讀。
+            // 兩者皆冪等，重複套用結果相同（compaction 崩潰重播安全）。
+            if kind == "chat-meta" {
+                if let Ok(meta) = serde_json::from_value::<Chat>(op["v"].clone()) {
+                    if let Some(slot) = db.chats.iter_mut().find(|c| c.id == meta.id) {
+                        let msgs = std::mem::take(&mut slot.messages);
+                        *slot = meta;
+                        slot.messages = msgs;
+                    } else {
+                        db.chats.push(meta);
+                    }
+                }
+                return true;
+            }
+            if kind == "msg-upsert" {
+                let chat_id = op["chatId"].as_str().unwrap_or("");
+                if let Ok(msg) = serde_json::from_value::<Msg>(op["v"].clone()) {
+                    if let Some(chat) = db.chats.iter_mut().find(|c| c.id == chat_id) {
+                        upsert_by_id(&mut chat.messages, msg, |x| &x.id);
+                    }
+                }
+                return true;
             }
             match coll {
                 "chats" => apply_coll!(chats, Chat),

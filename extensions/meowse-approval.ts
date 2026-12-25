@@ -1,5 +1,5 @@
 /**
- * Meowse extension version: 0.24.0
+ * Meowse extension version: 0.24.1
  * meowse-approval.ts -- Pi extension: ask before dangerous tool calls.
  *
  * Meowse (喵斯) ships this extension so that destructive shell commands

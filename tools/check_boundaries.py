@@ -73,6 +73,7 @@ ALLOWED_EDGES = {
     "browser": {"effects", "util", "v15"},
     "desktop": {"effects", "store", "util"},
     "http": {"effects", "util", "v11"},
+    "http/pool": {"effects", "util", "v11"},  # v0.24.1 執行緒池/SSE mux
     "lib": set(),
     "main": {"app", "browser", "desktop", "effects", "http", "mcp", "pi", "store",
              "util", "v10", "v11", "v12", "v13", "v14", "v15", "v162"},
@@ -115,7 +116,9 @@ ALLOWED_EDGES = {
     "v11/tz_settings": {"browser", "effects", "mcp", "util", "v09"},  # Phase3 子模組
     "v11/voice_cards_claims": {"browser", "effects", "mcp", "util", "v09"},  # Phase3 子模組
     "v11/x509_der": {"browser", "effects", "mcp", "util", "v09"},  # Phase3 子模組
+    "store/diff": {"effects", "util", "v09", "v11"},  # v0.24.1 P1 增量 diff
     "store/index": {"effects", "util", "v09", "v11"},  # Phase3 子模組
+    "store/memindex": {"effects", "util", "v09", "v11"},  # v0.24.1 拆分
     "store/journal": {"effects", "util", "v09", "v11"},  # Phase3 子模組
     "store/model": {"effects", "util", "v09", "v11"},  # Phase3 子模組
     "store/ops": {"effects", "util", "v09", "v11"},  # Phase3 子模組

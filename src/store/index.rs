@@ -87,10 +87,15 @@ impl Store {
         self.chat_index.read_recover().docs.len()
     }
 
+    /// v0.24.1 索引瘦身量測/預算用：文件數、postings 條目、估算 bytes。
+    pub fn search_index_stats(&self) -> Value {
+        self.chat_index.read_recover().stats()
+    }
+
 
     pub fn search_chats(&self, q: &str, limit: usize) -> Vec<Value> {
         let q = q.trim();
-        if q.is_empty() {
+        if q.is_empty() || limit == 0 {
             return vec![];
         }
         let ql = q.to_lowercase();
@@ -114,31 +119,70 @@ impl Store {
             }
             None
         };
-        // v0.8：bigram 倒排索引取候選 → 子字串驗證；排序/limit 語意同舊全掃
-        // （對話 updatedAt 降冪、標題先於訊息、訊息新到舊）。
+        // v0.8 bigram 倒排取候選 → 子字串驗證；v0.24.1 doc 不存內文，
+        // 驗證/snippet 回 Db 取原文（pos 定位），排序/limit 語意不變
+        // （updatedAt 降冪、對話序、標題先於訊息、訊息新到舊），
+        // top-k 用 select_nth 取代全排序（鍵為全序，結果逐筆相同）。
         let mut idx = self.chat_index.write_recover();
         idx.sync(&self.db);
         let live: HashMap<&str, (usize, &Chat)> = self.db.chats.iter().enumerate()
             .map(|(i, c)| (c.id.as_str(), (i, c))).collect();
         let mut hits: Vec<(i64, usize, usize, u32)> = Vec::new();
+        // 候選 doc id 遞增、同對話文件多半相鄰：快取上次 chat 查找，
+        // 避免每候選一次字串 HashMap 查詢（common 詞上萬候選）。
+        let mut cached: Option<(u32, usize, &Chat)> = None;
         for id in idx.candidates(&ql) {
             let doc = &idx.docs[id as usize];
-            if !doc.alive || !doc.text_lower.contains(&ql) {
+            if !doc.alive {
                 continue;
             }
-            let Some((order, chat)) = live.get(doc.chat_id.as_str()) else { continue };
-            hits.push((chat.updated_at, *order, doc.pos, id));
+            let (order, chat) = match cached {
+                Some((ci, o, c)) if ci == doc.chat_idx => (o, c),
+                _ => {
+                    let Some(chat_id) = idx.chat_ids.get(doc.chat_idx as usize) else { continue };
+                    let Some((o, c)) = live.get(chat_id.as_str()) else { continue };
+                    cached = Some((doc.chat_idx, *o, c));
+                    (*o, *c)
+                }
+            };
+            let text = if doc.pos == u32::MAX {
+                chat.title.as_str()
+            } else {
+                match chat.messages.get(doc.pos as usize) {
+                    Some(m) => m.text.as_str(),
+                    None => continue,
+                }
+            };
+            if !contains_lower(text, &ql, doc.has_cased) {
+                continue;
+            }
+            let pos = if doc.pos == u32::MAX { usize::MAX } else { doc.pos as usize };
+            hits.push((chat.updated_at, order, pos, id));
         }
-        hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(b.2.cmp(&a.2)));
-        hits.truncate(limit);
+        let cmp = |a: &(i64, usize, usize, u32), b: &(i64, usize, usize, u32)| {
+            b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(b.2.cmp(&a.2))
+        };
+        if hits.len() > limit {
+            hits.select_nth_unstable_by(limit - 1, cmp);
+            hits.truncate(limit);
+        }
+        hits.sort_by(cmp);
         hits.into_iter().filter_map(|(_, _, _, id)| {
             let doc = &idx.docs[id as usize];
-            let (_, chat) = live.get(doc.chat_id.as_str())?;
-            let sn = snippet(&doc.text)?;
-            let ts = if doc.role == "title" { chat.updated_at } else { doc.ts };
-            Some(json!({
-                "chatId": chat.id, "chatTitle": chat.title, "archived": chat.archived,
-                "msgId": doc.msg_id, "role": doc.role, "snippet": sn, "ts": ts}))
+            let chat_id = idx.chat_ids.get(doc.chat_idx as usize)?;
+            let (_, chat) = live.get(chat_id.as_str())?;
+            if doc.pos == u32::MAX {
+                let sn = snippet(&chat.title)?;
+                Some(json!({
+                    "chatId": chat.id, "chatTitle": chat.title, "archived": chat.archived,
+                    "msgId": "", "role": "title", "snippet": sn, "ts": chat.updated_at}))
+            } else {
+                let m = chat.messages.get(doc.pos as usize)?;
+                let sn = snippet(&m.text)?;
+                Some(json!({
+                    "chatId": chat.id, "chatTitle": chat.title, "archived": chat.archived,
+                    "msgId": m.id, "role": m.role, "snippet": sn, "ts": m.ts}))
+            }
         }).collect()
     }
 
@@ -378,45 +422,86 @@ impl Store {
 }
 
 
-// ================= v0.8 倒排索引 =================
-// 對話：字元 bigram（+unigram）postings → 候選文件 → 子字串驗證，
-// 語意與舊全掃完全相同（片語子字串、排序、limit），miss 不再全掃。
+// ================= v0.8 倒排索引（v0.24.1 瘦身） =================
+// 對話：字元 bigram postings → 候選文件 → 子字串驗證，語意與舊全掃
+// 完全相同（片語子字串、排序、limit），miss 不再全掃。
+// v0.24.1 瘦身：doc 不再存 text + text_lower（每則訊息原本三份文字：
+// Db 原文 + doc 兩份），只存 (chat_idx, pos, ts, text_hash) 32 bytes，
+// 驗證/snippet 回 Db 以 pos 取原文；chat_id interning 成 u32；
+// unigram postings 取消（單字查詢改掃 bigram key 聯集，單字元文件
+// 例外保留 unigram key，否則查不到）；reindex 改逐位置增量
+// （text_hash 比對，只重建變更/新增文件，改標題不再重建整段對話）。
 // 記憶：token postings（含 tf）→ TF-IDF 計分，公式與 v0.6 相同。
 // 增量：save() diff 告知變更對話只重建該對話；未 save 的直接改 db
 // 由搜尋前 fingerprint sync 偵測；記憶檔以 (mtime,size) 簽名偵測。
 // 刪除採 tombstone，dead>alive 時重建壓縮。
 
-#[derive(Default)]
-struct ChatDoc {
-    chat_id: String,
-    msg_id: String,
-    role: String, // title | user | assistant | system
-    text: String,
-    text_lower: String,
-    ts: i64,
-    pos: usize, // 訊息序（title = usize::MAX，排序最前）
-    alive: bool,
+/// 文字是否含「小寫化會改變的非 ASCII 字元」（如 K→k、İ→i̇）：
+/// 沒有時大小寫不敏感檢查可走零配置快速路徑且結果精確。
+pub(super) fn has_cased_nonascii(text: &str) -> bool {
+    text.chars().any(|c| {
+        !c.is_ascii() && {
+            let mut l = c.to_lowercase();
+            l.next() != Some(c) || l.next().is_some()
+        }
+    })
 }
 
+/// 大小寫不敏感子字串檢查（ql 已小寫），與舊
+/// text.to_lowercase().contains(ql) 語意相同、零配置快速路徑：
+/// - ql 全 ASCII：位元組視窗 eq_ignore_ascii_case（ASCII 位元組
+///   不會出現在多位元組序列內，對 UTF-8 文字安全）
+/// - ql 非 ASCII：先直接 contains
+/// 快速路徑未命中且文字含 cased 非 ASCII 字元時才配置 lowercase
+/// 做精確檢查（has_cased 由索引文件預存，查詢不掃描判斷）。
+pub(super) fn contains_lower(text: &str, ql: &str, has_cased: bool) -> bool {
+    if ql.is_empty() {
+        return true;
+    }
+    let fast = if ql.is_ascii() {
+        let (t, q) = (text.as_bytes(), ql.as_bytes());
+        q.len() <= t.len()
+            && t.windows(q.len()).any(|w| w.eq_ignore_ascii_case(q))
+    } else {
+        text.contains(ql)
+    };
+    if fast {
+        return true;
+    }
+    has_cased && text.to_lowercase().contains(ql)
+}
+
+#[derive(Clone, Copy)]
+struct ChatDoc {
+    chat_idx: u32,
+    pos: u32, // 訊息序（title = u32::MAX，排序最前）
+    ts: i64,
+    text_hash: u64,
+    alive: bool,
+    has_cased: bool,
+}
 
 #[derive(Default)]
 pub(crate) struct ChatIndex {
     docs: Vec<ChatDoc>,
     postings: HashMap<u64, Vec<u32>>,
-    chat_docs: HashMap<String, Vec<u32>>,
-    fingerprints: HashMap<String, u64>,
+    /// chat_id interning：idx -> id；chat_docs/fingerprints 以 idx 對齊
+    chat_ids: Vec<String>,
+    chat_id_map: HashMap<String, u32>,
+    chat_docs: Vec<Vec<u32>>,
+    fingerprints: Vec<Option<u64>>,
     dead: usize,
     /// sync 全量建過才做 save 增量更新；未建時增量是浪費（sync 會補齊）
     pub(super) built: bool,
     last_sig: (usize, i64, usize),
 }
 
-
 fn ngram_keys(text_lower: &str) -> Vec<u64> {
     let chars: Vec<char> = text_lower.chars().collect();
-    let mut keys: Vec<u64> = Vec::with_capacity(chars.len() * 2);
-    for &c in &chars {
-        keys.push((1u64 << 63) | c as u64);
+    let mut keys: Vec<u64> = Vec::with_capacity(chars.len());
+    if chars.len() == 1 {
+        // 單字元文件沒有 bigram，保留 unigram key 才查得到
+        keys.push((1u64 << 63) | chars[0] as u64);
     }
     for w in chars.windows(2) {
         keys.push(((w[0] as u64) << 32) | w[1] as u64);
@@ -426,60 +511,93 @@ fn ngram_keys(text_lower: &str) -> Vec<u64> {
     keys
 }
 
-
 impl ChatIndex {
-    fn add_doc(&mut self, doc: ChatDoc) {
+    fn intern(&mut self, chat_id: &str) -> u32 {
+        if let Some(&i) = self.chat_id_map.get(chat_id) {
+            return i;
+        }
+        let i = self.chat_ids.len() as u32;
+        self.chat_ids.push(chat_id.to_string());
+        self.chat_id_map.insert(chat_id.to_string(), i);
+        self.chat_docs.push(Vec::new());
+        self.fingerprints.push(None);
+        i
+    }
+
+    fn add_doc(&mut self, chat_idx: u32, pos: u32, ts: i64, text: &str) -> u32 {
         let id = self.docs.len() as u32;
-        for key in ngram_keys(&doc.text_lower) {
+        for key in ngram_keys(&text.to_lowercase()) {
             self.postings.entry(key).or_default().push(id);
         }
-        self.chat_docs.entry(doc.chat_id.clone()).or_default().push(id);
-        self.docs.push(doc);
+        self.docs.push(ChatDoc {
+            chat_idx, pos, ts,
+            text_hash: hash_str(text, 0xcbf2_9ce4_8422_2325),
+            alive: true,
+            has_cased: has_cased_nonascii(text),
+        });
+        id
+    }
+
+    fn tombstone(&mut self, id: u32) {
+        let doc = &mut self.docs[id as usize];
+        if doc.alive {
+            doc.alive = false;
+            self.dead += 1;
+        }
     }
 
     pub(super) fn reindex_chat(&mut self, db: &Db, chat_id: &str) {
         self.reindex_chat_in(&db.chats, chat_id)
     }
+
+    /// 逐位置增量重建：位置 i 的文件 text_hash/ts 與目前內容相同就
+    /// 沿用（postings 不動），不同才 tombstone + 新文件；append 只加
+    /// 新文件，刪訊息/中段插入自然退化為受影響位置重建，結果正確。
     fn reindex_chat_in(&mut self, chats: &[Chat], chat_id: &str) {
-        if let Some(old) = self.chat_docs.remove(chat_id) {
+        let idx = self.intern(chat_id);
+        let Some(chat) = chats.iter().find(|c| c.id == chat_id) else {
+            let old = std::mem::take(&mut self.chat_docs[idx as usize]);
             for id in old {
-                if self.docs[id as usize].alive {
-                    self.docs[id as usize].alive = false;
-                    // v0.21.2 soak：tombstone 立即釋放內文，增刪/改訊息不累積
-                    self.docs[id as usize].text.clear();
-                    self.docs[id as usize].text.shrink_to_fit();
-                    self.docs[id as usize].text_lower.clear();
-                    self.docs[id as usize].text_lower.shrink_to_fit();
-                    self.dead += 1;
+                self.tombstone(id);
+            }
+            self.fingerprints[idx as usize] = None;
+            return;
+        };
+        self.fingerprints[idx as usize] = Some(search_fingerprint(chat));
+        let old = std::mem::take(&mut self.chat_docs[idx as usize]);
+        let mut new_docs: Vec<u32> = Vec::with_capacity(chat.messages.len() + 1);
+        // 位置 0 = 標題，位置 i+1 = messages[i]
+        for i in 0..=chat.messages.len() {
+            let (pos, ts, text) = if i == 0 {
+                (u32::MAX, chat.updated_at, chat.title.as_str())
+            } else {
+                let m = &chat.messages[i - 1];
+                ((i - 1) as u32, m.ts, m.text.as_str())
+            };
+            let hash = hash_str(text, 0xcbf2_9ce4_8422_2325);
+            let reuse = old.get(i).copied().filter(|&id| {
+                let d = &self.docs[id as usize];
+                // 標題 ts = updated_at 每回合變、搜尋時以 chat.updated_at
+                // 為準，不比 ts，沿用時順手更新
+                d.alive && d.text_hash == hash && (i == 0 || d.ts == ts)
+            });
+            match reuse {
+                Some(id) => {
+                    self.docs[id as usize].ts = ts;
+                    new_docs.push(id);
+                }
+                None => {
+                    if let Some(&old_id) = old.get(i) {
+                        self.tombstone(old_id);
+                    }
+                    new_docs.push(self.add_doc(idx, pos, ts, text));
                 }
             }
         }
-        self.fingerprints.remove(chat_id);
-        if let Some(chat) = chats.iter().find(|c| c.id == chat_id) {
-            self.fingerprints.insert(chat_id.to_string(), search_fingerprint(chat));
-            self.add_doc(ChatDoc {
-                chat_id: chat.id.clone(),
-                msg_id: String::new(),
-                role: "title".into(),
-                text: chat.title.clone(),
-                text_lower: chat.title.to_lowercase(),
-                ts: chat.updated_at,
-                pos: usize::MAX,
-                alive: true,
-            });
-            for (i, m) in chat.messages.iter().enumerate() {
-                self.add_doc(ChatDoc {
-                    chat_id: chat.id.clone(),
-                    msg_id: m.id.clone(),
-                    role: m.role.clone(),
-                    text: m.text.clone(),
-                    text_lower: m.text.to_lowercase(),
-                    ts: m.ts,
-                    pos: i,
-                    alive: true,
-                });
-            }
+        for &id in old.iter().skip(chat.messages.len() + 1) {
+            self.tombstone(id);
         }
+        self.chat_docs[idx as usize] = new_docs;
     }
 
     pub(super) fn sync(&mut self, db: &Db) { self.sync_chats(&db.chats, false) }
@@ -494,20 +612,20 @@ impl ChatIndex {
             return;
         }
         self.last_sig = sig;
-        // reindex 需要 Db 形狀查找；以暫時包裝避免複製對話內容
         let mut seen: HashSet<&str> = HashSet::new();
         for chat in chats {
             seen.insert(chat.id.as_str());
             let fp = search_fingerprint(chat);
-            if self.fingerprints.get(&chat.id) != Some(&fp) {
+            let known = self.chat_id_map.get(&chat.id)
+                .and_then(|&i| self.fingerprints[i as usize]);
+            if known != Some(fp) {
                 self.reindex_chat_in(chats, &chat.id);
             }
         }
-        let removed: Vec<String> = self
-            .fingerprints
-            .keys()
-            .filter(|id| !seen.contains(id.as_str()))
-            .cloned()
+        let removed: Vec<String> = self.chat_ids.iter().enumerate()
+            .filter(|(i, id)| self.fingerprints[*i].is_some()
+                && !seen.contains(id.as_str()))
+            .map(|(_, id)| id.clone())
             .collect();
         for id in removed {
             self.reindex_chat_in(chats, &id);
@@ -516,18 +634,65 @@ impl ChatIndex {
         self.maybe_rebuild();
     }
 
+    /// v0.24.1 預熱分批：呼叫端短暫鎖 store clone 一批對話餵進來，
+    /// 不再 clone 全部對話（啟動瞬間多一份 Db 文字 + arena 保留）。
+    pub(crate) fn warm_add(&mut self, chats: &[Chat]) {
+        for chat in chats {
+            let fp = search_fingerprint(chat);
+            let known = self.chat_id_map.get(&chat.id)
+                .and_then(|&i| self.fingerprints[i as usize]);
+            if known != Some(fp) {
+                self.reindex_chat_in(chats, &chat.id);
+            }
+        }
+    }
+
+    pub(crate) fn warm_finish(&mut self, live_ids: &[String]) {
+        let live: HashSet<&str> = live_ids.iter().map(|s| s.as_str()).collect();
+        let removed: Vec<String> = self.chat_ids.iter().enumerate()
+            .filter(|(i, id)| self.fingerprints[*i].is_some()
+                && !live.contains(id.as_str()))
+            .map(|(_, id)| id.clone())
+            .collect();
+        for id in removed {
+            self.reindex_chat_in(&[], &id);
+        }
+        self.built = true;
+        // 預熱期間對話可能被改（同長度編輯簽章不變）：哨兵簽章強制
+        // 首次搜尋走 fingerprint sync 校正，不吃預熱快照的舊內容。
+        self.last_sig = (usize::MAX, 0, 0);
+        self.maybe_rebuild();
+    }
+
     pub(super) fn maybe_rebuild(&mut self) {
         let alive = self.docs.len() - self.dead;
         if self.dead > alive && self.dead > 128 {
-            let old_docs = std::mem::take(&mut self.docs);
-            self.postings.clear();
-            self.chat_docs.clear();
-            self.dead = 0;
-            for doc in old_docs {
+            // 壓縮：只留 alive 文件，postings 以 doc 記錄的
+            // (chat_idx,pos) 無法重算 ngram（不存內文）——改以
+            // postings 過濾 tombstone 並重編號 doc id。
+            let mut remap: Vec<u32> = vec![u32::MAX; self.docs.len()];
+            let mut new_docs: Vec<ChatDoc> = Vec::with_capacity(alive);
+            for (old_id, doc) in self.docs.iter().enumerate() {
                 if doc.alive {
-                    self.add_doc(doc);
+                    remap[old_id] = new_docs.len() as u32;
+                    new_docs.push(*doc);
                 }
             }
+            self.postings.retain(|_, list| {
+                list.retain(|id| remap[*id as usize] != u32::MAX);
+                for id in list.iter_mut() {
+                    *id = remap[*id as usize];
+                }
+                !list.is_empty()
+            });
+            for docs in self.chat_docs.iter_mut() {
+                docs.retain(|id| remap[*id as usize] != u32::MAX);
+                for id in docs.iter_mut() {
+                    *id = remap[*id as usize];
+                }
+            }
+            self.docs = new_docs;
+            self.dead = 0;
         }
     }
 
@@ -537,11 +702,23 @@ impl ChatIndex {
             return vec![];
         }
         if chars.len() == 1 {
-            return self
-                .postings
-                .get(&((1u64 << 63) | chars[0] as u64))
-                .cloned()
-                .unwrap_or_default();
+            // 無 unigram postings：掃 bigram key 取含此字元者聯集
+            // + 單字元文件的 unigram key；排序去重後驗證。
+            let c = chars[0] as u64;
+            let mut out: Vec<u32> = Vec::new();
+            for (key, list) in &self.postings {
+                let hit = if key >> 63 == 1 {
+                    key & 0xffff_ffff == c
+                } else {
+                    key >> 32 == c || key & 0xffff_ffff == c
+                };
+                if hit {
+                    out.extend_from_slice(list);
+                }
+            }
+            out.sort_unstable();
+            out.dedup();
+            return out;
         }
         let mut lists: Vec<&Vec<u32>> = Vec::new();
         for w in chars.windows(2) {
@@ -560,8 +737,19 @@ impl ChatIndex {
             .filter(|id| rest.iter().all(|l| l.binary_search(id).is_ok()))
             .collect()
     }
-}
 
+    fn stats(&self) -> Value {
+        let entries: usize = self.postings.values().map(|l| l.len()).sum();
+        let est = self.docs.len() * std::mem::size_of::<ChatDoc>()
+            + entries * 4
+            + self.postings.len() * 56
+            + self.chat_ids.iter().map(|s| s.len() + 32).sum::<usize>()
+            + self.chat_docs.iter().map(|v| v.capacity() * 4 + 24).sum::<usize>();
+        json!({"docs": self.docs.len(), "alive": self.docs.len() - self.dead,
+            "dead": self.dead, "postingsKeys": self.postings.len(),
+            "postingsEntries": entries, "estBytes": est})
+    }
+}
 
 /// 搜尋指紋：標題＋訊息 id/長度/ts（不含內文 bytes，sync 成本低；
 /// 經 save() 的變更由 diff 精確告知，同長度改文也正確）。
@@ -577,204 +765,3 @@ fn search_fingerprint(c: &Chat) -> u64 {
 }
 
 
-#[derive(Default)]
-pub(super) struct MemDoc {
-    pub(super) path: String,
-    pub(super) line: usize,
-    pub(super) text: String,
-    pub(super) alive: bool,
-}
-
-
-#[derive(Default)]
-pub(crate) struct MemIndex {
-    pub(super) docs: Vec<MemDoc>,
-    pub(super) postings: HashMap<String, Vec<(u32, u32)>>, // token -> [(doc, tf)]
-    file_docs: HashMap<String, Vec<u32>>,
-    file_sigs: HashMap<String, (i64, u64)>, // path -> (mtime_ms, size)
-    pub(super) dead: usize,
-}
-
-
-impl MemIndex {
-    fn tombstone_file(&mut self, path: &str) {
-        if let Some(old) = self.file_docs.remove(path) {
-            for id in old {
-                if self.docs[id as usize].alive {
-                    self.docs[id as usize].alive = false;
-                    // v0.21.2 soak：tombstone 立即釋放內文，增刪/改訊息不累積
-                    self.docs[id as usize].text.clear();
-                    self.docs[id as usize].text.shrink_to_fit();
-                    self.dead += 1;
-                }
-            }
-        }
-        self.file_sigs.remove(path);
-    }
-
-    pub(super) fn sync(&mut self, store: &Store) { self.sync_home(&store.home) }
-
-    /// v0.20.1：只靠 home 路徑同步（預熱不需握 store 鎖）＋500ms 節流
-    pub(crate) fn sync_home(&mut self, home: &Path) {
-        // v0.20.1 節流靠下方 per-file (mtime,size) 簽章跳過未變檔案；
-        // 不用時間節流，forget/save 後立刻搜尋必須反映最新內容。
-        let mut seen: HashSet<String> = HashSet::new();
-        for f in memory_files_in(home) {
-            let rel = f["path"].as_str().unwrap_or("").to_string();
-            if rel.ends_with("INDEX.md") {
-                continue;
-            }
-            seen.insert(rel.clone());
-            let meta = effects::metadata(home.join(&rel)).ok();
-            let sig = (
-                meta.as_ref()
-                    .and_then(|m| m.modified().ok())
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_millis() as i64)
-                    .unwrap_or(0),
-                meta.map(|m| m.len()).unwrap_or(0),
-            );
-            if self.file_sigs.get(&rel) == Some(&sig) {
-                continue;
-            }
-            self.tombstone_file(&rel);
-            self.file_sigs.insert(rel.clone(), sig);
-            if let Ok(content) = effects::read_string(home.join(&rel)) {
-                for (i, line) in content.lines().enumerate() {
-                    if line.trim().is_empty() {
-                        continue;
-                    }
-                    let doc_id = self.docs.len() as u32;
-                    let mut tf: HashMap<String, u32> = HashMap::new();
-                    for t in tokenize_tf(line) {
-                        *tf.entry(t).or_insert(0) += 1;
-                    }
-                    for (t, n) in tf {
-                        self.postings.entry(t).or_default().push((doc_id, n));
-                    }
-                    self.file_docs.entry(rel.clone()).or_default().push(doc_id);
-                    self.docs.push(MemDoc {
-                        path: rel.clone(),
-                        line: i + 1,
-                        text: line.trim().to_string(),
-                        alive: true,
-                    });
-                }
-            }
-        }
-        let removed: Vec<String> = self
-            .file_sigs
-            .keys()
-            .filter(|p| !seen.contains(*p))
-            .cloned()
-            .collect();
-        for p in removed {
-            self.tombstone_file(&p);
-        }
-        let alive = self.docs.len() - self.dead;
-        if self.dead > alive && self.dead > 128 {
-            // 重建：只保留 alive 文件與其 postings（重新分詞）
-            let old = std::mem::take(&mut self.docs);
-            self.postings.clear();
-            self.file_docs.clear();
-            self.dead = 0;
-            for doc in old {
-                if !doc.alive {
-                    continue;
-                }
-                let doc_id = self.docs.len() as u32;
-                let mut tf: HashMap<String, u32> = HashMap::new();
-                for t in tokenize_tf(&doc.text) {
-                    *tf.entry(t).or_insert(0) += 1;
-                }
-                for (t, n) in tf {
-                    self.postings.entry(t).or_default().push((doc_id, n));
-                }
-                self.file_docs.entry(doc.path.clone()).or_default().push(doc_id);
-                self.docs.push(doc);
-            }
-        }
-    }
-}
-
-
-/// 分詞：中文（CJK）連續段切 bigram（單字段保留單字），英數連續段整詞小寫
-pub fn tokenize(text: &str) -> Vec<String> {
-    fn is_cjk(c: char) -> bool {
-        ('\u{3400}'..='\u{9fff}').contains(&c) || ('\u{f900}'..='\u{faff}').contains(&c)
-    }
-    let mut out: Vec<String> = Vec::new();
-    let mut cjk: Vec<char> = Vec::new();
-    let mut word = String::new();
-    let flush_cjk = |cjk: &mut Vec<char>, out: &mut Vec<String>| {
-        if cjk.len() == 1 { out.push(cjk[0].to_string()); }
-        for w in cjk.windows(2) { out.push(w.iter().collect()); }
-        cjk.clear();
-    };
-    let flush_word = |word: &mut String, out: &mut Vec<String>| {
-        if !word.is_empty() { out.push(std::mem::take(word)); }
-    };
-    for c in text.chars() {
-        if is_cjk(c) {
-            flush_word(&mut word, &mut out);
-            cjk.push(c);
-        } else if c.is_alphanumeric() {
-            flush_cjk(&mut cjk, &mut out);
-            word.extend(c.to_lowercase());
-        } else {
-            flush_cjk(&mut cjk, &mut out);
-            flush_word(&mut word, &mut out);
-        }
-    }
-    flush_cjk(&mut cjk, &mut out);
-    flush_word(&mut word, &mut out);
-    out.sort();
-    out.dedup();
-    // 注意：文件端 tf 需要重複詞——tokenize 去重會低估 tf；改由 tokenize_tf 處理文件
-    out
-}
-
-/// 文件端分詞（保留重複，供 tf 計數）
-pub fn tokenize_tf(text: &str) -> Vec<String> {
-    fn is_cjk(c: char) -> bool {
-        ('\u{3400}'..='\u{9fff}').contains(&c) || ('\u{f900}'..='\u{faff}').contains(&c)
-    }
-    let mut out: Vec<String> = Vec::new();
-    let mut cjk: Vec<char> = Vec::new();
-    let mut word = String::new();
-    for c in text.chars() {
-        if is_cjk(c) {
-            if !word.is_empty() { out.push(std::mem::take(&mut word)); }
-            cjk.push(c);
-        } else if c.is_alphanumeric() {
-            if cjk.len() == 1 { out.push(cjk[0].to_string()); }
-            for w in cjk.windows(2) { out.push(w.iter().collect()); }
-            cjk.clear();
-            word.extend(c.to_lowercase());
-        } else {
-            if cjk.len() == 1 { out.push(cjk[0].to_string()); }
-            for w in cjk.windows(2) { out.push(w.iter().collect()); }
-            cjk.clear();
-            if !word.is_empty() { out.push(std::mem::take(&mut word)); }
-        }
-    }
-    if cjk.len() == 1 { out.push(cjk[0].to_string()); }
-    for w in cjk.windows(2) { out.push(w.iter().collect()); }
-    if !word.is_empty() { out.push(word); }
-    out
-}
-
-
-/// 免打擾判斷：quiet_hours 形如 "22:00-08:00"（可跨夜）；空/格式錯視為不免打擾
-pub fn in_quiet_hours(quiet: &str, now_ms: i64, offset_min: i64) -> bool {
-    let parse = |t: &str| -> Option<i64> {
-        let (h, m) = t.trim().split_once(':')?;
-        Some(h.parse::<i64>().ok()? * 60 + m.parse::<i64>().ok()?)
-    };
-    let Some((a, b)) = quiet.split_once('-') else { return false };
-    let (Some(start), Some(end)) = (parse(a), parse(b)) else { return false };
-    if start == end { return false; }
-    let civil = util::civil_from_ms(now_ms, offset_min);
-    let cur = civil.hour as i64 * 60 + civil.min as i64;
-    if start < end { cur >= start && cur < end } else { cur >= start || cur < end }
-}

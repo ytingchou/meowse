@@ -326,6 +326,8 @@ def main():
         rows.append(bench(srv, "search miss", "GET", "/api/search?q=zzzznotfound&limit=30"))
         rows.append(bench(srv, "memory search common", "GET", f"/api/memory/search?q={q}"))
         rows.append(bench(srv, "memory search miss", "GET", "/api/memory/search?q=zzzznotfound"))
+        rows.append(bench(srv, "search single-char CJK (limit=30)", "GET",
+                          "/api/search?q=" + urllib.parse.quote("結") + "&limit=30"))
         rows.append(bench(srv, "GET /api/schedules", "GET", "/api/schedules"))
         rows.append(bench(srv, "GET /api/spaces (list)", "GET", "/api/spaces", n=10))
         rows.append(bench(srv, "GET /api/feed", "GET", "/api/feed"))
@@ -386,6 +388,23 @@ def main():
             c.close()
         time.sleep(6.0)  # SSE ping 5s 才偵測斷線
         result["rss_after_sse_close_plus6s"] = srv.rss()
+
+        # v0.24.1 P1：40 條閒置 keep-alive 連線持有期間的執行緒/RSS 與新請求延遲
+        ka = []
+        for _ in range(40):
+            c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
+            c.request("GET", "/api/status", headers={AUTH_HEADER: auth})
+            r = c.getresponse(); r.read()
+            ka.append(c)
+        time.sleep(0.3)
+        ka_rss = srv.rss()
+        _, _, ka_ms = srv.raw("GET", "/api/status")
+        result["keepalive_idle"] = dict(connections=40, threads=ka_rss.get("Threads"),
+                                        rss_kb=ka_rss.get("VmRSS"),
+                                        status_ms_while_held=round(ka_ms, 3))
+        for c in ka:
+            c.close()
+        time.sleep(0.3)
 
         # 併發：20 執行緒 × search miss / chats list
         for label, path in (("concurrent search miss 20x5", "/api/search?q=zzzznotfound"),

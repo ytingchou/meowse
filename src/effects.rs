@@ -128,12 +128,32 @@ pub fn open_external(cmd: &mut Command) -> io::Result<Child> {
 }
 
 // ---------------------------------------------------------------- 執行緒/時間
+/// v0.24.1 背景執行緒可觀測性：所有經閘門 spawn 的執行緒計數
+/// （連線走 http 執行緒池、SSE 走 mux；其餘背景任務各自有功能
+/// 上限，此計數供診斷/預算測試確認無無界增長）。
+static LIVE_THREADS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+pub fn live_spawned_threads() -> usize {
+    LIVE_THREADS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 pub fn spawn_thread<F, T>(f: F) -> JoinHandle<T>
 where
     F: FnOnce() -> T + Send + 'static,
     T: Send + 'static,
 {
-    std::thread::spawn(f)
+    LIVE_THREADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    std::thread::spawn(move || {
+        struct Guard;
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                LIVE_THREADS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let _guard = Guard;
+        f()
+    })
 }
 pub fn pause(dur: Duration) {
     std::thread::sleep(dur)

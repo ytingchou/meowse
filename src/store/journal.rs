@@ -108,8 +108,11 @@ fn load_or_migrate(home: &Path) -> (Db, PersistState) {
 
 /// Phase5：load_or_migrate 階段抽出（原 closure 本體逐字搬移）
 fn fresh_persist_state(db: &Db, seq: u64, jb: u64, je: u64, sb: u64, legacy: bool) -> PersistState {
+    let mut baseline = Baseline::default();
+    let (_, _, pending) = compute_diff(db, &mut baseline, false);
+    pending.apply(&mut baseline);
     PersistState {
-        baseline: compute_diff(db, &Baseline::default(), false).1,
+        baseline,
         seq,
         journal_bytes: jb,
         journal_entries: je,
@@ -386,8 +389,11 @@ impl Store {
                 .map_err(|e| format!("data.json 寫入失敗：{}", e))?;
             return Ok(());
         }
-        let (ops, new_baseline, changed_chats) = compute_diff(&self.db, &state.baseline, true);
+        let (ops, changed_chats, pending) = compute_diff(&self.db, &mut state.baseline, true);
         if ops.is_empty() {
+            // 無 op 但 baseline delta 可能含被抑制的 order 更新：
+            // 重播結果與目標一致，套用 delta 安全（見 diff.rs）。
+            pending.apply(&mut state.baseline);
             return Ok(());
         }
         let ops_bytes: usize = ops.iter().map(|o| o.len()).sum();
@@ -402,7 +408,7 @@ impl Store {
             let sb = write_snapshot(&self.home, &self.db, new_seq)
                 .map_err(|e| format!("compaction 快照寫入失敗：{}", e))?;
             state.seq = new_seq;
-            state.baseline = new_baseline;
+            pending.apply(&mut state.baseline);
             state.snapshot_bytes = sb;
             match truncate_journal(&self.home) {
                 Ok(()) => { state.journal_bytes = 0; state.journal_entries = 0; }
@@ -425,7 +431,7 @@ impl Store {
         match appended {
             Ok(()) => {
                 state.seq = new_seq;
-                state.baseline = new_baseline;
+                pending.apply(&mut state.baseline);
                 state.journal_bytes += line.len() as u64;
                 state.journal_entries += 1;
             }
@@ -558,11 +564,20 @@ impl Store {
     }
 
 
-    /// 搜尋索引預熱材料（短暫借用後釋放 store 鎖，索引在鎖外建）
+    /// 搜尋索引預熱材料（短暫借用後釋放 store 鎖，索引在鎖外建）。
+    /// v0.24.1：不再 clone 全部對話，改分批 clone（clone_chats_batch）。
     pub(crate) fn index_handles(&self) -> (std::sync::Arc<RwLock<ChatIndex>>,
-            std::sync::Arc<RwLock<MemIndex>>, PathBuf, Vec<Chat>) {
-        (self.chat_index.clone(), self.mem_index.clone(),
-         self.home.clone(), self.db.chats.clone())
+            std::sync::Arc<RwLock<MemIndex>>, PathBuf) {
+        (self.chat_index.clone(), self.mem_index.clone(), self.home.clone())
+    }
+
+    /// 預熱分批材料：clone [start, start+n) 對話（呼叫端短暫鎖 store）。
+    pub(crate) fn clone_chats_batch(&self, start: usize, n: usize) -> Vec<Chat> {
+        self.db.chats.iter().skip(start).take(n).cloned().collect()
+    }
+
+    pub(crate) fn chat_ids(&self) -> Vec<String> {
+        self.db.chats.iter().map(|c| c.id.clone()).collect()
     }
 
 

@@ -20,6 +20,9 @@ use crate::effects;
 mod model;
 pub use self::model::*;
 
+mod diff;
+use self::diff::*;
+
 mod journal;
 pub use self::journal::*;
 
@@ -27,7 +30,10 @@ mod ops;
 pub(crate) use self::ops::*;
 
 mod index;
-pub use self::index::*;
+pub(crate) use self::index::*;
+
+mod memindex;
+pub use self::memindex::*;
 
 mod proactive;
 pub use self::proactive::*;
