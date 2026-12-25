@@ -22,37 +22,39 @@ Meowse 是單一執行檔（Linux + Windows、免安裝），把串流對話、�
 
 ## 30 秒 Demo
 
-實跑 UI 錄製（示範模式、示範資料）：開始聊天 → 結果優先對話 → 換 Avatar → 一鍵建專案看板 → 助理連線邀請碼 → 每日晨報排程範本。
+30 秒看懂 Meowse 在做什麼（流程示意圖，示範資料）：開始聊天 → 結果優先對話 → 換 Avatar → 一鍵建專案看板 → 助理連線邀請碼 → 每日晨報排程範本。
 
-![Meowse 30 秒 Demo](docs/demo.svg)
+![Meowse 30 秒 Demo 流程示意圖](docs/screenshots/v024-00-demo-flow.svg)
 
-> 原始檔 `docs/demo.gif`／`docs/demo.mp4` 在本機；GitHub 上以 SVG 包裝版 `docs/demo.svg` 呈現動畫（文字通道可 push，release 後也可改掛 release asset）。
+> 誠實標示：上圖是向量流程示意圖，不是錄影。實跑錄製的 `docs/demo.gif`／`docs/demo.mp4` 在本機（未隨文字通道上傳 GitHub）；舊版把 GIF 塞進 SVG 的 `docs/demo.svg` 在 GitHub 上會被剝除內嵌圖而空白，已不再引用。
 
 ## 截圖
 
+> 以下為依 v0.24 實際 UI 版面與文案繪製的**向量示意圖**（示範資料，非實機截圖）：原生 SVG 在 GitHub 上直接顯示、不需下載圖片檔。實機截圖在本機 `docs/screenshots/`（PNG）。
+
 專案看板範本（Space 範本一鍵建立，示範資料）：拖曳卡片、負責人／標籤篩選、進度一目了然
 
-![專案看板範本](docs/screenshots/v0.20-template-project-board.svg)
+![專案看板範本](docs/screenshots/v024-01-project-board.svg)
 
 分享與範本藝廊：6 個 Space 範本一鍵建立；分享包匯出前自動掃描攔截密鑰、匯入先預覽確認
 
-![分享與範本](docs/screenshots/v0.20-share-templates.svg)
+![分享與範本](docs/screenshots/v024-02-share-templates.svg)
 
 Bot／助理範本：晨報主編、會議祕書、專案推進者、研究助理一鍵套用，也可匯出自己的 Bot 範本給同事
 
-![Bot 範本](docs/screenshots/v0.20-bot-schedule-templates.svg)
+![Bot 範本](docs/screenshots/v024-03-bot-templates.svg)
 
 Feed：依你的需求在背景寫的短帖，新帖靜靜出現、不打擾聊天
 
-![Feed](docs/screenshots/v0.19-feed.svg)
+![Feed](docs/screenshots/v024-04-feed.svg)
 
 助理連線：本地直連（同區網／VPN）、無雲端 relay，分享規則預設「先問我」
 
-![助理連線](docs/screenshots/v0.19-network.svg)
+![助理連線](docs/screenshots/v024-05-network.svg)
 
 手機版 Library（底部五分頁）：Space 記帳範例，資料存在該 Space 專屬的本地資料庫
 
-<img src="docs/screenshots/v0.19.2-library-mobile.svg" width="360" alt="手機版 Library">
+<img src="docs/screenshots/v024-06-library-mobile.svg" width="360" alt="手機版 Library">
 
 ## 功能亮點
 
@@ -210,6 +212,7 @@ Meowse 有單例鎖，同資料目錄只跑一個；第二個實例會提示既�
 
 ## 文件索引
 
+- [CONTRIBUTING.md](CONTRIBUTING.md) — 貢獻指南：開發環境、架構地圖、加功能路徑、副作用閘門、測試入口、PR 流程
 - [CHANGELOG.md](CHANGELOG.md) — 使用者版更新紀錄（v0.16 → v0.24.3 重點與升級注意）
 - [README.zh-TW.md](README.zh-TW.md) — 詳細文件：逐版功能紀錄、功能對照表、架構、資料目錄、誠實未驗證清單
 - [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 同事試用一頁安裝說明（另有[任務卡](docs/pilot-tasks.zh-TW.md)、[回饋表](docs/pilot-feedback.zh-TW.md)、[主持人手冊](docs/pilot-host-guide.zh-TW.md)）

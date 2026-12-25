@@ -223,29 +223,31 @@ Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) �
 
 ## 截圖
 
+> 以下為依 v0.24 實際 UI 版面與文案繪製的**向量示意圖**（示範資料，非實機截圖）：原生 SVG 在 GitHub 上直接顯示、不需下載圖片檔。實機截圖在本機 `docs/screenshots/`（PNG）。
+
 專案看板範本（Space 範本一鍵建立，示範資料）：拖曳卡片、負責人／標籤篩選、進度一目了然
 
-![專案看板範本](docs/screenshots/v0.20-template-project-board.svg)
+![專案看板範本](docs/screenshots/v024-01-project-board.svg)
 
 分享與範本藝廊：6 個 Space 範本一鍵建立；分享包匯出前自動掃描攔截密鑰、匯入先預覽確認
 
-![分享與範本](docs/screenshots/v0.20-share-templates.svg)
+![分享與範本](docs/screenshots/v024-02-share-templates.svg)
 
 Bot／助理範本：晨報主編、會議祕書、專案推進者、研究助理一鍵套用，也可匯出自己的 Bot 範本給同事
 
-![Bot 範本](docs/screenshots/v0.20-bot-schedule-templates.svg)
+![Bot 範本](docs/screenshots/v024-03-bot-templates.svg)
 
 Feed：依你的需求在背景寫的短帖，新帖靜靜出現、不打擾聊天
 
-![Feed](docs/screenshots/v0.19-feed.svg)
+![Feed](docs/screenshots/v024-04-feed.svg)
 
 助理連線：本地直連（同區網／VPN）、無雲端 relay，分享規則預設「先問我」
 
-![助理連線](docs/screenshots/v0.19-network.svg)
+![助理連線](docs/screenshots/v024-05-network.svg)
 
 手機版 Library（底部五分頁）：Space 記帳範例，資料存在該 Space 專屬的本地資料庫
 
-<img src="docs/screenshots/v0.19.2-library-mobile.svg" width="360" alt="手機版 Library">
+<img src="docs/screenshots/v024-06-library-mobile.svg" width="360" alt="手機版 Library">
 
 ## 快速開始
 
