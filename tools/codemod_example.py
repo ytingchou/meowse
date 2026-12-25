@@ -7,7 +7,7 @@
 形狀明確、可冪等重跑的機械改寫，複雜語意改寫仍需人工或真 AST 工具。
 
 改寫規則（--apply 才寫檔；預設 --check 只擋不改）：
-T1 assets/*.html：裸 alert( / window.alert( -> toast(
+T1 assets 主 UI（shell/*.html、js/*.js）：裸 alert( / window.alert( -> toast(
    （assets 已有 toast()，原生 alert 會凍結 UI 且樣式不一致；
     物件方法如 installPrompt.prompt() 不在此限）
 T2 extensions/*.ts：console.log( -> console.debug(
@@ -15,7 +15,7 @@ T2 extensions/*.ts：console.log( -> console.debug(
     含敏感字眼的行不自動改，--check 直接擋下人工處理）
 
 檢查規則（--check，違規 exit 1）：
-C1 assets：alert( / 裸 prompt( / eval(；confirm( 只禁 assets/index.html
+C1 assets：alert( / 裸 prompt( / eval(；confirm( 禁主 UI（shell/js/css，space-templates 豁免）
    （space-templates 無 modal 基礎設施，confirm 為既有 UI，明文豁免）
 C2 extensions：console.* 行含敏感字眼（token/secret/password/...）
 
@@ -44,7 +44,7 @@ CONSOLE_ANY_RE = re.compile(r"\bconsole\.(log|info|warn|error|debug)\s*\(")
 
 def transform(path, text):
     """回傳 (新文字, 改寫次數)。冪等：改完再跑次數為 0。"""
-    if path.suffix == ".html":
+    if path.suffix in (".html", ".js"):
         new, n = ALERT_RE.subn("toast(", text)
         return new, n
     if path.suffix == ".ts":
@@ -61,7 +61,8 @@ def transform(path, text):
 
 
 def targets(root):
-    files = sorted((root / "assets").rglob("*.html")) if (root / "assets").is_dir() else []
+    files = sorted(p for p in (root / "assets").rglob("*")
+                   if p.suffix in (".html", ".js", ".css")) if (root / "assets").is_dir() else []
     files += sorted((root / "extensions").glob("*.ts")) if (root / "extensions").is_dir() else []
     return files
 
@@ -71,10 +72,10 @@ def check(root):
     for f in targets(root):
         rel = f.relative_to(root)
         for i, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-            if f.suffix == ".html" and (BANNED_ASSET_RE.search(line) or
-                    (f.name == "index.html" and f.parent.name == "assets"
+            if f.suffix in (".html", ".js", ".css") and (BANNED_ASSET_RE.search(line) or
+                    ("space-templates" not in f.parts
                      and BANNED_INDEX_RE.search(line))):
-                problems.append(f"C1 {rel}:{i}: 禁用 alert/prompt/eval（index.html 另禁 confirm；alert 跑 --apply 改 toast）")
+                problems.append(f"C1 {rel}:{i}: 禁用 alert/prompt/eval/confirm（space-templates 豁免 confirm；alert 跑 --apply 改 toast）")
             if f.suffix == ".ts" and CONSOLE_ANY_RE.search(line) and \
                     any(w in line.lower() for w in SENSITIVE):
                 problems.append(f"C2 {rel}:{i}: console 輸出含敏感字眼，人工移除")
@@ -107,8 +108,8 @@ def run_codemod(root, apply):
 def self_test():
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        (root / "assets").mkdir(); (root / "extensions").mkdir()
-        (root / "assets" / "index.html").write_text(
+        (root / "assets" / "js").mkdir(parents=True); (root / "extensions").mkdir()
+        (root / "assets" / "js" / "01-x.js").write_text(
             "<script>alert('hi'); window.alert('yo'); p.prompt();</script>\n", encoding="utf-8")
         (root / "extensions" / "x.ts").write_text(
             "console.log('start');\nconsole.log('the token is', t);\n", encoding="utf-8")
@@ -116,13 +117,13 @@ def self_test():
         assert any(p.startswith("C1") for p in probs), probs
         assert any(p.startswith("C2") for p in probs), probs
         run_codemod(root, apply=True)
-        html = (root / "assets" / "index.html").read_text(encoding="utf-8")
+        html = (root / "assets" / "js" / "01-x.js").read_text(encoding="utf-8")
         assert html.count("toast(") == 2 and "p.prompt()" in html, html
         ts = (root / "extensions" / "x.ts").read_text(encoding="utf-8")
         assert "console.debug('start')" in ts, ts
         assert "console.log('the token is'" in ts, "敏感行不得自動改"
         # 冪等：再跑一次 0 改寫；C1 消失、C2 仍擋（人工處理）
-        _, n = transform(root / "assets" / "index.html", html)
+        _, n = transform(root / "assets" / "js" / "01-x.js", html)
         assert n == 0
         probs2 = check(root)
         assert not any(p.startswith("C1") for p in probs2), probs2
@@ -144,7 +145,7 @@ def main(argv):
         for p in problems:
             print("  " + p)
         return 1
-    print("codemod check PASS：assets 無 alert/prompt/eval（index.html 無 confirm），extensions 無敏感 console 輸出")
+    print("codemod check PASS：assets 無 alert/prompt/eval/confirm（space-templates 豁免 confirm），extensions 無敏感 console 輸出")
     return 0
 
 

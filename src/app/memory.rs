@@ -17,10 +17,10 @@ impl App {
             skipped.push("語意整理降級：DEMO/無 Pi，只做規則式整理（接上 Pi 後自動用 fast 模型語意整理）".into());
             return;
         }
-        let memory_md = fs::read_to_string(self.home.join("MEMORY.md")).unwrap_or_default();
-        let profile_md = fs::read_to_string(self.home.join("memory/PROFILE.md")).unwrap_or_default();
+        let memory_md = effects::read_string(self.home.join("MEMORY.md")).unwrap_or_default();
+        let profile_md = effects::read_string(self.home.join("memory/PROFILE.md")).unwrap_or_default();
         let people_index = {
-            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let store = self.store.lock_recover();
             store.people_groups_index("people")
         };
         let user_msgs: Vec<String> = recent_msgs.iter()
@@ -42,6 +42,21 @@ impl App {
                 return;
             }
         };
+        self.semantic_apply_merges(&plan, &memory_md, date, changes, skipped);
+        self.semantic_apply_contradictions(&plan, changes, reminders);
+        self.semantic_apply_preferences(&plan, date, changes);
+        self.semantic_apply_relationships(&plan, date, changes);
+        self.semantic_apply_alignment(&plan, date, changes);
+        if plan.merges.is_empty() && plan.contradictions.is_empty()
+            && plan.preferences.is_empty() && plan.relationships.is_empty()
+            && plan.alignment.is_empty()
+        {
+            changes.push("語意整理：fast 模型檢查完成，無需合併/矛盾/新偏好（誠實記錄已跑）".into());
+        }
+    }
+
+    /// Phase5：semantic_tidy 階段抽出（本體逐字搬移）
+    fn semantic_apply_merges(self: &Arc<Self>, plan: &crate::v10::SemanticPlan, memory_md: &str, date: &str, changes: &mut Vec<String>, skipped: &mut Vec<String>) {
         // 1) 合併（逐字引用驗證；套用前封存原文）
         if !plan.merges.is_empty() {
             let (new_content, removed, merge_skipped) =
@@ -51,7 +66,7 @@ impl App {
             }
             if removed > 0 {
                 let bak_rel = format!("memory/topics/memory-before-semantic-{}.md.bak", date);
-                let _ = fs::create_dir_all(self.home.join("memory/topics"));
+                let _ = effects::ensure_dir_all(self.home.join("memory/topics"));
                 let _ = util::atomic_write(&self.home.join(&bak_rel), memory_md.as_bytes());
                 if util::atomic_write(&self.home.join("MEMORY.md"), new_content.as_bytes()).is_ok() {
                     changes.push(format!(
@@ -60,6 +75,10 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Phase5：semantic_tidy 階段抽出（本體逐字搬移）
+    fn semantic_apply_contradictions(&self, plan: &crate::v10::SemanticPlan, changes: &mut Vec<String>, reminders: &mut Vec<String>) {
         // 2) 矛盾：只提醒不自動改
         for (a, b, note) in &plan.contradictions {
             reminders.push(format!(
@@ -73,10 +92,14 @@ impl App {
                 "語意矛盾偵測：{} 組矛盾已提醒（未自動修改記憶）",
                 plan.contradictions.len()));
         }
+    }
+
+    /// Phase5：semantic_tidy 階段抽出（本體逐字搬移）
+    fn semantic_apply_preferences(self: &Arc<Self>, plan: &crate::v10::SemanticPlan, date: &str, changes: &mut Vec<String>) {
         // 3) 新偏好 -> PROFILE（去重）
         if !plan.preferences.is_empty() {
             let rel = "memory/PROFILE.md";
-            let prev = fs::read_to_string(self.home.join(rel)).unwrap_or_default();
+            let prev = effects::read_string(self.home.join(rel)).unwrap_or_default();
             let mut additions: Vec<String> = Vec::new();
             for p in &plan.preferences {
                 if !prev.contains(p.as_str())
@@ -102,14 +125,18 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Phase5：semantic_tidy 階段抽出（本體逐字搬移）
+    fn semantic_apply_relationships(self: &Arc<Self>, plan: &crate::v10::SemanticPlan, date: &str, changes: &mut Vec<String>) {
         // 4) relationships 補充（既有頁補筆記；新頁建立並標來源）
         for (name, relation, note) in &plan.relationships {
             let file = format!("{}.md", slugify(name));
             if file == ".md" { continue; }
             let path = self.home.join("memory/people").join(&file);
-            if path.exists() {
+            if effects::path_exists(&(path)) {
                 if note.is_empty() { continue; }
-                let content = fs::read_to_string(&path).unwrap_or_default();
+                let content = effects::read_string(&path).unwrap_or_default();
                 if content.contains(note.as_str()) { continue; }
                 let mut updated = content.clone();
                 if !updated.contains("## 語意整理補充") {
@@ -124,7 +151,7 @@ impl App {
                         "語意 relationships：memory/people/{} 補充（{}）", file, date));
                 }
             } else {
-                let _ = fs::create_dir_all(path.parent().unwrap());
+                let _ = effects::ensure_dir_all(path.parent().unwrap());
                 let body = format!(
                     "# {}
 
@@ -143,10 +170,14 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Phase5：semantic_tidy 階段抽出（本體逐字搬移）
+    fn semantic_apply_alignment(self: &Arc<Self>, plan: &crate::v10::SemanticPlan, date: &str, changes: &mut Vec<String>) {
         // 5) alignment 一句話 -> PROFILE 頂部區塊（取代舊句）
         if !plan.alignment.is_empty() {
             let rel = "memory/PROFILE.md";
-            let prev = fs::read_to_string(self.home.join(rel)).unwrap_or_default();
+            let prev = effects::read_string(self.home.join(rel)).unwrap_or_default();
             let marker = "## 對齊摘要（語意整理）";
             let section = format!("{}
 - {}（{}）
@@ -173,17 +204,11 @@ impl App {
                 changes.push("語意 alignment：PROFILE.md 對齊摘要已更新（fast 模型合成）".into());
             }
         }
-        if plan.merges.is_empty() && plan.contradictions.is_empty()
-            && plan.preferences.is_empty() && plan.relationships.is_empty()
-            && plan.alignment.is_empty()
-        {
-            changes.push("語意整理：fast 模型檢查完成，無需合併/矛盾/新偏好（誠實記錄已跑）".into());
-        }
     }
 
     /// v0.11 語意品味摘要：fast 模型歸納主題，證據標題逐字驗證才寫入 TASTE.md
     pub(super) fn semantic_taste(self: &Arc<Self>, changes: &mut Vec<String>, skipped: &mut Vec<String>) {
-        let taste = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.taste.clone();
+        let taste = self.store.lock_recover().db.taste.clone();
         if taste.len() < 3 {
             return;
         }
@@ -202,7 +227,7 @@ impl App {
                     ));
                     return;
                 }
-                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                let store = self.store.lock_recover();
                 store.write_taste_profile_semantic(Some(&accepted.join("\n")));
                 changes.push(format!(
                     "語意品味摘要：TASTE.md 更新 {} 條主題（證據逐字驗證，丟棄 {} 行不合格）",
@@ -218,7 +243,7 @@ impl App {
 
     pub(super) fn tidy_memory_files(&self, date: &str, changes: &mut Vec<String>) {
         let mut files: Vec<String> = vec!["MEMORY.md".into()];
-        if let Ok(rd) = fs::read_dir(self.home.join("memory")) {
+        if let Ok(rd) = effects::read_dir(self.home.join("memory")) {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().to_string();
                 if name.ends_with(".md") && name != "NOTES.md" && name != "PROFILE.md"
@@ -230,7 +255,7 @@ impl App {
         files.sort();
         for rel in files {
             let path = self.home.join(&rel);
-            let Ok(content) = fs::read_to_string(&path) else { continue };
+            let Ok(content) = effects::read_string(&path) else { continue };
             // 去重（bullet 行正規化）+ MEMORY.md claim 出處標記
             let mut seen: Vec<String> = Vec::new();
             let mut out_lines: Vec<String> = Vec::new();
@@ -269,7 +294,7 @@ impl App {
                 }
             }
             // 長文件拆 topic（>6000 字元且 >=2 個 ## 段）
-            let current = fs::read_to_string(&path).unwrap_or_default();
+            let current = effects::read_string(&path).unwrap_or_default();
             if current.chars().count() > 6000 && rel.starts_with("memory/") {
                 if let Some(n) = self.split_long_memory(&rel, &current, date) {
                     changes.push(format!(
@@ -295,7 +320,7 @@ impl App {
         }
         if sections.len() < 2 { return None; }
         let dir = self.home.join("memory/topics").join(&stem);
-        let _ = fs::create_dir_all(&dir);
+        let _ = effects::ensure_dir_all(&dir);
         // 原文封存（.bak 不進記憶搜尋/注入）
         let bak_rel = format!("memory/topics/{}-original-{}.md.bak", stem, date);
         let _ = util::atomic_write(&self.home.join(&bak_rel), content.as_bytes());
@@ -320,11 +345,11 @@ impl App {
         // 既有 people/groups 頁：近期提及更新
         for sub in ["people", "groups"] {
             let dir = self.home.join("memory").join(sub);
-            let Ok(rd) = fs::read_dir(&dir) else { continue };
+            let Ok(rd) = effects::read_dir(&dir) else { continue };
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().to_string();
                 if !name.ends_with(".md") || name == "INDEX.md" { continue; }
-                let content = fs::read_to_string(e.path()).unwrap_or_default();
+                let content = effects::read_string(e.path()).unwrap_or_default();
                 let title = content.lines().next().unwrap_or("")
                     .trim_start_matches('#').trim().to_string();
                 if title.chars().count() < 2 { continue; }
@@ -352,12 +377,12 @@ impl App {
                 let file = format!("{}.md", slugify(&name));
                 if file == ".md" { continue; }
                 let path = self.home.join("memory").join(sub).join(&file);
-                if path.exists() { continue; }
+                if effects::path_exists(&(path)) { continue; }
                 let content = format!(
                     "# {}\n\n- 關係：{}\n- 來源：對話 {}（{} 自我改進萃取，請核對）\n\n## 最近提及\n- {}：{}\n",
                     name, relation, chat_id, date, date,
                     text.chars().take(120).collect::<String>());
-                let _ = fs::create_dir_all(path.parent().unwrap());
+                let _ = effects::ensure_dir_all(path.parent().unwrap());
                 if util::atomic_write(&path, content.as_bytes()).is_ok() {
                     changes.push(format!("relationships：新建 memory/{}/{}（{}：{}）",
                         sub, file, relation, name));
@@ -365,7 +390,7 @@ impl App {
             }
         }
         // INDEX 重生（注入用）
-        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let store = self.store.lock_recover();
         let _ = store.people_groups_index("people");
         let _ = store.people_groups_index("groups");
     }
@@ -393,11 +418,11 @@ impl App {
         }
         let rel = "memory/topics/goals-summary.md";
         let content = lines.join("\n") + "\n";
-        let prev = fs::read_to_string(self.home.join(rel)).unwrap_or_default();
+        let prev = effects::read_string(self.home.join(rel)).unwrap_or_default();
         // 只比內容（忽略日期行）避免每日假變更
         let strip_date = |s: &str| s.lines().skip(1).collect::<Vec<_>>().join("\n");
         if strip_date(&prev) != strip_date(&content) {
-            let _ = fs::create_dir_all(self.home.join("memory/topics"));
+            let _ = effects::ensure_dir_all(self.home.join("memory/topics"));
             let _ = util::atomic_write(&self.home.join(rel), content.as_bytes());
             changes.push(format!("goals 維護：進度彙整更新 {}（{} 個目標）", rel, goals.len()));
         }
@@ -408,7 +433,7 @@ impl App {
                         date: &str, changes: &mut Vec<String>)
     {
         let rel = "memory/PROFILE.md";
-        let prev = fs::read_to_string(self.home.join(rel)).unwrap_or_default();
+        let prev = effects::read_string(self.home.join(rel)).unwrap_or_default();
         let mut additions: Vec<String> = Vec::new();
         let mut consider = |line: String| {
             let norm = line.trim().to_lowercase();
@@ -490,7 +515,7 @@ impl App {
             date,
             if suggestions.is_empty() { "- （目前無建議）".to_string() }
             else { suggestions.join("\n") });
-        let prev = fs::read_to_string(self.home.join(rel)).unwrap_or_default();
+        let prev = effects::read_string(self.home.join(rel)).unwrap_or_default();
         let strip_date = |s: &str| s.lines().skip(1).collect::<Vec<_>>().join("\n");
         if strip_date(&prev) != strip_date(&content) {
             let _ = util::atomic_write(&self.home.join(rel), content.as_bytes());
@@ -499,17 +524,9 @@ impl App {
         }
     }
 
-    /// 匯入萃取：原文封存 + 事實/偏好/人物/目標真萃取並注入
-    pub fn import_memory_extract(&self, content: &str, source: &str)
-        -> Result<Value, String>
-    {
-        let date = util::date_key(util::now_ms(), 480);
-        let rel = format!("memory/imported-{}.md", date);
-        let path = self.home.join(&rel);
-        let prev = fs::read_to_string(&path).unwrap_or_default();
-        let archived = format!("{}\n\n## 匯入自 {}（{}）\n\n{}\n",
-            prev, source, date, content);
-        util::atomic_write(&path, archived.as_bytes()).map_err(|e| e.to_string())?;
+
+/// Phase5：階段抽出（本體逐字搬移，行為不變）
+fn classify_import_lines(content: &str) -> (Vec<String>, Vec<String>, Vec<String>, Vec<(String, String, &'static str)>) {
         // 萃取：bullet 事實、偏好句、人物關係、目標行
         let mut facts: Vec<String> = Vec::new();
         let mut prefs: Vec<String> = Vec::new();
@@ -533,8 +550,23 @@ impl App {
             }
         }
         facts.truncate(50);
+        (facts, prefs, goal_titles, people)
+}
+
+    /// 匯入萃取：原文封存 + 事實/偏好/人物/目標真萃取並注入
+    pub fn import_memory_extract(&self, content: &str, source: &str)
+        -> Result<Value, String>
+    {
+        let date = util::date_key(util::now_ms(), 480);
+        let rel = format!("memory/imported-{}.md", date);
+        let path = self.home.join(&rel);
+        let prev = effects::read_string(&path).unwrap_or_default();
+        let archived = format!("{}\n\n## 匯入自 {}（{}）\n\n{}\n",
+            prev, source, date, content);
+        util::atomic_write(&path, archived.as_bytes()).map_err(|e| e.to_string())?;
+        let (facts, prefs, goal_titles, people) = Self::classify_import_lines(content);
         let (added_facts, skipped_facts) = {
-            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut store = self.store.lock_recover();
             let r = store.append_extracted_facts(&facts, &format!("匯入自 {}", source));
             store.save();
             r
@@ -543,7 +575,7 @@ impl App {
         let mut added_prefs = 0usize;
         if !prefs.is_empty() {
             let profile_rel = "memory/PROFILE.md";
-            let prev_p = fs::read_to_string(self.home.join(profile_rel)).unwrap_or_default();
+            let prev_p = effects::read_string(self.home.join(profile_rel)).unwrap_or_default();
             let mut additions: Vec<String> = Vec::new();
             for p in &prefs {
                 if !prev_p.contains(p.as_str()) {
@@ -566,8 +598,8 @@ impl App {
             let file = format!("{}.md", slugify(name));
             if file == ".md" { continue; }
             let p = self.home.join("memory").join(sub).join(&file);
-            if p.exists() { continue; }
-            let _ = fs::create_dir_all(p.parent().unwrap());
+            if effects::path_exists(&(p)) { continue; }
+            let _ = effects::ensure_dir_all(p.parent().unwrap());
             let body = format!("# {}\n\n- 關係：{}\n- 來源：匯入自 {}（{}）\n",
                 name, relation, source, date);
             if util::atomic_write(&p, body.as_bytes()).is_ok() { added_people += 1; }
@@ -575,7 +607,7 @@ impl App {
         // 目標 -> Goals（同名不重複）
         let mut added_goals = 0usize;
         {
-            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut store = self.store.lock_recover();
             for title in &goal_titles {
                 if store.db.goals.iter().any(|g| &g.title == title) { continue; }
                 store.db.goals.insert(0, Goal {
@@ -596,7 +628,7 @@ impl App {
         }
         // NOTES 記一筆
         let notes_rel = "memory/NOTES.md";
-        let prev_n = fs::read_to_string(self.home.join(notes_rel)).unwrap_or_default();
+        let prev_n = effects::read_string(self.home.join(notes_rel)).unwrap_or_default();
         let header = if prev_n.trim().is_empty() {
             "# NOTES — 自我改進變更紀錄\n\n"
         } else { "" };

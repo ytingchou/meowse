@@ -63,6 +63,39 @@ fn http_req(port: u16, method: &str, path: &str, auth: &str, body: Option<Value>
     (status, serde_json::from_slice(&bytes).unwrap_or(json!({})))
 }
 
+/// Phase4：前端拆 assets/shell + assets/*.css + assets/js/*.js，
+/// 遞迴讀主 UI 資產（排除 space-templates 獨立示範空間）串接後
+/// 做原始碼守衛，守衛意圖與拆分前讀 index.html 相同。
+fn assets_text() -> String {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if p.file_name().map(|n| n != "space-templates").unwrap_or(true) {
+                        walk(&p, out);
+                    }
+                } else if matches!(
+                    p.extension().and_then(|e| e.to_str()),
+                    Some("html" | "css" | "js")
+                ) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"),
+        &mut files,
+    );
+    files.sort();
+    files
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect()
+}
+
 #[test]
 fn v07c_voice_upload_lands_library_and_chat_card() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -333,7 +366,7 @@ fn v07c_space_bridge_protocol_and_state_api() {
 
 #[test]
 fn v07c_ui_contracts() {
-    let html = include_str!("../assets/index.html");
+    let html = assets_text();
     // 三型卡 + 語音卡渲染與動作
     for needle in [
         "c.type===\"goal\"", "c.type===\"tracking\"", "c.type===\"subagent\"",

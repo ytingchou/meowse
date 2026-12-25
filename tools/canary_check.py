@@ -91,7 +91,10 @@ def main():
                     "(stale dist? rebuild before canary stage >= 1)")
 
     # Feature-flag surface that staged enable actually uses today.
-    store_rs = (ROOT / "src" / "store.rs").read_text(encoding="utf-8")
+    # Phase3 store 拆子模組：掃 store.rs + store/*.rs 合併
+    store_rs = (ROOT / "src" / "store.rs").read_text(encoding="utf-8") + "".join(
+        f.read_text(encoding="utf-8")
+        for f in sorted((ROOT / "src" / "store").glob("*.rs")))
     for needle, label in [("advanced_features", "advancedFeatures flags"),
                           ("local_approval", "localApproval flag")]:
         if needle not in store_rs:

@@ -17,12 +17,14 @@
 //! - 狀態優先序（頭像下狀態列）：等待核准 > 服務重啟中/離線 > 有新版本 >
 //!   子代理執行中 > 排程執行中 > 背景巡邏中 > 閒置。
 
+use crate::effects;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+#[cfg_attr(windows, allow(unused_imports))]
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::Duration;
 
 use crate::util;
@@ -33,11 +35,11 @@ pub const RESTART_EXIT_CODE: i32 = 75;
 /// 並提示，不以 0 裝正常（靜默無 watchdog 形狀，gap A-3）。
 pub const ALREADY_RUNNING_EXIT_CODE: i32 = 76;
 pub fn heartbeat_path(home: &Path) -> PathBuf { home.join("heartbeat.json") }
-pub fn tree_record_path(home: &Path) -> PathBuf { home.join("service-tree.json") }
-pub const SUPERVISED_ENV: &str = "MEOWSE_SUPERVISED";
+fn tree_record_path(home: &Path) -> PathBuf { home.join("service-tree.json") }
+const SUPERVISED_ENV: &str = "MEOWSE_SUPERVISED";
 
 pub fn is_supervised() -> bool {
-    std::env::var(SUPERVISED_ENV).map(|v| v == "1").unwrap_or(false)
+    effects::env_var(SUPERVISED_ENV).map(|v| v == "1").unwrap_or(false)
 }
 
 // ============================================================ supervisor 設定
@@ -67,9 +69,9 @@ impl Default for SupervisorConfig {
 impl SupervisorConfig {
     /// 環境變數覆寫（測試加速用；正式環境不需設定）：
     /// MEOWSE_SUPERVISOR_BACKOFF_MS="50,50" / _MAX_CRASHES / _WINDOW_MS / _HEALTHY_MS
-    pub fn from_env() -> Self {
+    fn from_env() -> Self {
         let mut cfg = SupervisorConfig::default();
-        if let Ok(v) = std::env::var("MEOWSE_SUPERVISOR_BACKOFF_MS") {
+        if let Ok(v) = effects::env_var("MEOWSE_SUPERVISOR_BACKOFF_MS") {
             let list: Vec<u64> = v.split(',')
                 .filter_map(|p| p.trim().parse::<u64>().ok())
                 .collect();
@@ -77,21 +79,21 @@ impl SupervisorConfig {
                 cfg.backoffs_ms = list;
             }
         }
-        if let Ok(v) = std::env::var("MEOWSE_SUPERVISOR_MAX_CRASHES") {
+        if let Ok(v) = effects::env_var("MEOWSE_SUPERVISOR_MAX_CRASHES") {
             if let Ok(n) = v.parse::<usize>() {
                 if n > 0 {
                     cfg.max_crashes = n;
                 }
             }
         }
-        if let Ok(v) = std::env::var("MEOWSE_SUPERVISOR_WINDOW_MS") {
+        if let Ok(v) = effects::env_var("MEOWSE_SUPERVISOR_WINDOW_MS") {
             if let Ok(n) = v.parse::<i64>() {
                 if n > 0 {
                     cfg.window_ms = n;
                 }
             }
         }
-        if let Ok(v) = std::env::var("MEOWSE_SUPERVISOR_HEALTHY_MS") {
+        if let Ok(v) = effects::env_var("MEOWSE_SUPERVISOR_HEALTHY_MS") {
             if let Ok(n) = v.parse::<i64>() {
                 if n >= 0 {
                     cfg.healthy_ms = n;
@@ -146,23 +148,23 @@ pub fn classify_exit(code: Option<i32>, signal: Option<i32>) -> ExitKind {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SupervisorState {
-    pub enabled: bool,
+    pub(crate) enabled: bool,
     /// running | backoff | restarting | circuit-open | stopped | normal-exit
     pub state: String,
-    pub supervisor_pid: u32,
+    pub(crate) supervisor_pid: u32,
     pub child_pid: u32,
     pub restart_count: i64,
     pub crash_count: i64,
-    pub last_exit_code: Option<i32>,
-    pub last_crash_at: i64,
+    pub(crate) last_exit_code: Option<i32>,
+    pub(crate) last_crash_at: i64,
     pub last_crash_reason: String,
-    pub last_restart_at: i64,
-    pub started_at: i64,
-    pub updated_at: i64,
-    pub version: String,
+    pub(crate) last_restart_at: i64,
+    pub(crate) started_at: i64,
+    pub(crate) updated_at: i64,
+    pub(crate) version: String,
 }
 
-pub fn supervisor_state_path(home: &Path) -> PathBuf {
+fn supervisor_state_path(home: &Path) -> PathBuf {
     home.join("supervisor.json")
 }
 
@@ -171,7 +173,7 @@ pub fn load_supervisor_state(home: &Path) -> Option<SupervisorState> {
     serde_json::from_str(&text).ok()
 }
 
-pub fn save_supervisor_state(home: &Path, state: &SupervisorState) {
+fn save_supervisor_state(home: &Path, state: &SupervisorState) {
     let mut s = state.clone();
     s.updated_at = util::now_ms();
     if let Ok(text) = serde_json::to_string_pretty(&s) {
@@ -222,12 +224,12 @@ pub fn doctor_lines(home: &Path) -> Vec<String> {
 // ============================================================ 服務事件佇列
 // supervisor（父程序）只 append；子程序啟動時消費進 Activity/Inbox。
 
-pub fn service_events_path(home: &Path) -> PathBuf {
+fn service_events_path(home: &Path) -> PathBuf {
     home.join("service-events.jsonl")
 }
 
-pub fn append_service_event(home: &Path, kind: &str, title: &str, body: &str) {
-    let _ = fs::create_dir_all(home);
+fn append_service_event(home: &Path, kind: &str, title: &str, body: &str) {
+    let _ = effects::ensure_dir_all(home);
     let line = json!({
         "id": util::new_id("svc"),
         "ts": util::now_ms(),
@@ -236,7 +238,7 @@ pub fn append_service_event(home: &Path, kind: &str, title: &str, body: &str) {
         "body": body,
     })
     .to_string();
-    if let Ok(mut f) = fs::OpenOptions::new()
+    if let Ok(mut f) = effects::open_options()
         .create(true)
         .append(true)
         .open(service_events_path(home))
@@ -250,15 +252,15 @@ pub fn append_service_event(home: &Path, kind: &str, title: &str, body: &str) {
 /// 熔斷事件則由下次手動啟動的子程序消費）。
 pub fn take_service_events(home: &Path) -> Vec<Value> {
     let path = service_events_path(home);
-    if !path.exists() {
+    if !effects::path_exists(&(path)) {
         return Vec::new();
     }
-    let processing = home.join(format!("service-events.processing-{}", std::process::id()));
-    if fs::rename(&path, &processing).is_err() {
+    let processing = home.join(format!("service-events.processing-{}", effects::process_id()));
+    if effects::move_path(&path, &processing).is_err() {
         return Vec::new();
     }
-    let text = fs::read_to_string(&processing).unwrap_or_default();
-    let _ = fs::remove_file(&processing);
+    let text = effects::read_string(&processing).unwrap_or_default();
+    let _ = effects::delete_file(&processing);
     let mut events: Vec<Value> = text.lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .collect();
@@ -286,7 +288,7 @@ pub fn write_request(path: &Path, source: &str) -> Result<(), String> {
 
 /// 請求檔存在且時間晚於 since_ms（避免陳舊請求誤觸發）。
 pub fn request_pending(path: &Path, since_ms: i64) -> bool {
-    let Ok(text) = fs::read_to_string(path) else {
+    let Ok(text) = effects::read_string(path) else {
         return false;
     };
     let Ok(v) = serde_json::from_str::<Value>(&text) else {
@@ -309,7 +311,7 @@ pub struct PendingUpdate {
     pub attempted_at: i64,
 }
 
-pub fn pending_update_path(home: &Path) -> PathBuf {
+fn pending_update_path(home: &Path) -> PathBuf {
     home.join("update-pending.json")
 }
 
@@ -324,30 +326,30 @@ pub fn save_pending_update(home: &Path, p: &PendingUpdate) -> Result<(), String>
         .map_err(|e| e.to_string())
 }
 
-pub fn clear_pending_update(home: &Path) {
-    let _ = fs::remove_file(pending_update_path(home));
+pub(crate) fn clear_pending_update(home: &Path) {
+    let _ = effects::delete_file(pending_update_path(home));
 }
 
 /// 以備份覆蓋執行檔回退舊版（Windows 執行中 exe 不能覆寫，supervisor
 /// 執行回退時子程序已死、但 supervisor 自己就是同一個 exe 檔——Windows
 /// 允許改名執行中的檔案，所以先改名現檔再放備份；Linux 直接覆蓋）。
-pub fn rollback_pending_update(home: &Path) -> Result<PendingUpdate, String> {
+fn rollback_pending_update(home: &Path) -> Result<PendingUpdate, String> {
     let pending = load_pending_update(home).ok_or("沒有待確認的更新（update-pending.json 不存在）")?;
     let backup = PathBuf::from(&pending.backup_path);
     let exe = PathBuf::from(&pending.exe_path);
-    if !backup.exists() {
+    if !effects::path_exists(&(backup)) {
         return Err(format!("舊版備份不存在：{}，無法回退", backup.display()));
     }
     // 先複製備份到同目錄暫存，再 rename 覆蓋（失敗不弄壞現檔）
     let dir = exe.parent().ok_or("執行檔路徑無目錄")?.to_path_buf();
     let tmp = dir.join(format!(".meowse-rollback-{}.tmp", util::new_id("r")));
-    fs::copy(&backup, &tmp).map_err(|e| format!("複製備份失敗：{}", e))?;
+    effects::copy(&backup, &tmp).map_err(|e| format!("複製備份失敗：{}", e))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755));
+        let _ = effects::set_file_permissions(&tmp, fs::Permissions::from_mode(0o755));
     }
-    match fs::rename(&tmp, &exe) {
+    match effects::move_path(&tmp, &exe) {
         Ok(()) => {}
         Err(first) => {
             // Windows：現檔（supervisor 本體）執行中，先改名再放回退版
@@ -356,16 +358,16 @@ pub fn rollback_pending_update(home: &Path) -> Result<PendingUpdate, String> {
                 exe.file_name().unwrap_or_default().to_string_lossy(),
                 util::new_id("b")
             ));
-            match fs::rename(&exe, &moved) {
+            match effects::move_path(&exe, &moved) {
                 Ok(()) => {
-                    if let Err(e) = fs::rename(&tmp, &exe) {
-                        let _ = fs::rename(&moved, &exe);
-                        let _ = fs::remove_file(&tmp);
+                    if let Err(e) = effects::move_path(&tmp, &exe) {
+                        let _ = effects::move_path(&moved, &exe);
+                        let _ = effects::delete_file(&tmp);
                         return Err(format!("回退替換失敗（{} / {}），已還原現檔", first, e));
                     }
                 }
                 Err(e) => {
-                    let _ = fs::remove_file(&tmp);
+                    let _ = effects::delete_file(&tmp);
                     return Err(format!("回退失敗（{} / 改名現檔失敗 {}）", first, e));
                 }
             }
@@ -395,10 +397,10 @@ fn spawn_child(
     args: &[String],
     extra_env: &[(String, String)],
 ) -> std::io::Result<Child> {
-    let mut cmd = Command::new(exe);
+    let mut cmd = effects::command(exe);
     cmd.args(args)
         .env(SUPERVISED_ENV, "1")
-        .env("MEOWSE_SUPERVISOR_PID", std::process::id().to_string())
+        .env("MEOWSE_SUPERVISOR_PID", effects::process_id().to_string())
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
@@ -408,7 +410,7 @@ fn spawn_child(
     // v0.15 程序樹：子程序自成 process group，stop/restart/殭屍重啟時
     // 整樹回收（Pi/MCP/Chrome 孫程序不變孤兒）
     crate::v15::configure_child_tree(&mut cmd);
-    cmd.spawn()
+    effects::spawn_child(&mut cmd)
 }
 
 /// supervisor 主迴圈。回傳 supervisor 自己的退出碼。
@@ -420,21 +422,22 @@ pub fn run_supervisor(
     args: &[String],
     extra_env: &[(String, String)],
 ) -> i32 {
+
     let cfg = SupervisorConfig::from_env();
-    let _ = fs::create_dir_all(home);
+    let _ = effects::ensure_dir_all(home);
     // v0.15 啟動先清上一代殘留孤兒（保守判準，pid 重用不誤殺）
     if let Ok(out) = crate::v15::cleanup_orphans(&tree_record_path(home)) {
         if out.killed {
-            println!("[supervisor] 已清理上一代殘留程序樹（{:?}）", out.decision);
+            effects::out!("[supervisor] 已清理上一代殘留程序樹（{:?}）", out.decision);
         }
     }
     // 清掉陳舊請求檔：啟動前的 stop/restart 請求不該立刻觸發
-    let _ = fs::remove_file(stop_request_path(home));
-    let _ = fs::remove_file(restart_request_path(home));
+    let _ = effects::delete_file(stop_request_path(home));
+    let _ = effects::delete_file(restart_request_path(home));
 
     let mut state = load_supervisor_state(home).unwrap_or_default();
     state.enabled = true;
-    state.supervisor_pid = std::process::id();
+    state.supervisor_pid = effects::process_id();
     state.started_at = util::now_ms();
     state.version = env!("CARGO_PKG_VERSION").to_string();
     let mut crash_times: Vec<i64> = Vec::new();
@@ -467,7 +470,7 @@ pub fn run_supervisor(
                 }
                 state.state = "backoff".into();
                 save_supervisor_state(home, &state);
-                std::thread::sleep(Duration::from_millis(
+                effects::pause(Duration::from_millis(
                     cfg.backoff_for(crash_times.len() - 1),
                 ));
                 first_spawn = false;
@@ -479,217 +482,285 @@ pub fn run_supervisor(
         let _ = crate::v15::write_tree_record(
             &tree_record_path(home), &crate::v15::record_tree(&child));
         if first_spawn {
-            println!(
+            effects::out!(
                 "🐱 Meowse supervisor 啟動（子程序 pid {}；崩潰自動重啟，--no-supervisor 可關）",
                 child.id()
             );
         }
         first_spawn = false;
+        let wait = match wait_child(home, &mut child, child_started, &mut state) {
+            Ok(w) => w,
+            Err(code) => return code,
+        };
+        match handle_child_exit(home, &cfg, &mut state, &mut crash_times,
+            &mut restart_times, &wait, child_started) {
+            SupervisorFlow::Continue => continue,
+            SupervisorFlow::Return(code) => return code,
+        }
+    }
+}
 
-        // 等待子程序結束，同時監看 stop/restart 請求檔
-        let mut stop_requested = false;
-        let mut restart_requested = false;
-        let mut zombie_killed = false;
-        // v0.15 heartbeat：子程序每 2 秒寫 heartbeat.json；啟動寬限後
-        // 連續 stale 超門檻視同殭屍（活著但無回應）→ 整樹 kill 走崩潰路徑
-        let hb_stale_ms: i64 = std::env::var("MEOWSE_HEARTBEAT_STALE_MS")
-            .ok().and_then(|v| v.parse().ok()).unwrap_or(15_000);
-        let hb_grace_ms: i64 = std::env::var("MEOWSE_HEARTBEAT_GRACE_MS")
-            .ok().and_then(|v| v.parse().ok()).unwrap_or(30_000);
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(s)) => break s,
-                Ok(None) => {
-                    if request_pending(&stop_request_path(home), child_started) {
-                        stop_requested = true;
-                        let _ = crate::v15::kill_tree(&mut child);
-                    } else if request_pending(&restart_request_path(home), child_started) {
-                        restart_requested = true;
-                        let _ = crate::v15::kill_tree(&mut child);
-                    } else if util::now_ms() - child_started > hb_grace_ms
-                        && crate::v15::heartbeat_is_stale(
-                            crate::v15::read_heartbeat(&heartbeat_path(home)).ok().flatten().as_ref(),
-                            util::now_ms(), hb_stale_ms)
-                        && crate::v15::read_heartbeat(&heartbeat_path(home))
-                            .ok().flatten().map(|h| h.pid == child.id()).unwrap_or(false)
-                    {
-                        zombie_killed = true;
-                        eprintln!("[supervisor] 子程序 heartbeat 停滯超過 {}ms，判定殭屍，整樹重啟", hb_stale_ms);
-                        append_service_event(home, "service-zombie-restart",
-                            "Meowse 無回應，已自動重啟",
-                            "服務程序活著但 heartbeat 停滯（殭屍狀態），supervisor 已整樹結束並自動重啟。");
-                        let _ = crate::v15::kill_tree(&mut child);
-                    }
-                    std::thread::sleep(Duration::from_millis(200));
+/// 子程序等待結果（Phase2 自 run_supervisor 抽出）。
+struct ChildWait {
+    status: std::process::ExitStatus,
+    stop_requested: bool,
+    restart_requested: bool,
+    zombie_killed: bool,
+}
+
+/// 等待子程序結束，同時監看 stop/restart 請求檔與 heartbeat 殭屍
+/// （Phase2 自 run_supervisor 抽出，本體逐字搬移；Err 為直接退出碼）。
+fn wait_child(
+    home: &Path,
+    mut child: &mut std::process::Child,
+    child_started: i64,
+    state: &mut SupervisorState,
+) -> Result<ChildWait, i32> {
+    // 等待子程序結束，同時監看 stop/restart 請求檔
+    let mut stop_requested = false;
+    let mut restart_requested = false;
+    let mut zombie_killed = false;
+    // v0.15 heartbeat：子程序每 2 秒寫 heartbeat.json；啟動寬限後
+    // 連續 stale 超門檻視同殭屍（活著但無回應）→ 整樹 kill 走崩潰路徑
+    let hb_stale_ms: i64 = effects::env_var("MEOWSE_HEARTBEAT_STALE_MS")
+        .ok().and_then(|v| v.parse().ok()).unwrap_or(15_000);
+    let hb_grace_ms: i64 = effects::env_var("MEOWSE_HEARTBEAT_GRACE_MS")
+        .ok().and_then(|v| v.parse().ok()).unwrap_or(30_000);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) => {
+                if request_pending(&stop_request_path(home), child_started) {
+                    stop_requested = true;
+                    let _ = crate::v15::kill_tree(&mut child);
+                } else if request_pending(&restart_request_path(home), child_started) {
+                    restart_requested = true;
+                    let _ = crate::v15::kill_tree(&mut child);
+                } else if util::now_ms() - child_started > hb_grace_ms
+                    && crate::v15::heartbeat_is_stale(
+                        crate::v15::read_heartbeat(&heartbeat_path(home)).ok().flatten().as_ref(),
+                        util::now_ms(), hb_stale_ms)
+                    && crate::v15::read_heartbeat(&heartbeat_path(home))
+                        .ok().flatten().map(|h| h.pid == child.id()).unwrap_or(false)
+                {
+                    zombie_killed = true;
+                    effects::log!("[supervisor] 子程序 heartbeat 停滯超過 {}ms，判定殭屍，整樹重啟", hb_stale_ms);
+                    append_service_event(home, "service-zombie-restart",
+                        "Meowse 無回應，已自動重啟",
+                        "服務程序活著但 heartbeat 停滯（殭屍狀態），supervisor 已整樹結束並自動重啟。");
+                    let _ = crate::v15::kill_tree(&mut child);
                 }
-                Err(e) => {
-                    eprintln!("[supervisor] 等待子程序失敗：{}", e);
-                    let _ = child.kill();
-                    match child.wait() {
-                        Ok(s) => break s,
-                        Err(_) => {
-                            state.state = "stopped".into();
-                            state.child_pid = 0;
-                            save_supervisor_state(home, &state);
-                            return 1;
-                        }
+                effects::pause(Duration::from_millis(200));
+            }
+            Err(e) => {
+                effects::log!("[supervisor] 等待子程序失敗：{}", e);
+                let _ = child.kill();
+                match child.wait() {
+                    Ok(s) => break s,
+                    Err(_) => {
+                        state.state = "stopped".into();
+                        state.child_pid = 0;
+                        save_supervisor_state(home, &state);
+                        return Err(1);
                     }
                 }
             }
-        };
-        let now = util::now_ms();
-        let ran_ms = now - child_started;
-        state.child_pid = 0;
-        state.last_exit_code = status.code();
-
-        if stop_requested {
-            let _ = fs::remove_file(stop_request_path(home));
-            state.state = "stopped".into();
-            save_supervisor_state(home, &state);
-            append_service_event(home, "service-stop", "Meowse 已停止",
-                "收到停止請求（CLI stop），supervisor 已結束子程序且不重啟。");
-            println!("[supervisor] 收到停止請求，結束（不重啟）");
-            return 0;
         }
-        if restart_requested {
-            let _ = fs::remove_file(restart_request_path(home));
+    };
+    Ok(ChildWait { status, stop_requested, restart_requested, zombie_killed })
+}
+
+/// 子程序結束後 supervisor 流程（Phase2 自 run_supervisor 抽出）。
+enum SupervisorFlow {
+    Continue,
+    Return(i32),
+}
+
+/// 處理 stop/restart 請求與 exit 分類（正常/重啟/已執行/崩潰回退退避）
+/// （Phase2 自 run_supervisor 抽出，本體逐字搬移）。
+#[allow(clippy::too_many_arguments)]
+fn handle_child_exit(
+    home: &Path,
+    cfg: &SupervisorConfig,
+    mut state: &mut SupervisorState,
+    crash_times: &mut Vec<i64>,
+    restart_times: &mut Vec<i64>,
+    wait: &ChildWait,
+    child_started: i64,
+) -> SupervisorFlow {
+    let status = &wait.status;
+    let stop_requested = wait.stop_requested;
+    let restart_requested = wait.restart_requested;
+    let zombie_killed = wait.zombie_killed;
+    let now = util::now_ms();
+    let ran_ms = now - child_started;
+    state.child_pid = 0;
+    state.last_exit_code = status.code();
+
+    if stop_requested {
+        return child_exit_stop(home, state);
+    }
+    if restart_requested {
+        return child_exit_restart(home, cfg, state, restart_times, now, ran_ms);
+    }
+    let exit_kind = if zombie_killed {
+        ExitKind::Crash("heartbeat 停滯（殭屍）".into())
+    } else {
+        classify_exit(status.code(), exit_signal(&status))
+    };
+    match exit_kind {
+        ExitKind::Normal => {
+            let _ = effects::delete_file(stop_request_path(home));
+            state.state = "normal-exit".into();
+            save_supervisor_state(home, &state);
+            effects::out!("[supervisor] 子程序正常退出，不重啟");
+            return SupervisorFlow::Return( 0);
+        }
+        ExitKind::RestartRequested => {
+            let _ = effects::delete_file(restart_request_path(home));
             state.restart_count += 1;
             state.last_restart_at = now;
             state.state = "restarting".into();
             save_supervisor_state(home, &state);
             append_service_event(home, "service-restart", "Meowse 已重啟",
-                "收到重啟請求（CLI restart），supervisor 已重新啟動服務。狀態回復沿用既有排程 missed/中斷 run/草稿機制。");
-            println!("[supervisor] 收到重啟請求，重新啟動子程序");
-            // v0.21.2 soak：快速反覆重啟比照崩潰退避/熔斷
+                "服務主動請求重啟（更新套用或 API restart），supervisor 已以目前 binary 重新啟動。狀態回復沿用既有排程 missed/中斷 run/草稿機制。");
+            effects::out!("[supervisor] 子程序請求重啟（退出碼 {}），重新啟動", RESTART_EXIT_CODE);
             if ran_ms < cfg.healthy_ms {
                 restart_times.push(now);
                 if circuit_open(&restart_times, now, &cfg) {
-                    return circuit_break(home, &mut state, "短時間內反覆重啟");
+                    return SupervisorFlow::Return( circuit_break(home, &mut state, "短時間內反覆請求重啟（exit 75）"));
                 }
-                std::thread::sleep(Duration::from_millis(cfg.backoff_for(restart_times.len() - 1)));
+                effects::pause(Duration::from_millis(cfg.backoff_for(restart_times.len() - 1)));
             } else {
                 restart_times.clear();
             }
-            continue;
+            return SupervisorFlow::Continue;
         }
-
-        let exit_kind = if zombie_killed {
-            ExitKind::Crash("heartbeat 停滯（殭屍）".into())
-        } else {
-            classify_exit(status.code(), exit_signal(&status))
-        };
-        match exit_kind {
-            ExitKind::Normal => {
-                let _ = fs::remove_file(stop_request_path(home));
-                state.state = "normal-exit".into();
-                save_supervisor_state(home, &state);
-                println!("[supervisor] 子程序正常退出，不重啟");
-                return 0;
-            }
-            ExitKind::RestartRequested => {
-                let _ = fs::remove_file(restart_request_path(home));
-                state.restart_count += 1;
-                state.last_restart_at = now;
-                state.state = "restarting".into();
-                save_supervisor_state(home, &state);
-                append_service_event(home, "service-restart", "Meowse 已重啟",
-                    "服務主動請求重啟（更新套用或 API restart），supervisor 已以目前 binary 重新啟動。狀態回復沿用既有排程 missed/中斷 run/草稿機制。");
-                println!("[supervisor] 子程序請求重啟（退出碼 {}），重新啟動", RESTART_EXIT_CODE);
-                if ran_ms < cfg.healthy_ms {
-                    restart_times.push(now);
-                    if circuit_open(&restart_times, now, &cfg) {
-                        return circuit_break(home, &mut state, "短時間內反覆請求重啟（exit 75）");
-                    }
-                    std::thread::sleep(Duration::from_millis(cfg.backoff_for(restart_times.len() - 1)));
-                } else {
-                    restart_times.clear();
-                }
-                continue;
-            }
-            ExitKind::AlreadyRunning => {
-                state.state = "already-running".into();
-                save_supervisor_state(home, &state);
-                println!("[supervisor] 已有 Meowse 實例在執行（單例鎖），supervisor 停下不重啟。請用既有視窗，或先停止既有實例。");
-                return ALREADY_RUNNING_EXIT_CODE;
-            }
-            ExitKind::Crash(reason) => {
-                // 健康存活夠久才崩潰：連續崩潰計數歸零重新算
-                if ran_ms >= cfg.healthy_ms {
-                    crash_times.clear();
-                }
-                crash_times.push(now);
-                state.crash_count += 1;
-                state.last_crash_at = now;
-                state.last_crash_reason = reason.clone();
-
-                // 更新後快速崩潰：先回退舊版再重啟（不計入熔斷連續崩潰）
-                let pending = load_pending_update(home);
-                if let Some(p) = &pending {
-                    if p.attempted_at > 0 && ran_ms < cfg.healthy_ms {
-                        match rollback_pending_update(home) {
-                            Ok(done) => {
-                                crash_times.clear();
-                                state.restart_count += 1;
-                                state.last_restart_at = now;
-                                state.state = "restarting".into();
-                                save_supervisor_state(home, &state);
-                                let title = format!(
-                                    "更新到 v{} 後啟動失敗，已回退 v{}",
-                                    done.to_version, done.from_version
-                                );
-                                let body = format!(
-                                    "新版 v{} 啟動後快速結束（{}），supervisor 已用備份 {} 回退舊版 v{} 並重啟。請確認新版問題後再更新。",
-                                    done.to_version, reason, done.backup_path, done.from_version
-                                );
-                                append_service_event(home, "update-rollback", &title, &body);
-                                let _ = crate::desktop::notify(
-                                    home, &title, &body, crate::desktop::NotifyKind::Info);
-                                println!("[supervisor] {}", title);
-                                continue;
-                            }
-                            Err(e) => {
-                                append_service_event(home, "update-rollback-failed",
-                                    "更新回退失敗",
-                                    &format!("新版崩潰（{}）且回退舊版失敗：{}。請手動以備份還原執行檔。", reason, e));
-                                eprintln!("[supervisor] 更新回退失敗：{}", e);
-                            }
-                        }
-                    }
-                }
-
-                if circuit_open(&crash_times, now, &cfg) {
-                    return circuit_break(home, &mut state, &reason);
-                }
-                let backoff = cfg.backoff_for(crash_times.len() - 1);
-                state.restart_count += 1;
-                state.last_restart_at = now;
-                state.state = "backoff".into();
-                save_supervisor_state(home, &state);
-                append_service_event(home, "service-crash-restart",
-                    "Meowse 崩潰，已自動重啟",
-                    &format!("服務異常結束（{}），supervisor 將在 {} 秒後自動重啟（本輪第 {} 次崩潰）。狀態回復沿用既有排程 missed/中斷 run/草稿機制。",
-                        reason, (backoff as f64 / 1000.0), crash_times.len()));
-                println!(
-                    "[supervisor] 子程序崩潰（{}），{}ms 後重啟（本輪第 {} 次）",
-                    reason, backoff, crash_times.len()
-                );
-                // 退避期間也監看 stop 請求
-                let deadline = std::time::Instant::now() + Duration::from_millis(backoff);
-                while std::time::Instant::now() < deadline {
-                    if request_pending(&stop_request_path(home), child_started) {
-                        let _ = fs::remove_file(stop_request_path(home));
-                        state.state = "stopped".into();
-                        save_supervisor_state(home, &state);
-                        println!("[supervisor] 退避期間收到停止請求，結束");
-                        return 0;
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                continue;
-            }
+        ExitKind::AlreadyRunning => {
+            state.state = "already-running".into();
+            save_supervisor_state(home, &state);
+            effects::out!("[supervisor] 已有 Meowse 實例在執行（單例鎖），supervisor 停下不重啟。請用既有視窗，或先停止既有實例。");
+            return SupervisorFlow::Return( ALREADY_RUNNING_EXIT_CODE);
+        }
+        ExitKind::Crash(reason) => {
+            return child_exit_crash(home, cfg, state, crash_times, now, ran_ms, child_started, reason);
         }
     }
 }
+
+/// Phase5：handle_child_exit 階段抽出（本體逐字搬移）
+fn child_exit_stop(home: &Path, state: &mut SupervisorState) -> SupervisorFlow {
+    let _ = effects::delete_file(stop_request_path(home));
+    state.state = "stopped".into();
+    save_supervisor_state(home, &state);
+    append_service_event(home, "service-stop", "Meowse 已停止",
+        "收到停止請求（CLI stop），supervisor 已結束子程序且不重啟。");
+    effects::out!("[supervisor] 收到停止請求，結束（不重啟）");
+    return SupervisorFlow::Return( 0);
+}
+
+/// Phase5：handle_child_exit 階段抽出（本體逐字搬移）
+fn child_exit_restart(home: &Path, cfg: &SupervisorConfig, mut state: &mut SupervisorState,
+    restart_times: &mut Vec<i64>, now: i64, ran_ms: i64) -> SupervisorFlow {
+    let _ = effects::delete_file(restart_request_path(home));
+    state.restart_count += 1;
+    state.last_restart_at = now;
+    state.state = "restarting".into();
+    save_supervisor_state(home, &state);
+    append_service_event(home, "service-restart", "Meowse 已重啟",
+        "收到重啟請求（CLI restart），supervisor 已重新啟動服務。狀態回復沿用既有排程 missed/中斷 run/草稿機制。");
+    effects::out!("[supervisor] 收到重啟請求，重新啟動子程序");
+    // v0.21.2 soak：快速反覆重啟比照崩潰退避/熔斷
+    if ran_ms < cfg.healthy_ms {
+        restart_times.push(now);
+        if circuit_open(&restart_times, now, &cfg) {
+            return SupervisorFlow::Return( circuit_break(home, &mut state, "短時間內反覆重啟"));
+        }
+        effects::pause(Duration::from_millis(cfg.backoff_for(restart_times.len() - 1)));
+    } else {
+        restart_times.clear();
+    }
+    return SupervisorFlow::Continue;
+}
+
+/// Phase5：handle_child_exit 階段抽出（本體逐字搬移）
+fn child_exit_crash(home: &Path, cfg: &SupervisorConfig, mut state: &mut SupervisorState,
+    crash_times: &mut Vec<i64>, now: i64, ran_ms: i64, child_started: i64, reason: String) -> SupervisorFlow {
+    // 健康存活夠久才崩潰：連續崩潰計數歸零重新算
+    if ran_ms >= cfg.healthy_ms {
+        crash_times.clear();
+    }
+    crash_times.push(now);
+    state.crash_count += 1;
+    state.last_crash_at = now;
+    state.last_crash_reason = reason.clone();
+
+    // 更新後快速崩潰：先回退舊版再重啟（不計入熔斷連續崩潰）
+    let pending = load_pending_update(home);
+    if let Some(p) = &pending {
+        if p.attempted_at > 0 && ran_ms < cfg.healthy_ms {
+            match rollback_pending_update(home) {
+                Ok(done) => {
+                    crash_times.clear();
+                    state.restart_count += 1;
+                    state.last_restart_at = now;
+                    state.state = "restarting".into();
+                    save_supervisor_state(home, &state);
+                    let title = format!(
+                        "更新到 v{} 後啟動失敗，已回退 v{}",
+                        done.to_version, done.from_version
+                    );
+                    let body = format!(
+                        "新版 v{} 啟動後快速結束（{}），supervisor 已用備份 {} 回退舊版 v{} 並重啟。請確認新版問題後再更新。",
+                        done.to_version, reason, done.backup_path, done.from_version
+                    );
+                    append_service_event(home, "update-rollback", &title, &body);
+                    let _ = crate::desktop::notify(
+                        home, &title, &body, crate::desktop::NotifyKind::Info);
+                    effects::out!("[supervisor] {}", title);
+                    return SupervisorFlow::Continue;
+                }
+                Err(e) => {
+                    append_service_event(home, "update-rollback-failed",
+                        "更新回退失敗",
+                        &format!("新版崩潰（{}）且回退舊版失敗：{}。請手動以備份還原執行檔。", reason, e));
+                    effects::log!("[supervisor] 更新回退失敗：{}", e);
+                }
+            }
+        }
+    }
+
+    if circuit_open(&crash_times, now, &cfg) {
+        return SupervisorFlow::Return( circuit_break(home, &mut state, &reason));
+    }
+    let backoff = cfg.backoff_for(crash_times.len() - 1);
+    state.restart_count += 1;
+    state.last_restart_at = now;
+    state.state = "backoff".into();
+    save_supervisor_state(home, &state);
+    append_service_event(home, "service-crash-restart",
+        "Meowse 崩潰，已自動重啟",
+        &format!("服務異常結束（{}），supervisor 將在 {} 秒後自動重啟（本輪第 {} 次崩潰）。狀態回復沿用既有排程 missed/中斷 run/草稿機制。",
+            reason, (backoff as f64 / 1000.0), crash_times.len()));
+    effects::out!(
+        "[supervisor] 子程序崩潰（{}），{}ms 後重啟（本輪第 {} 次）",
+        reason, backoff, crash_times.len()
+    );
+    // 退避期間也監看 stop 請求
+    let deadline = std::time::Instant::now() + Duration::from_millis(backoff);
+    while std::time::Instant::now() < deadline {
+        if request_pending(&stop_request_path(home), child_started) {
+            let _ = effects::delete_file(stop_request_path(home));
+            state.state = "stopped".into();
+            save_supervisor_state(home, &state);
+            effects::out!("[supervisor] 退避期間收到停止請求，結束");
+            return SupervisorFlow::Return( 0);
+        }
+        effects::pause(Duration::from_millis(100));
+    }
+    return SupervisorFlow::Continue;
+}
+
 
 fn circuit_break(home: &Path, state: &mut SupervisorState, reason: &str) -> i32 {
     state.state = "circuit-open".into();
@@ -705,7 +776,7 @@ fn circuit_break(home: &Path, state: &mut SupervisorState, reason: &str) -> i32 
     // 沒有子程序會消費事件通知了，supervisor 直接送桌面通知
     // （免打擾/總開關由 desktop::notify 閘門處理；Inbox 由下次啟動消費）
     let _ = crate::desktop::notify(home, title, &body, crate::desktop::NotifyKind::Info);
-    eprintln!("[supervisor] {}", title);
+    effects::log!("[supervisor] {}", title);
     1
 }
 

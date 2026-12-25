@@ -102,6 +102,39 @@ fn answer_next_help(port: u16, chat_id: &str) {
     panic!("確認卡未出現");
 }
 
+/// Phase4：前端拆 assets/shell + assets/*.css + assets/js/*.js，
+/// 遞迴讀主 UI 資產（排除 space-templates 獨立示範空間）串接後
+/// 做原始碼守衛，守衛意圖與拆分前讀 index.html 相同。
+fn assets_text() -> String {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if p.file_name().map(|n| n != "space-templates").unwrap_or(true) {
+                        walk(&p, out);
+                    }
+                } else if matches!(
+                    p.extension().and_then(|e| e.to_str()),
+                    Some("html" | "css" | "js")
+                ) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"),
+        &mut files,
+    );
+    files.sort();
+    files
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect()
+}
+
 #[test]
 fn v06_agent_tools_crud_and_memory_e2e() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -382,8 +415,7 @@ fn v06_once_missed_late_rerun_and_badge_rendering() {
         "記憶變更應觸發 session 刷新: {}", v["activity"]);
 
     // 未讀徽章真渲染（rail + 手機分頁 + SSE inbox 更新）
-    let html = std::fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/index.html")).unwrap();
+    let html = assets_text();
     assert!(html.contains("function unreadBadge()"), "徽章渲染函式");
     assert!(html.contains("${unreadBadge()}"), "rail 徽章");
     assert!(html.contains("t[0]===\"chat\"?unreadBadge()"), "手機分頁徽章");

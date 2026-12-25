@@ -9,22 +9,22 @@ impl App {
     pub(super) fn refresh_models_async(self: &Arc<Self>) {
         if self.demo {
             // DEMO 模式提供假模型清單，明確標示 fake
-            *self.models.lock().unwrap_or_else(|e| e.into_inner()) = vec![
+            *self.models.lock_recover() = vec![
                 json!({"provider":"demo","id":"demo-opus-5.5","name":"DEMO Opus 5.5（假）"}),
                 json!({"provider":"demo","id":"demo-sonnet-5.5","name":"DEMO Sonnet 5.5（假）"}),
             ];
             return;
         }
         let app = self.clone();
-        std::thread::spawn(move || {
-            let path = app.pi_info.lock().unwrap_or_else(|e| e.into_inner()).path.clone();
+        effects::spawn_thread(move || {
+            let path = app.pi_info.lock_recover().path.clone();
             match pi::probe_models(&path, &app.home) {
                 Ok(models) => {
-                    *app.models.lock().unwrap_or_else(|e| e.into_inner()) = models;
-                    *app.models_error.lock().unwrap_or_else(|e| e.into_inner()) = String::new();
+                    *app.models.lock_recover() = models;
+                    *app.models_error.lock_recover() = String::new();
                 }
                 Err(e) => {
-                    *app.models_error.lock().unwrap_or_else(|e| e.into_inner()) = e;
+                    *app.models_error.lock_recover() = e;
                 }
             }
         });
@@ -42,7 +42,7 @@ impl App {
             let now = util::now_ms();
             let key = format!("toast|{}", message);
             let duplicate = {
-                let mut seen = self.notify_seen.lock().unwrap_or_else(|e| e.into_inner());
+                let mut seen = self.notify_seen.lock_recover();
                 // v0.21.2 soak：去重表只留合併窗內（最長 5 分鐘），unique 標題不再無界累積
                 seen.retain(|_, (first, _)| now - *first < 5 * 60_000);
                 match seen.get_mut(&key) {
@@ -57,7 +57,7 @@ impl App {
                 }
             };
             {
-                let mut notes = self.recent_notifications.lock().unwrap_or_else(|e| e.into_inner());
+                let mut notes = self.recent_notifications.lock_recover();
                 if duplicate {
                     if let Some(n) = notes.iter_mut().find(|n| n["message"] == message) {
                         let c = n["count"].as_i64().unwrap_or(1) + 1;
@@ -84,7 +84,7 @@ impl App {
         // 該對話訂閱者與全域訂閱者。token 輪替含新主 token，只送本機
         // loopback 訂閱，絕不送 LAN 裝置。佇列滿（慢訂閱）即斷開該訂閱。
         let local_only = v["type"].as_str() == Some("token-rotated");
-        let mut subs = self.subs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut subs = self.subs.lock_recover();
         subs.retain(|(cid, tx, local, alive)| {
             if !alive.load(std::sync::atomic::Ordering::SeqCst) {
                 return false;
@@ -101,8 +101,8 @@ impl App {
     }
 
     pub(super) fn routing(&self) -> Value {
-        let models = self.models.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let cfg = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.clone();
+        let models = self.models.lock_recover().clone();
+        let cfg = self.store.lock_recover().db.config.clone();
         let pick = |pattern: &str| -> Value {
             match util::match_model(&models, pattern) {
                 Some((i, reason)) => {
@@ -128,9 +128,9 @@ impl App {
             "fast" => (false, "使用者手動選 fast".to_string()),
             _ => util::classify(text),
         };
-        let cfg = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.clone();
+        let cfg = self.store.lock_recover().db.config.clone();
         let pattern = if deep { &cfg.deep_pattern } else { &cfg.fast_pattern };
-        let models = self.models.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let models = self.models.lock_recover().clone();
         match util::match_model(&models, pattern) {
             Some((i, mreason)) => {
                 let m = &models[i];
@@ -146,7 +146,7 @@ impl App {
     }
 
     pub fn set_api_base(&self, base: String) {
-        *self.api_base.lock().unwrap_or_else(|e| e.into_inner()) = base;
+        *self.api_base.lock_recover() = base;
     }
 
     /// v0.7 main 啟動桌面常駐後 attach：待核准數同步進匣 tooltip/選單，
@@ -156,28 +156,56 @@ impl App {
             desktop::load_settings(&self.home).proactive_paused,
             std::sync::atomic::Ordering::SeqCst,
         );
-        *self.desktop_shared.lock().unwrap_or_else(|e| e.into_inner()) = Some(shared);
+        *self.desktop_shared.lock_recover() = Some(shared);
         self.sync_desktop_pending();
     }
 
     /// 待核准數寫入 DesktopShared.pending（匣顯示）；未 attach 時 no-op。
     pub(super) fn sync_desktop_pending(&self) {
-        let n = self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).len();
-        if let Some(shared) = self.desktop_shared.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        let n = self.pending_helps.lock_recover().len();
+        if let Some(shared) = self.desktop_shared.lock_recover().as_ref() {
             shared.pending.store(n, std::sync::atomic::Ordering::SeqCst);
             shared.write_status_file();
         }
         self.publish_status();
     }
 
+
+/// Phase5：階段抽出（本體逐字搬移，行為不變）
+fn degraded_reasons(&self, pending_plain: usize) -> Vec<String> {
+        let mut degraded: Vec<String> = Vec::new();
+        if self.demo { degraded.push("DEMO 模式（非真 Pi）".into()); }
+        if crate::v12::vault_exists(&self.home)
+            && self.vault.lock_recover().is_none() {
+            degraded.push("憑證庫未解鎖".into());
+        }
+        {
+            let v11 = crate::v11::load_v11_settings(&self.home);
+            if v11.backup.auto_enabled
+                && self.backup_passphrase.lock_recover().is_none() {
+                degraded.push("自動備份密碼未設定（重啟後需重輸）".into());
+            }
+        }
+        for name in self.mcp.degraded_servers() {
+            degraded.push(format!("MCP {} 連線錯誤", name));
+        }
+        {
+            if pending_plain > 0 {
+                degraded.push(format!(
+                    "{} 條 Network 連線密鑰仍為明文（建立/解鎖憑證庫後自動遷移加密）", pending_plain));
+            }
+        }
+        degraded
+}
+
     /// v0.14 服務狀態聚合（/api/status 的 service 段 + 狀態列 headline）：
     /// 服務/supervisor/健康/版本/更新/核准數/子代理/排程/巡邏一次給齊。
     pub(super) fn service_status_json(&self) -> Value {
         // H4：不 clone 全部排程（含 run_history）——只需要在鎖內
         // 依 running id 計數/判 patrol
-        let running_ids = self.sched_running.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let running_ids = self.sched_running.lock_recover().clone();
         let (subagents_running, unread, schedules_running, patrol_running, save_error, pending_plain) = {
-            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let store = self.store.lock_recover();
             let mut schedules_running = 0usize;
             let mut patrol_running = false;
             for id in &running_ids {
@@ -203,37 +231,16 @@ impl App {
         // 且子程序 pid 不是我們，誠實呈現（例如剛被拉起、狀態未更新）。
         let service_state = match &supervisor {
             Some(s) if (s.state == "circuit-open" || s.state == "stopped")
-                && s.child_pid != std::process::id() => s.state.clone(),
+                && s.child_pid != effects::process_id() => s.state.clone(),
             Some(s) if (s.state == "backoff" || s.state == "restarting")
-                && s.child_pid != std::process::id()
+                && s.child_pid != effects::process_id()
                 && util::now_ms() - s.updated_at < 120_000 => s.state.clone(),
             _ => "running".to_string(),
         };
         let update = self.update_status_json();
         // v0.15 降級狀態（A-10）：DEMO/vault 鎖定/自動備份密碼失效/MCP 錯誤
-        let mut degraded: Vec<String> = Vec::new();
-        if self.demo { degraded.push("DEMO 模式（非真 Pi）".into()); }
-        if crate::v12::vault_exists(&self.home)
-            && self.vault.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
-            degraded.push("憑證庫未解鎖".into());
-        }
-        {
-            let v11 = crate::v11::load_v11_settings(&self.home);
-            if v11.backup.auto_enabled
-                && self.backup_passphrase.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
-                degraded.push("自動備份密碼未設定（重啟後需重輸）".into());
-            }
-        }
-        for name in self.mcp.degraded_servers() {
-            degraded.push(format!("MCP {} 連線錯誤", name));
-        }
-        {
-            if pending_plain > 0 {
-                degraded.push(format!(
-                    "{} 條 Network 連線密鑰仍為明文（建立/解鎖憑證庫後自動遷移加密）", pending_plain));
-            }
-        }
-        let pending_approvals = self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).len();
+        let degraded = self.degraded_reasons(pending_plain);
+        let pending_approvals = self.pending_helps.lock_recover().len();
         let inputs = crate::v14::StatusInputs {
             pending_approvals,
             service_state: service_state.clone(),
@@ -245,7 +252,7 @@ impl App {
             subagents_running,
             schedules_running,
             patrol_running,
-            chats_running: self.streams.lock().unwrap_or_else(|e| e.into_inner()).values()
+            chats_running: self.streams.lock_recover().values()
                 .filter(|b| b.running).count(),
         };
         json!({
@@ -258,7 +265,7 @@ impl App {
                 "startedAt": self.started_at,
                 "uptimeMs": (util::now_ms() - self.started_at).max(0),
                 "demo": self.demo,
-                "piFound": self.pi_info.lock().unwrap_or_else(|e| e.into_inner()).found,
+                "piFound": self.pi_info.lock_recover().found,
             },
             "version": VERSION,
             "update": update,
@@ -268,9 +275,9 @@ impl App {
             "schedulesRunning": schedules_running,
             "patrolRunning": patrol_running,
             "unreadInbox": unread,
-            "sseSubscribers": self.subs.lock().unwrap_or_else(|e| e.into_inner()).iter()
+            "sseSubscribers": self.subs.lock_recover().iter()
                 .filter(|(_, _, _, a)| a.load(std::sync::atomic::Ordering::SeqCst)).count(),
-            "streamBuffers": self.streams.lock().unwrap_or_else(|e| e.into_inner()).len(),
+            "streamBuffers": self.streams.lock_recover().len(),
             "saveError": save_error.clone().unwrap_or_default(),
             "degraded": degraded,
             "headline": match &save_error {
@@ -295,7 +302,7 @@ impl App {
         let key = format!("{}:{}", headline["kind"].as_str().unwrap_or(""),
             headline["label"].as_str().unwrap_or(""));
         let (changed, first) = {
-            let mut last = self.last_headline_key.lock().unwrap_or_else(|e| e.into_inner());
+            let mut last = self.last_headline_key.lock_recover();
             if *last == key {
                 (false, false)
             } else {
@@ -304,7 +311,7 @@ impl App {
                 (true, first)
             }
         };
-        if let Some(shared) = self.desktop_shared.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(shared) = self.desktop_shared.lock_recover().as_ref() {
             shared.set_status_line(headline["label"].as_str().unwrap_or("").to_string());
         }
         if !changed {
@@ -324,7 +331,7 @@ impl App {
     /// Activity（呼叫端已寫）＋通知（permissionNotifications 可關；
     /// 免打擾/總開關由 desktop_notify 閘門處理）。
     pub(super) fn permission_event_notify(&self, title: &str, body: &str) {
-        let enabled = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.permission_notifications;
+        let enabled = self.store.lock_recover().db.config.permission_notifications;
         if enabled {
             self.desktop_notify(title, body, NotifyKind::Info, false, "permissions");
         }
@@ -337,7 +344,7 @@ impl App {
     pub(super) fn recover_interrupted_work(&self) {
         let mut notes: Vec<(String, String)> = Vec::new();
         {
-            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut store = self.store.lock_recover();
             let mut changed = false;
             for sa in store.db.subagents.iter_mut() {
                 if sa.status == "running" {
@@ -366,7 +373,7 @@ impl App {
             }
             // 未決核准卡過期
             let helps_path = self.home.join("pending-helps.json");
-            if let Ok(text) = std::fs::read_to_string(&helps_path) {
+            if let Ok(text) = effects::read_string(&helps_path) {
                 if let Ok(list) = serde_json::from_str::<Vec<Value>>(&text) {
                     for h in &list {
                         let title = h["title"].as_str().unwrap_or("核准").to_string();
@@ -384,7 +391,7 @@ impl App {
                         changed = true;
                     }
                 }
-                let _ = std::fs::remove_file(&helps_path);
+                let _ = effects::delete_file(&helps_path);
             }
             for (title, body) in &notes {
                 store.log_activity("interrupted-recovery", title);
@@ -423,7 +430,7 @@ impl App {
         }
         if wf_changed {
             let _ = crate::v12::save_workflows(&self.home, &wf);
-            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut store = self.store.lock_recover();
             for (title, body) in notes.iter().skip(notes.len().saturating_sub(1)) {
                 let _ = (title, body);
             }
@@ -437,10 +444,10 @@ impl App {
 
     /// v0.15 未決核准卡持久化（重啟回復用；決策後移除）
     pub(super) fn persist_pending_helps(&self) {
-        let list: Vec<Value> = self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+        let list: Vec<Value> = self.pending_helps.lock_recover().values().cloned().collect();
         let path = self.home.join("pending-helps.json");
         if list.is_empty() {
-            let _ = std::fs::remove_file(&path);
+            let _ = effects::delete_file(&path);
         } else if let Ok(text) = serde_json::to_string(&list) {
             let _ = util::atomic_write(&path, text.as_bytes());
         }
@@ -459,10 +466,10 @@ impl App {
         if let Some(p) = crate::v14::load_pending_update(&self.home) {
             if p.to_version == VERSION {
                 let app = self.clone();
-                std::thread::spawn(move || {
-                    let healthy_ms: u64 = std::env::var("MEOWSE_UPDATE_HEALTHY_MS")
+                effects::spawn_thread(move || {
+                    let healthy_ms: u64 = effects::env_var("MEOWSE_UPDATE_HEALTHY_MS")
                         .ok().and_then(|v| v.parse().ok()).unwrap_or(60_000);
-                    std::thread::sleep(Duration::from_millis(healthy_ms));
+                    effects::pause(Duration::from_millis(healthy_ms));
                     // 期間若 pending 已被回退流程處理，不重複確認
                     match crate::v14::load_pending_update(&app.home) {
                         Some(cur) if cur.to_version == VERSION => {}
@@ -482,7 +489,7 @@ impl App {
                         "新版 v{} 已存活滿健康期並確認（舊版 v{}，備份 {}）。",
                         p.to_version, p.from_version, p.backup_path);
                     {
-                        let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut store = app.store.lock_recover();
                         store.log_activity("update-confirmed", &title);
                         store.db.inbox.insert(0, InboxItem {
                             id: util::new_id("inbox"),
@@ -505,7 +512,7 @@ impl App {
         }
         let mut notes: Vec<(String, String)> = Vec::new();
         {
-            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut store = self.store.lock_recover();
             for ev in &events {
                 let title = ev["title"].as_str().unwrap_or("服務事件").to_string();
                 let body = ev["body"].as_str().unwrap_or("").to_string();
@@ -546,7 +553,7 @@ impl App {
             }
         };
         let (quiet_hours, offset, notifications_on) = {
-            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let store = self.store.lock_recover();
             (
                 store.db.config.quiet_hours.clone(),
                 crate::v11::offset_at(&store.db.config.timezone_name, util::now_ms()).0,
@@ -582,7 +589,7 @@ impl App {
         let ntfy = settings.ntfy.clone();
         let title = title.to_string();
         let body = body.to_string();
-        std::thread::spawn(move || {
+        effects::spawn_thread(move || {
             let result = crate::v11::ntfy_publish(&ntfy, &title, &body, priority, tags);
             let mut s2 = crate::v11::load_v11_settings(&home);
             match result {
@@ -608,7 +615,7 @@ impl App {
         let category = crate::v14::notify_category(source);
         let level = crate::v14::notify_level(category, source, title);
         let category_enabled = {
-            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let store = self.store.lock_recover();
             store.db.config.notify_categories.get(category).copied().unwrap_or(true)
                 && (category != "system"
                     || source != "permissions"
@@ -618,7 +625,7 @@ impl App {
         let window = crate::v14::coalesce_window_ms(level, title);
         let key = format!("{}|{}", source, title);
         let coalesced_count = {
-            let mut seen = self.notify_seen.lock().unwrap_or_else(|e| e.into_inner());
+            let mut seen = self.notify_seen.lock_recover();
             seen.retain(|_, (first, _)| now - *first < 5 * 60_000);
             match seen.get_mut(&key) {
                 Some((first, count)) if now - *first < window => {
@@ -639,7 +646,7 @@ impl App {
                     coalesced_count.unwrap_or(1))
             };
             if inbox_on_miss {
-                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                let mut store = self.store.lock_recover();
                 store.db.inbox.insert(0, InboxItem {
                     id: util::new_id("inbox"),
                     title: title.to_string(),
@@ -657,7 +664,7 @@ impl App {
         let outcome = desktop::notify(&self.home, title, body, kind);
         let desc = outcome.describe();
         if inbox_on_miss && !matches!(outcome, NotifyOutcome::Delivered(_)) {
-            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut store = self.store.lock_recover();
             store.db.inbox.insert(0, InboxItem {
                 id: util::new_id("inbox"),
                 title: title.to_string(),
@@ -673,7 +680,7 @@ impl App {
     }
 
     pub(super) fn status_json(&self) -> Value {
-        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let store = self.store.lock_recover();
         let today = util::date_key(util::now_ms(), store.db.config.timezone_offset_minutes);
         let day = store
             .db
@@ -688,27 +695,27 @@ impl App {
         json!({
             "version": VERSION,
             "demo": self.demo,
-            "pi": self.pi_info.lock().unwrap_or_else(|e| e.into_inner()).to_json(),
-            "models": self.models.lock().unwrap_or_else(|e| e.into_inner()).clone(),
-            "modelsError": self.models_error.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            "pi": self.pi_info.lock_recover().to_json(),
+            "models": self.models.lock_recover().clone(),
+            "modelsError": self.models_error.lock_recover().clone(),
             "routing": self.routing(),
             "onboarded": onboarded,
             "home": self.home.display().to_string(),
             "usage": {"todayTokens": day["tokens"], "todayCost": day["cost"], "costKnown": day["costKnown"]},
             "unreadInbox": unread,
-            "sseSubscribers": self.subs.lock().unwrap_or_else(|e| e.into_inner()).iter()
+            "sseSubscribers": self.subs.lock_recover().iter()
                 .filter(|(_, _, _, a)| a.load(std::sync::atomic::Ordering::SeqCst)).count(),
-            "streamBuffers": self.streams.lock().unwrap_or_else(|e| e.into_inner()).len(),
-            "identity": self.store.lock().unwrap_or_else(|e| e.into_inner()).identity_json(),
-            "pendingApprovals": self.pending_helps.lock().unwrap_or_else(|e| e.into_inner()).len(),
+            "streamBuffers": self.streams.lock_recover().len(),
+            "identity": self.store.lock_recover().identity_json(),
+            "pendingApprovals": self.pending_helps.lock_recover().len(),
             // v0.14 服務聚合（supervisor/健康/更新/核准/子代理/排程/headline）
             "service": self.service_status_json(),
             "v12": {
                 "vaultExists": crate::v12::vault_exists(&self.home),
-                "vaultUnlocked": self.vault.lock().unwrap_or_else(|e| e.into_inner()).is_some(),
-                "locked": *self.idle_locked.lock().unwrap_or_else(|e| e.into_inner()),
-                "telegramRunning": *self.telegram_running.lock().unwrap_or_else(|e| e.into_inner()),
-                "imageModels": crate::v12::image_capable_models(&self.models.lock().unwrap_or_else(|e| e.into_inner())),
+                "vaultUnlocked": self.vault.lock_recover().is_some(),
+                "locked": *self.idle_locked.lock_recover(),
+                "telegramRunning": *self.telegram_running.lock_recover(),
+                "imageModels": crate::v12::image_capable_models(&self.models.lock_recover()),
             },
         })
     }

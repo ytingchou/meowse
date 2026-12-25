@@ -35,6 +35,39 @@ fn app(tag: &str) -> (PathBuf, String, Arc<App>) {
     (home, auth, app)
 }
 
+/// Phase4：前端拆 assets/shell + assets/*.css + assets/js/*.js，
+/// 遞迴讀主 UI 資產（排除 space-templates 獨立示範空間）串接後
+/// 做原始碼守衛，守衛意圖與拆分前讀 index.html 相同。
+fn assets_text() -> String {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if p.file_name().map(|n| n != "space-templates").unwrap_or(true) {
+                        walk(&p, out);
+                    }
+                } else if matches!(
+                    p.extension().and_then(|e| e.to_str()),
+                    Some("html" | "css" | "js")
+                ) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"),
+        &mut files,
+    );
+    files.sort();
+    files
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect()
+}
+
 #[test]
 fn v22_advanced_defaults_hidden_and_toggle_persists() {
     let (home, auth, app) = app("adv");
@@ -191,7 +224,7 @@ fn v22_result_action_apis() {
 #[test]
 fn v22_frontend_gates_and_continuity_hooks() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let html = std::fs::read_to_string(root.join("assets/index.html")).unwrap();
+    let html = assets_text();
     for needle in [
         "advancedFeatures", "feedIdeas", "workflowEditor", "notifyChannels",
         "manualModelMode", "databases", "進階功能",
@@ -202,7 +235,7 @@ fn v22_frontend_gates_and_continuity_hooks() {
         "saveChatUi", "restoreChatUi", "firstUnreadId", "以下為未讀",
         "renderQueue", "user-message", "streamText",
     ] {
-        assert!(html.contains(needle), "index.html 缺 {}", needle);
+        assert!(html.contains(needle), "assets 缺 {}", needle);
     }
-    assert_eq!(meowse::app::VERSION, "0.23.0");
+    assert_eq!(meowse::app::VERSION, "0.24.0");
 }

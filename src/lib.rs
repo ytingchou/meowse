@@ -3,6 +3,8 @@
 pub mod app;
 pub mod browser;
 pub mod desktop;
+#[doc(hidden)]
+pub mod effects;
 pub mod http;
 pub mod mcp;
 pub mod pi;

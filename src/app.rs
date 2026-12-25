@@ -8,22 +8,28 @@
 
 pub(crate) use serde_json::{json, Value};
 pub(crate) use std::collections::HashMap;
-pub(crate) use std::fs;
 pub(crate) use std::path::PathBuf;
 pub(crate) use std::sync::mpsc::{Sender, SyncSender};
 pub(crate) use std::sync::{Arc, Mutex};
 pub(crate) use std::time::Duration;
 
+pub(crate) use crate::effects;
 pub(crate) use crate::browser::{self, BrowserError, BrowserManager};
 pub(crate) use crate::desktop::{self, NotifyKind, NotifyOutcome};
 pub(crate) use crate::http::{Request, Response};
 pub(crate) use crate::mcp::{self, McpError, McpManager};
 pub(crate) use crate::pi::{self, EventCb, HelpWaiters, PiInfo, Session};
 pub(crate) use crate::store::*;
-pub(crate) use crate::util;
+pub(crate) use crate::util::{self, LockExt, RwLockExt};
 
 mod agent_tools;
 mod api;
+mod api_chats;
+mod api_plan;
+mod api_settings;
+mod api_spaces;
+mod api_tools;
+mod api_v11;
 mod approvals;
 mod backup;
 mod chat;
@@ -51,6 +57,17 @@ pub use self::web::{
     https_fetch, parse_search_results, url_encode, FetchedPage,
 };
 
+/// Phase3 狀態機顯式化：錯誤來源（原字串狀態，僅內部比較/清除）。
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ErrorKind {
+    #[default]
+    None,
+    /// 後續成功 message_end 可清除
+    Provider,
+    Extension,
+    Session,
+}
+
 #[derive(Default, Clone)]
 struct StreamBuf {
     text: String,
@@ -71,8 +88,8 @@ struct StreamBuf {
     will_retry: bool,
     /// v0.16.2：本回合錯誤摘要（provider/extension/session），finalize 浮現
     error: String,
-    /// 錯誤來源：provider（後續成功 message_end 可清除）/ extension / session
-    error_kind: String,
+    /// 錯誤來源（Phase3 enum 化，原字串 provider/extension/session）
+    error_kind: ErrorKind,
     /// v0.16.2：最後一則 assistant message_end 的 stopReason
     stop_reason: String,
     /// v0.16.2：回合事件型別計數（依首次出現順序，診斷用）
@@ -90,11 +107,11 @@ impl StreamBuf {
             self.event_counts.push((ty.to_string(), 1));
         }
     }
-    fn set_error(&mut self, kind: &str, error: &str) {
+    pub(super) fn set_error(&mut self, kind: ErrorKind, error: &str) {
         let merged = crate::v162::merge_error(&self.error, error);
         if merged != self.error {
             self.error = merged;
-            self.error_kind = kind.to_string();
+            self.error_kind = kind;
         }
     }
 }
@@ -253,11 +270,11 @@ impl App {
         // 快照，建索引期間不握 store 鎖；完成前搜尋 API 標 indexing
         {
             let (chat_idx, mem_idx, home, chats) = app.store
-                .lock().unwrap_or_else(|e| e.into_inner()).index_handles();
+                .lock_recover().index_handles();
             let app2 = app.clone();
-            std::thread::spawn(move || {
-                mem_idx.write().unwrap_or_else(|e| e.into_inner()).sync_home(&home);
-                chat_idx.write().unwrap_or_else(|e| e.into_inner())
+            effects::spawn_thread(move || {
+                mem_idx.write_recover().sync_home(&home);
+                chat_idx.write_recover()
                     .sync_chats(&chats, true);
                 app2.search_warming.store(false, std::sync::atomic::Ordering::SeqCst);
             });

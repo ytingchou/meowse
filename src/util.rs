@@ -1,4 +1,4 @@
-use std::fs;
+use crate::effects;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,8 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// 語意：呼叫端若之後還要設其他旗標（如程序樹 CREATE_NEW_PROCESS_GROUP），
 /// 須 OR 合併（見 v15::configure_child_tree_with_flags），不可再單獨呼叫本函式覆寫。
 /// 非 Windows 為 no-op。⚠️ Windows 未實機驗證。
-pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-pub fn hide_console_window(cmd: &mut std::process::Command) {
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) fn hide_console_window(cmd: &mut std::process::Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -23,8 +23,8 @@ pub fn hide_console_window(cmd: &mut std::process::Command) {
 }
 
 /// 建非互動子程序 Command（已套 hide_console_window），串接用法不變。
-pub fn command_no_window<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
-    let mut cmd = std::process::Command::new(program);
+pub(crate) fn command_no_window<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
+    let mut cmd = effects::command(program);
     hide_console_window(&mut cmd);
     cmd
 }
@@ -61,26 +61,26 @@ pub fn random_token() -> String {
 
 /// 資料目錄：MEOWSE_HOME 覆寫；Windows %APPDATA%\Meowse；其他 ~/.meowse
 pub fn home_dir() -> PathBuf {
-    if let Ok(h) = std::env::var("MEOWSE_HOME") {
+    if let Ok(h) = effects::env_var("MEOWSE_HOME") {
         if !h.trim().is_empty() {
             return PathBuf::from(h);
         }
     }
     #[cfg(windows)]
     {
-        if let Ok(appdata) = std::env::var("APPDATA") {
+        if let Ok(appdata) = effects::env_var("APPDATA") {
             return PathBuf::from(appdata).join("Meowse");
         }
     }
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
+    let home = effects::env_var("HOME")
+        .or_else(|_| effects::env_var("USERPROFILE"))
         .unwrap_or_else(|_| ".".to_string());
     PathBuf::from(home).join(".meowse")
 }
 
-pub fn user_home() -> PathBuf {
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
+pub(crate) fn user_home() -> PathBuf {
+    let home = effects::env_var("HOME")
+        .or_else(|_| effects::env_var("USERPROFILE"))
         .unwrap_or_else(|_| ".".to_string());
     PathBuf::from(home)
 }
@@ -89,22 +89,22 @@ pub fn user_home() -> PathBuf {
 /// status/publish 每請求重讀 supervisor/update/v11 設定檔的解法；
 /// 只快取文字，解析仍每次做（小 JSON），語意不變。檔案不存在回 None
 /// 且不快取（建立後下次即讀到）。
-pub fn cached_file_text(path: &Path) -> Option<String> {
+pub(crate) fn cached_file_text(path: &Path) -> Option<String> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, (u64, i128, String)>>> = OnceLock::new();
-    let meta = fs::metadata(path).ok()?;
+    let meta = effects::metadata(path).ok()?;
     let mtime_ns = meta.modified().ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_nanos() as i128).unwrap_or(0);
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some((size, mt, text)) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(path).cloned() {
+    if let Some((size, mt, text)) = cache.lock_recover().get(path).cloned() {
         if size == meta.len() && mt == mtime_ns {
             return Some(text);
         }
     }
-    let text = fs::read_to_string(path).ok()?;
-    cache.lock().unwrap_or_else(|e| e.into_inner())
+    let text = effects::read_string(path).ok()?;
+    cache.lock_recover()
         .insert(path.to_path_buf(), (meta.len(), mtime_ns, text.clone()));
     Some(text)
 }
@@ -115,7 +115,7 @@ pub fn cached_file_text(path: &Path) -> Option<String> {
 pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
+            effects::ensure_dir_all(parent)?;
         }
     }
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -126,29 +126,29 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = parent.join(format!(
         "{}.tmp{}-{:x}-{}-{}",
         file_name,
-        std::process::id(),
+        effects::process_id(),
         fnv1a64(tid.as_bytes()),
         n,
         &random_token()[..8]
     ));
     let write_tmp = (|| -> std::io::Result<()> {
-        let mut f = fs::File::create(&tmp)?;
+        let mut f = effects::create_file(&tmp)?;
         f.write_all(data)?;
         f.sync_all().ok();
         Ok(())
     })();
     if let Err(e) = write_tmp {
-        let _ = fs::remove_file(&tmp);
+        let _ = effects::delete_file(&tmp);
         return Err(e);
     }
-    let r = fs::rename(&tmp, path).or_else(|_| {
+    let r = effects::move_path(&tmp, path).or_else(|_| {
         // Windows 上 rename 不能覆寫既有檔案，先移除再 rename
-        let _ = fs::remove_file(path);
-        fs::rename(&tmp, path)
+        let _ = effects::delete_file(path);
+        effects::move_path(&tmp, path)
     });
     match &r {
         Ok(()) => sync_dir(parent),
-        Err(_) => { let _ = fs::remove_file(&tmp); }
+        Err(_) => { let _ = effects::delete_file(&tmp); }
     }
     r
 }
@@ -162,8 +162,8 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// 成功回傳備份路徑；原檔不存在或備份失敗回 None。優先 rename（壞檔
 /// 離開原位，下次 load 不會重複備份、之後 save 寫全新檔），rename
 /// 失敗（如唯讀目錄）退回 copy。
-pub fn backup_corrupt_file(path: &Path) -> Option<PathBuf> {
-    if !path.exists() {
+fn backup_corrupt_file(path: &Path) -> Option<PathBuf> {
+    if !effects::path_exists(&(path)) {
         return None;
     }
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -176,11 +176,11 @@ pub fn backup_corrupt_file(path: &Path) -> Option<PathBuf> {
         } else {
             parent.join(format!("{}.bak-{}-{}", file_name, stamp, attempt))
         };
-        if bak.exists() {
+        if effects::path_exists(&(bak)) {
             continue;
         }
-        if fs::rename(path, &bak).is_ok() || fs::copy(path, &bak).is_ok() {
-            eprintln!("[meowse] {} 損壞無法解析，已備份至 {}，改用預設值",
+        if effects::move_path(path, &bak).is_ok() || effects::copy(path, &bak).is_ok() {
+            effects::log!("[meowse] {} 損壞無法解析，已備份至 {}，改用預設值",
                 path.display(), bak.display());
             sync_dir(parent);
             return Some(bak);
@@ -191,8 +191,8 @@ pub fn backup_corrupt_file(path: &Path) -> Option<PathBuf> {
 }
 
 /// 讀 sidecar JSON：不存在回 None；存在但損壞先備份壞檔再回 None。
-pub fn load_json_sidecar<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
-    let text = match fs::read_to_string(path) {
+fn load_json_sidecar<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    let text = match effects::read_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
         Err(_) => {
@@ -545,10 +545,10 @@ pub fn fnv1a64(data: &[u8]) -> u64 {
 }
 
 /// fsync 目錄（讓 rename/create 本身落盤）；Windows 無此概念，忽略錯誤。
-pub fn sync_dir(dir: &Path) {
+pub(crate) fn sync_dir(dir: &Path) {
     #[cfg(unix)]
     {
-        if let Ok(f) = fs::File::open(dir) {
+        if let Ok(f) = effects::open_file(dir) {
             let _ = f.sync_all();
         }
     }
@@ -564,7 +564,7 @@ struct BitWriter {
     nbits: u32,
 }
 impl BitWriter {
-    fn new(cap: usize) -> Self {
+    pub(super) fn new(cap: usize) -> Self {
         BitWriter { out: Vec::with_capacity(cap), acc: 0, nbits: 0 }
     }
     /// DEFLATE 位元序：一般欄位 LSB-first。
@@ -616,7 +616,7 @@ const DIST_EXTRA: [u32; 30] = [
 ];
 
 /// DEFLATE 壓縮（單一固定 Huffman block + LZ77 hash-chain + lazy matching）。
-/// 153KB index.html 實測壓縮率見 tests/v08a；不做動態 Huffman（複雜度/收益比差，
+/// 組裝後首頁 HTML 實測壓縮率見 tests/v08a；不做動態 Huffman（複雜度/收益比差，
 /// 固定碼對 HTML/JSON 已接近 gzip -6 的九成效果）。
 pub fn deflate_fixed(data: &[u8]) -> Vec<u8> {
     let mut w = BitWriter::new(data.len() / 3 + 64);
@@ -645,7 +645,7 @@ pub fn deflate_fixed(data: &[u8]) -> Vec<u8> {
         let mut best_dist = 0usize;
         let mut cand = head[hash3(data, pos)];
         let mut chain = 0;
-        while cand >= 0 && chain < 128 {
+        while cand >= 0 && chain < 1024 {
             let c = cand as usize;
             let dist = pos - c;
             if dist > 32768 {
@@ -702,7 +702,7 @@ pub fn deflate_fixed(data: &[u8]) -> Vec<u8> {
             insert(&mut head, &mut prev, pos);
             if pos + 1 < data.len() {
                 let (len2, _) = find_match(&head, &prev, pos + 1);
-                if len2 > len + 1 {
+                if len2 > len {
                     let (c, n) = fixed_lit_code(data[pos] as u16);
                     w.huff(c, n);
                     pos += 1;
@@ -753,6 +753,30 @@ pub fn gzip_compress(data: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&crc32(data).to_le_bytes());
     out.extend_from_slice(&(data.len() as u32).to_le_bytes());
     out
+}
+
+/// Poison 復原鎖定：與 `.lock().unwrap_or_else(|e| e.into_inner())` 行為完全相同，
+/// 統一 600+ 處重複模式（Phase2）。Mutex 用 lock_recover，
+/// RwLock 用 read_recover / write_recover。
+pub trait LockExt<T> {
+    fn lock_recover(&self) -> std::sync::MutexGuard<'_, T>;
+}
+impl<T> LockExt<T> for std::sync::Mutex<T> {
+    fn lock_recover(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+pub(crate) trait RwLockExt<T> {
+    fn read_recover(&self) -> std::sync::RwLockReadGuard<'_, T>;
+    fn write_recover(&self) -> std::sync::RwLockWriteGuard<'_, T>;
+}
+impl<T> RwLockExt<T> for std::sync::RwLock<T> {
+    fn read_recover(&self) -> std::sync::RwLockReadGuard<'_, T> {
+        self.read().unwrap_or_else(|e| e.into_inner())
+    }
+    fn write_recover(&self) -> std::sync::RwLockWriteGuard<'_, T> {
+        self.write().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 pub fn escape_html(s: &str) -> String {

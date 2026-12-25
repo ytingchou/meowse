@@ -1,5 +1,5 @@
 /**
- * Meowse extension version: 0.23.0
+ * Meowse extension version: 0.24.0
  * meowse-approval.ts -- Pi extension: ask before dangerous tool calls.
  *
  * Meowse (喵斯) ships this extension so that destructive shell commands
@@ -40,6 +40,9 @@
 // ---------------------------------------------------------------------------
 // Dangerous bash patterns: [label shown to the user, pattern]
 // ---------------------------------------------------------------------------
+
+// Phase5 副作用閘門：env 只在這裡直接讀（白名單見 check_boundaries R3）
+const envLocalApproval = () => process.env.MEOWSE_LOCAL_APPROVAL;
 
 const DANGEROUS_BASH: Array<[string, RegExp]> = [
   // rm with recursive + force, in any flag spelling/order:
@@ -182,7 +185,7 @@ export default function (pi: any): void {
   // Meowse Network 分享）。Settings 開啟「本地危險指令核准」後 Meowse 會
   // 注入 MEOWSE_LOCAL_APPROVAL=1 才啟用本閘門。
   pi.on("tool_call", async (event: any, ctx: any) => {
-    if (process.env.MEOWSE_LOCAL_APPROVAL !== "1") return undefined;
+    if (envLocalApproval() !== "1") return undefined;
     const toolName = toolNameOf(event);
     const input = inputOf(event);
 

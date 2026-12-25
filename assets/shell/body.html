@@ -1,0 +1,79 @@
+</style>
+</head>
+<body>
+<a id="skipLink" href="#input">跳到訊息輸入</a>
+<div id="app">
+  <nav id="rail" aria-label="主導覽" role="navigation"></nav>
+  <div id="drawerScrim"></div>
+  <aside id="chatPanel" aria-label="對話列表">
+    <div class="panel-search"><input id="chatTitleSearch" type="search" placeholder="搜尋對話" aria-label="搜尋對話標題"></div>
+    <div class="panel-head"><span>對話</span><button id="newChatBtn" aria-label="新對話" style="padding:6px 10px;min-height:40px">＋ 新對話</button></div>
+    <div id="chatList"></div>
+  </aside>
+  <main id="main">
+    <div id="mobileHead">
+      <button class="icon-btn" id="drawerBtn" aria-label="開啟對話列表"></button>
+      <div class="grow"></div>
+      <button class="icon-btn" id="mobileSearchBtn" aria-label="搜尋"></button>
+      <button class="icon-btn" id="mobileSettingsBtn" aria-label="設定"></button>
+    </div>
+    <section class="view" id="view-chat">
+      <header id="chatHeader">
+        <button id="avatarBtn" aria-label="開啟狀態面板">
+          <span class="avatar" id="avatarCircle">🐱</span>
+          <span id="assistantName">喵斯</span>
+          <span id="statusLine" role="status" aria-live="polite"><span class="dot"></span><span id="statusLineText">閒置</span></span>
+          <span id="inboxBadge"></span>
+        </button>
+        <div id="demoBanner"></div>
+      </header>
+      <div id="messages" role="log" aria-live="polite" aria-label="對話訊息"><div class="msg-wrap" id="msgWrap"></div>
+        <button id="jumpBottom" type="button">↓ 回到最新</button></div>
+      <div id="chipBar" aria-label="下一步建議"></div>
+      <div id="queueBar"></div>
+      <div id="runBar" style="display:none"></div>
+      <div id="replyBar"></div>
+      <div id="attachBar"></div>
+      <div id="composerWrap">
+        <div id="composer">
+          <button class="icon-btn" id="attachBtn" aria-label="附件"></button>
+          <textarea id="input" rows="1" placeholder="傳訊息給喵斯…" aria-label="訊息輸入"></textarea>
+          <button class="icon-btn" id="expandBtn" aria-label="展開輸入框" title="展開/收合長輸入">⤢</button>
+          <select id="modeSelect" aria-label="模型模式" title="模型模式" style="display:none">
+            <option value="auto">自動</option><option value="deep">深入</option><option value="fast">快速</option>
+          </select>
+          <button class="icon-btn" id="micBtn" aria-label="聽寫"></button>
+          <button class="icon-btn" id="stopBtn" aria-label="停止" title="停止（Esc）"></button>
+          <button class="icon-btn" id="sendBtn" aria-label="送出"></button>
+        </div>
+        <div class="composer-hint" id="composerHint">Enter 送出 · Shift+Enter 換行 · Esc 停止</div>
+      </div>
+    </section>
+    <section class="view" id="view-today"><div class="page"><div class="page-inner" id="todayInner"></div></div></section>
+    <section class="view" id="view-feed"><div class="page"><div class="page-inner" id="feedInner"></div></div></section>
+    <section class="view" id="view-ideas"><div class="page"><div class="page-inner" id="ideasInner"></div></div></section>
+    <section class="view" id="view-goals"><div class="page"><div class="page-inner" id="goalsInner"></div></div></section>
+    <section class="view" id="view-library">
+      <div class="lib-layout">
+        <aside id="libSide"></aside>
+        <div id="libMain"></div>
+      </div>
+    </section>
+    <section class="view" id="view-browser"><div class="page"><div class="page-inner" id="browserInner"></div></div></section>
+    <nav id="bottomBar" aria-label="分頁" role="navigation"></nav>
+  </main>
+  <aside id="statusPanel" aria-label="狀態面板"></aside>
+</div>
+
+<div class="overlay" id="settingsOverlay"><div class="dialog" id="settingsDialog" role="dialog" aria-label="設定">
+  <nav id="setNav"></nav><div id="setBody"></div>
+</div></div>
+<div class="overlay" id="palette"><div id="paletteBox" role="dialog" aria-label="快速搜尋">
+  <input id="paletteInput" placeholder="搜尋對話、檔案、記憶、目標…" aria-label="全域搜尋：對話、檔案、記憶、目標">
+  <div id="paletteResults" role="listbox" aria-label="搜尋結果"></div>
+  <div class="pal-foot">一次搜：對話 · 檔案 · 記憶 · 目標（↑↓ 選擇，Enter 開啟）</div>
+</div></div>
+<div class="overlay" id="modalOverlay"><div class="dialog" id="modalBox" role="dialog"></div></div>
+<div id="toasts"></div>
+<input type="file" id="fileInput" multiple hidden>
+<script>

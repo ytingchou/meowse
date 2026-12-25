@@ -13,7 +13,7 @@ impl App {
 
     pub(super) fn register_citations(&self, chat_id: &str, sources: Vec<Value>) -> Vec<Value> {
         let key = Self::citation_key(chat_id);
-        let mut pending = self.pending_citations.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pending = self.pending_citations.lock_recover();
         let list = pending.entry(key).or_default();
         for src in sources {
             let url = src["url"].as_str().unwrap_or("").to_string();
@@ -33,7 +33,7 @@ impl App {
 
     pub(super) fn take_citations(&self, chat_id: &str) -> Vec<Value> {
         let key = Self::citation_key(chat_id);
-        self.pending_citations.lock().unwrap_or_else(|e| e.into_inner()).remove(&key).unwrap_or_default()
+        self.pending_citations.lock_recover().remove(&key).unwrap_or_default()
     }
 
     pub(super) fn attach_citations_api(&self, body: &Value) -> Result<Value, String> {
@@ -51,7 +51,7 @@ impl App {
         })).filter(|s| !s["url"].as_str().unwrap_or("").is_empty()).collect();
         if clean.is_empty() { return Err("sources 需含有效 url".into()); }
         let msg_id = body["messageId"].as_str().unwrap_or("").to_string();
-        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let mut store = self.store.lock_recover();
         let chat = store.db.chats.iter_mut().find(|c| c.id == chat_id)
             .ok_or_else(|| format!("找不到對話 {}", chat_id))?;
         let pos = if !msg_id.is_empty() {
@@ -179,7 +179,7 @@ impl App {
         // 搜尋引擎：MEOWSE_SEARCH_URL 範本（內網搜尋/測試）優先；
         // 預設 DuckDuckGo HTML。v0.9 https TLS 直連抓結果頁，不依賴瀏覽器；
         // 直連失敗且前景時 fallback 瀏覽器 CDP（via 標明）。
-        let template = std::env::var("MEOWSE_SEARCH_URL").unwrap_or_default();
+        let template = effects::env_var("MEOWSE_SEARCH_URL").unwrap_or_default();
         let search_url = if template.contains("{q}") {
             template.replace("{q}", &url_encode(query))
         } else {
@@ -251,12 +251,12 @@ pub fn attach_citations(msg: &mut Msg, sources: Vec<Value>) {
 
 // ---------- http 抓頁 / 搜尋解析 ----------
 pub struct FetchedPage {
-    pub url: String,
-    pub title: String,
-    pub text: String,
-    pub status: u16,
-    pub via: String,
-    pub raw_html: String,
+    pub(crate) url: String,
+    pub(crate) title: String,
+    pub(crate) text: String,
+    pub(crate) status: u16,
+    pub(crate) via: String,
+    pub(crate) raw_html: String,
 }
 
 impl Default for FetchedPage {
@@ -287,10 +287,10 @@ pub fn https_fetch(url: &str, redirects_left: u8) -> Result<FetchedPage, String>
     let addr = (host.as_str(), port).to_socket_addrs()
         .map_err(|e| format!("DNS 解析 {} 失敗：{}", host, e))?
         .next().ok_or_else(|| format!("DNS 解析 {} 無結果", host))?;
-    let tcp = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(8))
+    let tcp = effects::tcp_connect_timeout(&addr, Duration::from_secs(8))
         .map_err(|e| format!("連線 {}:{} 失敗：{}", host, port, e))?;
     tcp.set_read_timeout(Some(Duration::from_secs(15))).ok();
-    let ca_file = std::env::var("MEOWSE_CA_FILE").ok()
+    let ca_file = effects::env_var("MEOWSE_CA_FILE").ok()
         .filter(|v| !v.trim().is_empty()).map(PathBuf::from);
     let mut stream = crate::mcp::connect_tls(tcp, &crate::mcp::TlsOptions {
         host: host.clone(), ca_file, insecure_skip_verify: false, client_cert: None, revocation_check: false,
@@ -374,7 +374,7 @@ pub fn http_fetch(url: &str, redirects_left: u8) -> Result<FetchedPage, String> 
     let addr = authority.to_socket_addrs()
         .map_err(|e| format!("DNS 解析 {} 失敗：{}", authority, e))?
         .next().ok_or_else(|| format!("DNS 解析 {} 無結果", authority))?;
-    let mut stream = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(8))
+    let mut stream = effects::tcp_connect_timeout(&addr, Duration::from_secs(8))
         .map_err(|e| format!("連線 {} 失敗：{}", authority, e))?;
     stream.set_read_timeout(Some(Duration::from_secs(15))).ok();
     let req = format!(

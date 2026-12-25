@@ -20,12 +20,18 @@ fn read(rel: &str) -> String {
 /// 分散在各子模組，合併讀取才等價於拆分前的單檔檢查。
 fn read_app() -> String {
     let mut out = read("src/app.rs");
-    let mut names: Vec<PathBuf> = std::fs::read_dir(root().join("src/app"))
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
-        .collect();
+    // Phase3：子模組再拆子目錄，遞迴收集 .rs（守衛意圖不變）
+    fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() { walk(&p, out); }
+                else if p.extension().is_some_and(|x| x == "rs") { out.push(p); }
+            }
+        }
+    }
+    let mut names: Vec<PathBuf> = Vec::new();
+    walk(&root().join("src/app"), &mut names);
     names.sort();
     assert!(!names.is_empty(), "src/app/ 應有子模組 .rs");
     for f in names {
@@ -128,7 +134,7 @@ fn c3_extension_version_matches_cargo() {
 // C4: Pi RPC 指令形狀 — src/pi.rs 送出的 type 集合與欄位
 #[test]
 fn c4_pi_rpc_command_shapes() {
-    let pi_src = read("src/pi.rs");
+    let pi_src = read("src/pi.rs") + &read("src/pi/session.rs") + &read("src/pi/discover.rs");
     // 每種指令 type 字面量存在（改名會在此爆，而不是實機才發現）
     for ty in [
         "prompt", "steer", "follow_up", "abort", "set_model",

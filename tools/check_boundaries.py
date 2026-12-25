@@ -22,7 +22,8 @@ R3 extensions/*.ts：process.env 只准讀 MEOWSE_* 白名單（API 位址與
    模式以片段組裝，本檔自身不含形狀字面量）。
 R4 assets/：不得 alert( / 裸 prompt( / eval(（UI 一律走自家 modal/toast；
    installPrompt.prompt() 物件方法、字串裡的 "system prompt (" 不在此限，
-   故要求括號後接引號）。confirm( 只禁 assets/index.html（有 modal 可用）；
+   故要求括號後接引號）。confirm( 禁主 UI 全部檔案（Phase4 拆分後為
+   assets/shell/*.html、assets/js/*.js、assets/*.css；有 modal 可用）；
    space-templates 是獨立示範空間、無 modal 基礎設施，confirm 為其既有
    UI（2026-12-24 實測 11 處），明文豁免、新範本沿用前先想清楚。
    不得出現密鑰形狀字面量。
@@ -39,42 +40,128 @@ ROOT = Path(__file__).resolve().parent.parent
 # R1：實測模組圖（模組 -> 允許引用的 crate 內模組）
 # app 子模組（src/app/*.rs，v0.23.1 拆分）共用 app 的邊 + app 本身；
 # 新增子模組必須在此逐一登記，否則 R1 擋下。
-_APP_EDGES = {"browser", "desktop", "http", "mcp", "pi", "store", "util",
+_APP_EDGES = {"browser", "desktop", "effects", "http", "mcp", "pi", "store", "util",
               "v09", "v10", "v11", "v12", "v13", "v14", "v162", "v20"}
 ALLOWED_EDGES = {
     "app": set(_APP_EDGES),
     "app/agent_tools": _APP_EDGES | {"app"},
     "app/api": _APP_EDGES | {"app"},
+    "app/api_chats": _APP_EDGES | {"app"},  # Phase2 handle_api 領域拆分
+    "app/api_plan": _APP_EDGES | {"app"},  # Phase2 handle_api 領域拆分
+    "app/api_plan/schedules": _APP_EDGES | {"app"},  # Phase5 子模組
+    "app/api_plan/feed_ideas": _APP_EDGES | {"app"},  # Phase5 子模組
+    "app/api_settings": _APP_EDGES | {"app"},  # Phase2 handle_api 領域拆分
+    "app/api_spaces": _APP_EDGES | {"app"},  # Phase2 handle_api 領域拆分
+    "app/api_tools": _APP_EDGES | {"app"},  # Phase2 handle_api 領域拆分
+    "app/api_v11": _APP_EDGES | {"app"},  # Phase2 handle_api 領域拆分
     "app/approvals": _APP_EDGES | {"app"},
+    "app/approvals/browser_gate": _APP_EDGES | {"app"},  # Phase5 子模組
+    "app/approvals/mcp_gate": _APP_EDGES | {"app"},  # Phase5 子模組
     "app/backup": _APP_EDGES | {"app"},
     "app/chat": _APP_EDGES | {"app"},
     "app/integrations": _APP_EDGES | {"app"},
     "app/memory": _APP_EDGES | {"app"},
     "app/network": _APP_EDGES | {"app"},
+    "app/network/secrets": _APP_EDGES | {"app"},  # Phase5 子模組
+    "app/network/invite": _APP_EDGES | {"app"},  # Phase5 子模組
+    "app/network/deliver": _APP_EDGES | {"app"},  # Phase5 子模組
     "app/schedule": _APP_EDGES | {"app"},
     "app/settings": _APP_EDGES | {"app"},
     "app/space": _APP_EDGES | {"app"},
     "app/status": _APP_EDGES | {"app"},
     "app/web": _APP_EDGES | {"app"},
-    "browser": {"util", "v15"},
-    "desktop": {"store", "util"},
-    "http": {"util", "v11"},
+    "browser": {"effects", "util", "v15"},
+    "desktop": {"effects", "store", "util"},
+    "http": {"effects", "util", "v11"},
     "lib": set(),
-    "main": {"app", "browser", "desktop", "http", "mcp", "pi", "store",
+    "main": {"app", "browser", "desktop", "effects", "http", "mcp", "pi", "store",
              "util", "v10", "v11", "v12", "v13", "v14", "v15", "v162"},
-    "mcp": {"util", "v12", "v15"},
-    "pi": {"util", "v15"},
-    "store": {"util", "v09", "v11"},
-    "util": {"v11"},  # 已知例外：random_hex 強亂數
+    "mcp": {"effects", "util", "v12", "v15"},
+    "pi/discover": {"effects", "util", "v15"},
+    "pi/session": {"effects", "util", "v15", "pi/discover"},
+    "pi": {"effects", "util", "v15"},
+    "store": {"effects", "util", "v09", "v11"},
+    "util": {"effects", "v11"},  # 已知例外：random_hex 強亂數
     "v09": set(),
-    "v10": {"mcp", "util", "v09"},
-    "v11": {"browser", "mcp", "util", "v09"},
-    "v12": {"browser", "mcp", "util", "v11"},
-    "v13": {"browser", "util"},
-    "v14": {"desktop", "util", "v15"},
-    "v15": set(),
-    "v162": {"util"},
+    "v10": {"effects", "mcp", "util", "v09"},
+    "v11": {"browser", "effects", "mcp", "util", "v09"},
+    "v12": {"browser", "effects", "mcp", "util", "v11"},
+    "v13": {"browser", "effects", "util"},
+    "v14": {"desktop", "effects", "util", "v15"},
+    "v15": {"effects"},
+    "v162": {"effects", "util"},
     "v20": set(),
+    # Phase3：effects 副作用閘門（macro_export 巨集以 crate 根 re-export，
+    # meowse_* 為巨集名非模組，登記為偽邊）；大檔拆子模組繼承父模組邊。
+    "effects": {"meowse_log", "meowse_log_plain", "meowse_out", "meowse_out_plain"},
+    "app/chat/finalize_oneshot": _APP_EDGES | {"app"},  # Phase3 子模組
+    "app/chat/messages": _APP_EDGES | {"app"},  # Phase3 子模組
+    "app/chat/session": _APP_EDGES | {"app"},  # Phase3 子模組
+    "app/integrations/api_media_workflow": _APP_EDGES | {"app"},  # Phase3 子模組
+    "app/integrations/library_import": _APP_EDGES | {"app"},  # Phase3 子模組
+    "app/integrations/telegram_init": _APP_EDGES | {"app"},  # Phase3 子模組
+    "app/agent_tools/tools_core": _APP_EDGES | {"app"},  # Phase3 子模組
+    "app/agent_tools/tools_core/goal_tracking": _APP_EDGES | {"app"},  # Phase5 子模組
+    "app/agent_tools/tools_core/feed_memory": _APP_EDGES | {"app"},  # Phase5 子模組
+    "app/agent_tools/tools_platform": _APP_EDGES | {"app"},  # Phase3 子模組
+    "app/schedule/scheduler": _APP_EDGES | {"app"},  # Phase3 子模組
+    "app/schedule/self_improve_hooks": _APP_EDGES | {"app"},  # Phase3 子模組
+    "app/settings/desktop_update": _APP_EDGES | {"app"},  # Phase3 子模組
+    "app/settings/diagnostic_v20": _APP_EDGES | {"app"},  # Phase3 子模組
+    "v11/backup_p256": {"browser", "effects", "mcp", "util", "v09"},  # Phase3 子模組
+    "v11/crypto_core": {"browser", "effects", "mcp", "util", "v09"},  # Phase3 子模組
+    "v11/notify_lan_pwa": {"browser", "effects", "mcp", "util", "v09"},  # Phase3 子模組
+    "v11/tls_server": {"browser", "effects", "mcp", "util", "v09"},  # Phase3 子模組
+    "v11/tz_settings": {"browser", "effects", "mcp", "util", "v09"},  # Phase3 子模組
+    "v11/voice_cards_claims": {"browser", "effects", "mcp", "util", "v09"},  # Phase3 子模組
+    "v11/x509_der": {"browser", "effects", "mcp", "util", "v09"},  # Phase3 子模組
+    "store/index": {"effects", "util", "v09", "v11"},  # Phase3 子模組
+    "store/journal": {"effects", "util", "v09", "v11"},  # Phase3 子模組
+    "store/model": {"effects", "util", "v09", "v11"},  # Phase3 子模組
+    "store/ops": {"effects", "util", "v09", "v11"},  # Phase3 子模組
+    "store/proactive": {"effects", "util", "v09", "v11"},  # Phase3 子模組
+    "store/tests": {"effects", "util", "v09", "v11"},  # Phase3 子模組
+    "mcp/config": {"effects", "util", "v12", "v15"},  # Phase3 子模組
+    "mcp/http_transport": {"effects", "util", "v12", "v15"},  # Phase3 子模組
+    "mcp/linux_tls": {"effects", "util", "v12", "v15"},  # Phase3 子模組
+    "mcp/manager": {"effects", "util", "v12", "v15"},  # Phase3 子模組
+    "mcp/rpc": {"effects", "util", "v12", "v15"},  # Phase3 子模組
+    "mcp/tests": {"effects", "util", "v12", "v15"},  # Phase3 子模組
+    "mcp/windows_tls": {"effects", "util", "v12", "v15"},  # Phase3 子模組
+    "v12/import_embed_instance": {"browser", "effects", "mcp", "util", "v11"},  # Phase3 子模組
+    "v12/media_zip": {"browser", "effects", "mcp", "util", "v11"},  # Phase3 子模組
+    "v12/oauth": {"browser", "effects", "mcp", "util", "v11"},  # Phase3 子模組
+    "v12/settings_vault": {"browser", "effects", "mcp", "util", "v11"},  # Phase3 子模組
+    "v12/workflow_telegram": {"browser", "effects", "mcp", "util", "v11"},  # Phase3 子模組
+    "desktop/core": {"effects", "store", "util"},  # Phase3 子模組
+    "desktop/dbus": {"effects", "store", "util"},  # Phase3 子模組
+    "desktop/platform_linux": {"effects", "store", "util"},  # Phase3 子模組
+    "desktop/platform_other": {"effects", "store", "util"},  # Phase3 子模組
+    "desktop/platform_windows": {"effects", "store", "util"},  # Phase3 子模組
+    "desktop/tests": {"effects", "store", "util"},  # Phase3 子模組
+    "browser/config_detect": {"effects", "util", "v15"},  # Phase3 子模組
+    "browser/manager": {"effects", "util", "v15"},  # Phase3 子模組
+    "browser/manager_actions": {"effects", "util", "v15"},  # Phase3 子模組
+    "browser/protocol": {"effects", "util", "v15"},  # Phase3 子模組
+    "browser/tests": {"effects", "util", "v15"},  # Phase3 子模組
+    "v15/kill_orphan": {"effects"},  # Phase3 子模組
+    "v15/observe_tree": {"effects"},  # Phase3 子模組
+    "v15/singleton_heartbeat": {"effects"},  # Phase3 子模組
+    "v15/tests": {"effects"},  # Phase3 子模組
+    "v15/unix_ffi": {"effects"},  # Phase3 子模組
+    "v15/util": {"effects"},  # Phase3 子模組
+    "v15/win_ffi": {"effects"},  # Phase3 子模組
+    "v10/docs_pdf": {"effects", "mcp", "util", "v09"},  # Phase3 子模組
+    "v10/office": {"effects", "mcp", "util", "v09"},  # Phase3 子模組
+    "v10/update": {"effects", "mcp", "util", "v09"},  # Phase3 子模組
+    "v20/connector_apply_diag": set(),  # Phase3 子模組
+    "v20/connector_export": set(),  # Phase3 子模組
+    "v20/secret_scan": set(),  # Phase3 子模組
+    "v13/databases_space": {"browser", "effects", "util"},  # Phase3 子模組
+    "v13/example": {"browser", "effects", "util"},  # Phase3 子模組
+    "v13/sqlite_conn": {"browser", "effects", "util"},  # Phase3 子模組
+    "main/cli_serve": {"app", "browser", "desktop", "effects", "http", "mcp", "pi", "store", "util", "v10", "v11", "v12", "v13", "v14", "v15", "v162", "v20"},  # Phase3 子模組
+    "main/doctor_cli": {"app", "browser", "desktop", "effects", "http", "mcp", "pi", "store", "util", "v10", "v11", "v12", "v13", "v14", "v15", "v162", "v20"},  # Phase3 子模組
 }
 # R2
 ALLOWED_USE_ROOTS = {"std", "serde", "serde_json", "crate", "meowse", "super", "self"}
@@ -140,13 +227,15 @@ def check(root):
                     problems.append(f"R3 {f.name}:{i}: 密鑰形狀字面量")
     assets = root / "assets"
     if assets.is_dir():
-        for f in sorted(p for p in assets.rglob("*") if p.suffix in (".html", ".js", ".ts")):
+        for f in sorted(p for p in assets.rglob("*") if p.suffix in (".html", ".js", ".ts", ".css")):
             for i, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
                 banned = r"(?<![\w.])(alert|prompt)\(\s*[\"\'`]|(?<![\w.])eval\s*\("
-                if f.name == "index.html" and f.parent.name == "assets":
+                # confirm 只豁免 space-templates（獨立示範空間）；
+                # 主 UI（shell/js/css）全禁（Phase4 前只禁 index.html）
+                if "space-templates" not in f.parts:
                     banned += r"|(?<![\w.])confirm\(\s*[\"\'`]"
                 if re.search(banned, line):
-                    problems.append(f"R4 {f.relative_to(root)}:{i}: 禁用 alert/prompt/eval（index.html 另禁 confirm）")
+                    problems.append(f"R4 {f.relative_to(root)}:{i}: 禁用 alert/prompt/eval/confirm（space-templates 豁免 confirm）")
                 if secret_shape_hit(line):
                     problems.append(f"R4 {f.relative_to(root)}:{i}: 密鑰形狀字面量")
     return problems
@@ -188,14 +277,23 @@ def self_test():
         (root / "src" / "app" / "rogue.rs").write_text("", encoding="utf-8")
         (root / "extensions" / "x.ts").write_text(
             "const a = process.env.HOME;\nconsole.log('the token is', a);\n", encoding="utf-8")
-        (root / "assets" / "index.html").write_text(
+        (root / "assets" / "shell").mkdir()
+        (root / "assets" / "shell" / "body.html").write_text(
             "<script>alert('x'); el.prompt();</script>\n", encoding="utf-8")
+        (root / "assets" / "js").mkdir()
+        (root / "assets" / "js" / "01-x.js").write_text(
+            "if (confirm('sure?')) go();\n", encoding="utf-8")
+        (root / "assets" / "space-templates").mkdir()
+        (root / "assets" / "space-templates" / "demo.html").write_text(
+            "if (confirm('demo ok')) go();\n", encoding="utf-8")
         probs = check(root)
         joined = "\n".join(probs)
         for tag in ("R1", "R2", "R3", "R4", "R5"):
             assert tag in joined, f"self-test 未抓到 {tag}:\n{joined}"
-        # installPrompt.prompt() 物件方法不誤傷：R4 只應有一筆（alert）
-        assert joined.count("R4") == 1, joined
+        # installPrompt.prompt() 物件方法不誤傷；主 UI js 的 confirm 被抓、
+        # space-templates 的 confirm 豁免：R4 恰兩筆（alert + js confirm）
+        assert joined.count("R4") == 2, joined
+        assert "01-x.js" in joined and "demo.html" not in joined, joined
         # 子模組違規確實抓到（不是只掃 src/*.rs）
         assert "app/chat.rs" in joined and "app/rogue.rs" in joined, joined
         print(f"self-test PASS：{len(probs)} 筆違規全數抓到（R1-R5）")

@@ -1,5 +1,5 @@
 /**
- * Meowse extension version: 0.23.0
+ * Meowse extension version: 0.24.0
  * meowse-mcp.ts -- Pi extension: company-internal MCP tools via Meowse.
  *
  * Registers tools for the agent:
@@ -31,6 +31,12 @@
  * No build step. `typebox` is provided by Pi's extension loader; if it is
  * unavailable we fall back to plain JSON-schema-shaped parameter objects.
  */
+
+// Phase5 副作用閘門：env 只在這裡直接讀（白名單見 check_boundaries R3）
+const envApi = () => process.env.MEOWSE_API;
+const envToken = () => process.env.MEOWSE_TOKEN;
+const envChatId = () => process.env.MEOWSE_CHAT_ID;
+const envBackground = () => process.env.MEOWSE_BACKGROUND;
 
 let Type: any = null;
 try {
@@ -155,7 +161,7 @@ function params(schema: Record<string, any>): any {
 }
 
 function apiBase(): string {
-  return (process.env.MEOWSE_API || "").replace(/\/$/, "");
+  return (envApi() || "").replace(/\/$/, "");
 }
 
 async function callMeowse(path: string, body?: any): Promise<any> {
@@ -169,7 +175,7 @@ async function callMeowse(path: string, body?: any): Promise<any> {
     method: body === undefined ? "GET" : "POST",
     headers: {
       "Content-Type": "application/json",
-      "x-meowse-token": process.env.MEOWSE_TOKEN || "",
+      "x-meowse-token": envToken() || "",
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -193,8 +199,9 @@ function textResult(text: string, details: any = {}): any {
   return { content: [{ type: "text", text }], details };
 }
 
-export default function (pi: any): void {
-  pi.registerTool({
+// Phase5：自 default export 分組抽出，註冊順序不變
+function register_mcp_1(reg: any): void {
+  reg({
     name: "mcp_list",
     label: "列出公司內 MCP 工具",
     description:
@@ -207,9 +214,11 @@ export default function (pi: any): void {
       );
       return textResult(JSON.stringify(data, null, 2), data);
     },
-  });
+  });}
+// Phase5：自 default export 分組抽出，註冊順序不變
+function register_mcp_2(reg: any): void {
 
-  pi.registerTool({
+  reg({
     name: "mcp_call",
     label: "呼叫公司內 MCP 工具",
     description:
@@ -240,8 +249,8 @@ export default function (pi: any): void {
         server: p.server,
         tool: p.tool,
         arguments: args,
-        chatId: process.env.MEOWSE_CHAT_ID || "",
-        background: process.env.MEOWSE_BACKGROUND === "1",
+        chatId: envChatId() || "",
+        background: envBackground() === "1",
       });
       const result = data?.result ?? data;
       const blocks = Array.isArray(result?.content) ? result.content : null;
@@ -257,9 +266,11 @@ export default function (pi: any): void {
       }
       return textResult(JSON.stringify(result, null, 2), data);
     },
-  });
+  });}
+// Phase5：自 default export 分組抽出，註冊順序不變
+function register_mcp_3(reg: any): void {
 
-  pi.registerTool({
+  reg({
     name: "mcp_resources",
     label: "列出公司內 MCP resources",
     description:
@@ -268,14 +279,14 @@ export default function (pi: any): void {
     async execute(_id: string, p: any) {
       const data = await callMeowse("/api/mcp/resources", {
         server: p.server,
-        chatId: process.env.MEOWSE_CHAT_ID || "",
-        background: process.env.MEOWSE_BACKGROUND === "1",
+        chatId: envChatId() || "",
+        background: envBackground() === "1",
       });
       return textResult(JSON.stringify(data, null, 2), data);
     },
   });
 
-  pi.registerTool({
+  reg({
     name: "mcp_resource_read",
     label: "讀取公司內 MCP resource",
     description:
@@ -285,15 +296,15 @@ export default function (pi: any): void {
       const data = await callMeowse("/api/mcp/resource-read", {
         server: p.server,
         uri: p.uri,
-        chatId: process.env.MEOWSE_CHAT_ID || "",
-        background: process.env.MEOWSE_BACKGROUND === "1",
+        chatId: envChatId() || "",
+        background: envBackground() === "1",
       });
       const result = data?.result ?? data;
       return textResult(JSON.stringify(result, null, 2), data);
     },
   });
 
-  pi.registerTool({
+  reg({
     name: "mcp_prompts",
     label: "列出公司內 MCP prompts",
     description:
@@ -302,14 +313,16 @@ export default function (pi: any): void {
     async execute(_id: string, p: any) {
       const data = await callMeowse("/api/mcp/prompts", {
         server: p.server,
-        chatId: process.env.MEOWSE_CHAT_ID || "",
-        background: process.env.MEOWSE_BACKGROUND === "1",
+        chatId: envChatId() || "",
+        background: envBackground() === "1",
       });
       return textResult(JSON.stringify(data, null, 2), data);
     },
-  });
+  });}
+// Phase5：自 default export 分組抽出，註冊順序不變
+function register_mcp_4(reg: any): void {
 
-  pi.registerTool({
+  reg({
     name: "mcp_prompt_get",
     label: "取得公司內 MCP prompt",
     description:
@@ -340,11 +353,19 @@ export default function (pi: any): void {
         server: p.server,
         prompt: p.prompt,
         arguments: args,
-        chatId: process.env.MEOWSE_CHAT_ID || "",
-        background: process.env.MEOWSE_BACKGROUND === "1",
+        chatId: envChatId() || "",
+        background: envBackground() === "1",
       });
       const result = data?.result ?? data;
       return textResult(JSON.stringify(result, null, 2), data);
     },
-  });
+  });}
+
+export default function (pi: any): void {
+  const reg = (def: any) => pi.registerTool(def);
+  register_mcp_1(reg);
+  register_mcp_2(reg);
+  register_mcp_3(reg);
+  register_mcp_4(reg);
 }
+

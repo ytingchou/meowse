@@ -24,13 +24,13 @@ impl App {
         s2.backup.last_auto_at = now;
         let _ = crate::v11::save_v11_settings(&self.home, &s2);
         let app = self.clone();
-        std::thread::spawn(move || {
+        effects::spawn_thread(move || {
             match app.run_auto_backup() {
                 Ok(msg) => {
                     let mut s3 = crate::v11::load_v11_settings(&app.home);
                     s3.backup.last_status = msg.clone();
                     let _ = crate::v11::save_v11_settings(&app.home, &s3);
-                    let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut store = app.store.lock_recover();
                     store.log_activity("backup", &msg);
                     store.save();
                 }
@@ -38,7 +38,7 @@ impl App {
                     let mut s3 = crate::v11::load_v11_settings(&app.home);
                     s3.backup.last_status = format!("自動備份失敗：{}", e);
                     let _ = crate::v11::save_v11_settings(&app.home, &s3);
-                    let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut store = app.store.lock_recover();
                     store.db.inbox.insert(0, InboxItem {
                         id: util::new_id("inbox"),
                         title: "自動加密備份失敗".into(),
@@ -56,7 +56,7 @@ impl App {
     }
 
     /// 執行一次自動加密備份（寫 home/backups/，保留份數清理）
-    pub fn run_auto_backup(&self) -> Result<String, String> {
+    pub(in crate::app) fn run_auto_backup(&self) -> Result<String, String> {
         let passphrase = self
             .backup_passphrase
             .lock()
@@ -67,8 +67,8 @@ impl App {
         let plain = self.export_json()?;
         let encrypted = crate::v11::encrypt_backup(&plain, &passphrase)?;
         let dir = self.home.join("backups");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("建立 backups 目錄失敗：{}", e))?;
-        let offset = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.config.timezone_offset_minutes;
+        effects::ensure_dir_all(&dir).map_err(|e| format!("建立 backups 目錄失敗：{}", e))?;
+        let offset = self.store.lock_recover().db.config.timezone_offset_minutes;
         let name = format!(
             "meowse-auto-backup-{}-{}.json",
             util::date_key(util::now_ms(), offset),
@@ -92,11 +92,11 @@ impl App {
     /// 匯入完整性驗證。密鑰遮罩維持：connectors/MCP 只出遮罩版，$VAR 引用
     /// 原樣保留（不還原明文，匯入也不寫 mcp.json）。
     pub fn export_json(&self) -> Result<String, String> {
-        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let store = self.store.lock_recover();
         let mut memory = serde_json::Map::new();
         for f in store.memory_files() {
             let rel = f["path"].as_str().unwrap_or("").to_string();
-            if let Ok(c) = fs::read_to_string(self.home.join(&rel)) {
+            if let Ok(c) = effects::read_string(self.home.join(&rel)) {
                 memory.insert(rel, json!(c));
             }
         }
@@ -133,7 +133,7 @@ impl App {
         let mut total: u64 = 0;
         let mut overall_input: Vec<u8> = Vec::new();
         for rel in &files {
-            let data = fs::read(self.home.join(rel)).unwrap_or_default();
+            let data = effects::read_bytes(self.home.join(rel)).unwrap_or_default();
             let sum = sha1_hex(&data);
             total += data.len() as u64;
             overall_input.extend_from_slice(rel.as_bytes());
@@ -196,7 +196,7 @@ impl App {
 
     /// v0.21 還原預覽：解密（若加密）+ 完整性驗證 + 內容摘要，
     /// 不修改任何現況。供 UI 引導流程第一步（看清要還原什麼）。
-    pub fn backup_preview(&self, content: &str, passphrase: &str) -> Result<Value, String> {
+    pub(in crate::app) fn backup_preview(&self, content: &str, passphrase: &str) -> Result<Value, String> {
         let (plain, encrypted) = Self::decrypt_backup_if_needed(content, passphrase)?;
         let checked = Self::validate_backup(&plain)?;
         Ok(self.backup_summary(&checked, encrypted, false))
@@ -205,7 +205,7 @@ impl App {
     /// v0.21 還原演練（dry-run）：完整驗證 + 模擬還原計畫
     /// （會覆寫哪些檔、本機獨有保留多少、警告清單），不寫入任何資料。
     /// 引導流程：preview → dry-run → 使用者確認 → /api/import。
-    pub fn backup_dry_run(&self, content: &str, passphrase: &str) -> Result<Value, String> {
+    pub(in crate::app) fn backup_dry_run(&self, content: &str, passphrase: &str) -> Result<Value, String> {
         let (plain, encrypted) = Self::decrypt_backup_if_needed(content, passphrase)?;
         let checked = Self::validate_backup(&plain)?;
         Ok(self.backup_summary(&checked, encrypted, true))
@@ -237,7 +237,7 @@ impl App {
         let mut overwrite: Vec<String> = Vec::new();
         let mut fresh = 0usize;
         for (rel, _) in &checked.files {
-            if self.home.join(rel).exists() { overwrite.push(rel.clone()); } else { fresh += 1; }
+            if effects::path_exists(&(self.home.join(rel))) { overwrite.push(rel.clone()); } else { fresh += 1; }
         }
         let local_only = collect_backup_files(&self.home).iter()
             .filter(|rel| !checked.files.iter().any(|(r, _)| r == *rel)).count();
@@ -285,10 +285,10 @@ impl App {
 
     /// v0.21 備份狀態總覽（引導 UI 用）：自動備份設定/上次結果、
     /// backups/ 現有備份清單、vault 與 Network 密鑰存放狀態。
-    pub fn backup_status(&self) -> Value {
+    pub(in crate::app) fn backup_status(&self) -> Value {
         let settings = crate::v11::load_v11_settings(&self.home);
         let mut files: Vec<Value> = Vec::new();
-        if let Ok(rd) = fs::read_dir(self.home.join("backups")) {
+        if let Ok(rd) = effects::read_dir(self.home.join("backups")) {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().to_string();
                 if name.ends_with(".json") {
@@ -300,7 +300,7 @@ impl App {
         }
         files.sort_by(|a, b| b["name"].as_str().cmp(&a["name"].as_str()));
         let (conn_total, conn_vault, conn_plain) = {
-            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let store = self.store.lock_recover();
             let total = store.db.connections.len();
             let plain = store.db.connections.iter()
                 .filter(|c| c["secret"].as_str().map(|s| !s.is_empty()).unwrap_or(false)).count();
@@ -316,13 +316,12 @@ impl App {
                 "keep": settings.backup.keep,
                 "lastAutoAt": settings.backup.last_auto_at,
                 "lastStatus": settings.backup.last_status,
-                "passphraseSet": self.backup_passphrase.lock()
-                    .unwrap_or_else(|e| e.into_inner()).is_some(),
+                "passphraseSet": self.backup_passphrase.lock_recover().is_some(),
                 "note": "自動備份密碼只存記憶體，重啟後需重新輸入；備份寫入 backups/ 且為加密格式",
             },
             "backupFiles": files,
             "vault": {"exists": crate::v12::vault_exists(&self.home),
-                      "unlocked": self.vault.lock().unwrap_or_else(|e| e.into_inner()).is_some()},
+                      "unlocked": self.vault.lock_recover().is_some()},
             "networkSecrets": {"connections": conn_total, "inVault": conn_vault,
                                "plaintextPending": conn_plain},
             "guide": [
@@ -380,6 +379,43 @@ impl App {
         Ok(ValidatedBackup { value: v, files: verified, has_workspace })
     }
 
+
+/// Phase5：階段抽出（本體逐字搬移，行為不變）
+fn import_mark_missing_secrets(&self) {
+            // 先收引用（store 鎖）再查 vault，避免鎖順序相反
+            let refs: Vec<(String, String)> = {
+                let store = self.store.lock_recover();
+                store.db.connections.iter().filter_map(|c| {
+                    let reference = c["secretRef"].as_str().filter(|x| !x.is_empty())?;
+                    if c["secret"].as_str().map(|x| !x.is_empty()).unwrap_or(false) {
+                        return None;
+                    }
+                    Some((c["id"].as_str().unwrap_or("").to_string(),
+                          reference.strip_prefix("vault:").unwrap_or(reference).to_string()))
+                }).collect()
+            };
+            let missing: Vec<String> = {
+                let vault = self.vault.lock_recover();
+                match vault.as_ref() {
+                    Some((_, data)) => refs.into_iter()
+                        .filter(|(_, name)| data.get(name).is_none())
+                        .map(|(id, _)| id).collect(),
+                    None => Vec::new(),
+                }
+            };
+            if !missing.is_empty() {
+                let mut store = self.store.lock_recover();
+                for c in store.db.connections.iter_mut() {
+                    if missing.iter().any(|id| c["id"].as_str() == Some(id.as_str())) {
+                        c["secretStorage"] = json!("vault-entry-missing");
+                        c["secretStorageNote"] = json!(
+                            "還原後憑證庫缺少此連線密鑰條目（換機或條目已刪），請刪除連線重新配對");
+                    }
+                }
+                store.save();
+            }
+    }
+
     pub fn import_json(&self, content: &str) -> Result<Value, String> {
         let checked = Self::validate_backup(content)?;
         let v = checked.value;
@@ -391,7 +427,7 @@ impl App {
         let backup_name = format!("backup-before-import-{}.json", util::now_ms());
         let _ = util::atomic_write(&self.home.join(&backup_name), backup.as_bytes());
         {
-            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut store = self.store.lock_recover();
             store.db = db;
             store.save();
         }
@@ -414,7 +450,7 @@ impl App {
             let _ = browser::save_config(&self.home, &cfg);
         }
         if let Some(memory) = v["memory"].as_object() {
-            let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let store = self.store.lock_recover();
             for (rel, c) in memory {
                 if let (Some(p), Some(text)) = (store.safe_path(rel), c.as_str()) {
                     let _ = util::atomic_write(&p, text.as_bytes());
@@ -428,8 +464,8 @@ impl App {
                 .map_err(|e| format!("還原檔案 {} 失敗：{}", rel, e))?;
             if rel.ends_with(".db") {
                 // 清掉舊 WAL/SHM，避免與還原後主檔不一致
-                let _ = fs::remove_file(self.home.join(format!("{}-wal", rel)));
-                let _ = fs::remove_file(self.home.join(format!("{}-shm", rel)));
+                let _ = effects::delete_file(self.home.join(format!("{}-wal", rel)));
+                let _ = effects::delete_file(self.home.join(format!("{}-shm", rel)));
             }
             restored += 1;
         }
@@ -439,14 +475,14 @@ impl App {
                 Value::Object(d.clone()))
             {
                 let _ = desktop::save_settings(&self.home, &s);
-                if let Some(shared) = self.desktop_shared.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                if let Some(shared) = self.desktop_shared.lock_recover().as_ref() {
                     shared.paused.store(s.proactive_paused,
                         std::sync::atomic::Ordering::SeqCst);
                 }
             }
         }
         {
-            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut store = self.store.lock_recover();
             store.log_activity("backup", &format!(
                 "匯入還原完成：workspace 檔案 {} 個（現況已備份 {}）", restored, backup_name));
             store.save();
@@ -454,40 +490,7 @@ impl App {
         // v0.21 還原後 Network 密鑰狀態：舊備份明文→嘗試遷移進 vault；
         // secretRef 指向不存在條目（vault 已解鎖可查）→標 vault-entry-missing
         let migration = self.migrate_network_secrets();
-        {
-            // 先收引用（store 鎖）再查 vault，避免鎖順序相反
-            let refs: Vec<(String, String)> = {
-                let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
-                store.db.connections.iter().filter_map(|c| {
-                    let reference = c["secretRef"].as_str().filter(|x| !x.is_empty())?;
-                    if c["secret"].as_str().map(|x| !x.is_empty()).unwrap_or(false) {
-                        return None;
-                    }
-                    Some((c["id"].as_str().unwrap_or("").to_string(),
-                          reference.strip_prefix("vault:").unwrap_or(reference).to_string()))
-                }).collect()
-            };
-            let missing: Vec<String> = {
-                let vault = self.vault.lock().unwrap_or_else(|e| e.into_inner());
-                match vault.as_ref() {
-                    Some((_, data)) => refs.into_iter()
-                        .filter(|(_, name)| data.get(name).is_none())
-                        .map(|(id, _)| id).collect(),
-                    None => Vec::new(),
-                }
-            };
-            if !missing.is_empty() {
-                let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
-                for c in store.db.connections.iter_mut() {
-                    if missing.iter().any(|id| c["id"].as_str() == Some(id.as_str())) {
-                        c["secretStorage"] = json!("vault-entry-missing");
-                        c["secretStorageNote"] = json!(
-                            "還原後憑證庫缺少此連線密鑰條目（換機或條目已刪），請刪除連線重新配對");
-                    }
-                }
-                store.save();
-            }
-        }
+        self.import_mark_missing_secrets();
         Ok(json!({"ok": true, "restoredFiles": restored,
                   "hasWorkspace": has_workspace,
                   "backupBeforeImport": backup_name,
@@ -514,7 +517,7 @@ pub(super) fn collect_backup_files(home: &std::path::Path) -> Vec<String> {
     fn walk(home: &std::path::Path, dir: &std::path::Path,
             out: &mut Vec<String>, depth: u32) {
         if depth > 8 { return; }
-        if let Ok(rd) = fs::read_dir(dir) {
+        if let Ok(rd) = effects::read_dir(dir) {
             for e in rd.flatten() {
                 let p = e.path();
                 if p.is_dir() {

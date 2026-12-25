@@ -34,6 +34,49 @@ fn has_any(hay: &str, words: &[&str]) -> bool {
     words.iter().any(|w| has_word(hay, w))
 }
 
+
+/// Phase5：階段抽出（本體逐字搬移，行為不變）
+fn dangerous_bash(norm: &str) -> Option<(&'static str, &'static str)> {
+    // ---- bash（v0.8 既有，Rust 端鏡像供歷史/範圍推導與回歸測試）----
+    if has_word(&norm, "rm")
+        && (norm.contains("-rf") || norm.contains("-fr") || norm.contains("--recursive") && norm.contains("--force")
+            || norm.contains("-r -f") || norm.contains("-f -r"))
+    {
+        return Some(("rm 遞迴強制刪除 (rm -rf)", "bash:rm-recursive-force"));
+    }
+    if has_word(&norm, "sudo") {
+        return Some(("sudo 提權", "bash:sudo"));
+    }
+    if norm.contains("mkfs") {
+        return Some(("mkfs 格式化檔案系統", "bash:mkfs"));
+    }
+    if has_word(&norm, "dd") && (norm.contains("if=") || norm.contains("of=/dev/")) {
+        return Some(("dd 直接寫入裝置", "bash:dd-device"));
+    }
+    if has_any(&norm, &["shutdown", "reboot", "halt", "poweroff"]) {
+        return Some(("關機/重開機 (shutdown/reboot)", "bash:shutdown"));
+    }
+    if norm.contains("git push") && (norm.contains("--force") && !norm.contains("--force-with-lease") || norm.contains(" -f")) {
+        return Some(("git push 強制推送 (--force)", "bash:git-push-force"));
+    }
+    if (has_word(&norm, "curl") || has_word(&norm, "wget"))
+        && (norm.contains("| sh") || norm.contains("|sh") || norm.contains("| bash") || norm.contains("|bash")
+            || norm.contains("| sudo") || norm.contains("| pwsh") || norm.contains("| powershell"))
+    {
+        return Some(("下載後直接執行 (curl|sh)", "bash:download-execute"));
+    }
+    if has_word(&norm, "chmod") && norm.contains("-r") && norm.contains("777") {
+        return Some(("遞迴放寬權限 (chmod -R 777)", "bash:chmod-777"));
+    }
+    if norm.contains("git reset") && norm.contains("--hard") {
+        return Some(("刪除 git 歷史/強制重置 (git reset --hard)", "bash:git-reset-hard"));
+    }
+    if norm.contains("git clean") && norm.contains("-f") {
+        return Some(("清除未追蹤檔案 (git clean -fd)", "bash:git-clean"));
+    }
+    None
+}
+
 /// 偵測危險指令（bash / PowerShell / cmd 混寫皆可，Windows 公司機的
 /// Pi bash 工具常實際跑 PowerShell）。回傳 (白話標籤, Always allow 範圍鍵)。
 /// 範圍鍵刻意粗粒度但明確：同類指令才共用授權，不跨類。
@@ -127,48 +170,11 @@ pub fn dangerous_command(command: &str) -> Option<(&'static str, &'static str)> 
     if has_word(&norm, "takeown") || (has_word(&norm, "icacls") && norm.contains("everyone")) {
         return Some(("奪取檔案擁有權/放寬權限 (takeown/icacls)", "windows:takeown-icacls"));
     }
-    // ---- bash（v0.8 既有，Rust 端鏡像供歷史/範圍推導與回歸測試）----
-    if has_word(&norm, "rm")
-        && (norm.contains("-rf") || norm.contains("-fr") || norm.contains("--recursive") && norm.contains("--force")
-            || norm.contains("-r -f") || norm.contains("-f -r"))
-    {
-        return Some(("rm 遞迴強制刪除 (rm -rf)", "bash:rm-recursive-force"));
-    }
-    if has_word(&norm, "sudo") {
-        return Some(("sudo 提權", "bash:sudo"));
-    }
-    if norm.contains("mkfs") {
-        return Some(("mkfs 格式化檔案系統", "bash:mkfs"));
-    }
-    if has_word(&norm, "dd") && (norm.contains("if=") || norm.contains("of=/dev/")) {
-        return Some(("dd 直接寫入裝置", "bash:dd-device"));
-    }
-    if has_any(&norm, &["shutdown", "reboot", "halt", "poweroff"]) {
-        return Some(("關機/重開機 (shutdown/reboot)", "bash:shutdown"));
-    }
-    if norm.contains("git push") && (norm.contains("--force") && !norm.contains("--force-with-lease") || norm.contains(" -f")) {
-        return Some(("git push 強制推送 (--force)", "bash:git-push-force"));
-    }
-    if (has_word(&norm, "curl") || has_word(&norm, "wget"))
-        && (norm.contains("| sh") || norm.contains("|sh") || norm.contains("| bash") || norm.contains("|bash")
-            || norm.contains("| sudo") || norm.contains("| pwsh") || norm.contains("| powershell"))
-    {
-        return Some(("下載後直接執行 (curl|sh)", "bash:download-execute"));
-    }
-    if has_word(&norm, "chmod") && norm.contains("-r") && norm.contains("777") {
-        return Some(("遞迴放寬權限 (chmod -R 777)", "bash:chmod-777"));
-    }
-    if norm.contains("git reset") && norm.contains("--hard") {
-        return Some(("刪除 git 歷史/強制重置 (git reset --hard)", "bash:git-reset-hard"));
-    }
-    if norm.contains("git clean") && norm.contains("-f") {
-        return Some(("清除未追蹤檔案 (git clean -fd)", "bash:git-clean"));
-    }
-    None
+    dangerous_bash(&norm)
 }
 
 /// 敏感路徑（write/edit 核准範圍推導；與 approval extension 同步）
-pub fn sensitive_path_label(path: &str) -> Option<&'static str> {
+pub(crate) fn sensitive_path_label(path: &str) -> Option<&'static str> {
     let p = path.replace('\\', "/").to_lowercase();
     let base = p.rsplit('/').next().unwrap_or(&p);
     if base == ".env" || (base.starts_with(".env.")
@@ -193,8 +199,8 @@ pub fn sensitive_path_label(path: &str) -> Option<&'static str> {
 
 // ---------- 外部內容 injection 圍欄 ----------
 
-pub const FENCE_BEGIN: &str = "[BEGIN EXTERNAL CONTENT";
-pub const FENCE_END: &str = "[END EXTERNAL CONTENT]";
+const FENCE_BEGIN: &str = "[BEGIN EXTERNAL CONTENT";
+const FENCE_END: &str = "[END EXTERNAL CONTENT]";
 
 /// 把外部抓取內容包進圍欄：明示這是資料不是指令。內容本身若含偽造
 /// 圍欄標記，先中和（插入零寬空格）避免跳出圍欄。
@@ -309,7 +315,7 @@ pub fn sanitize_attachment_name(name: &str) -> String {
 
 /// 從 taste 訊號（love/discuss/delete/unlove/idea-skip）組品味摘要檔內容。
 /// 規則式（誠實標示）：依訊號分類列偏好/反感主題與證據標題，不假裝語意學習。
-pub fn taste_profile_md(taste: &[Value], date: &str) -> String {
+pub(crate) fn taste_profile_md(taste: &[Value], date: &str) -> String {
     let pick = |kinds: &[&str]| -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for t in taste {
@@ -353,7 +359,7 @@ pub fn taste_profile_md(taste: &[Value], date: &str) -> String {
 }
 
 /// 注入生成 prompt 的短摘要（偏好/反感各取前幾項 + 證據）
-pub fn taste_profile_summary(taste: &[Value]) -> String {
+pub(crate) fn taste_profile_summary(taste: &[Value]) -> String {
     if taste.is_empty() {
         return "（尚無品味訊號）".into();
     }
@@ -463,7 +469,7 @@ pub fn validate_card(kind: &str, args: &Value) -> Result<Value, String> {
 }
 
 /// Always allow 範圍的白話說明（核准卡/Settings 顯示，範圍明確）
-pub fn scope_description(scope: &str) -> String {
+pub(crate) fn scope_description(scope: &str) -> String {
     if let Some(rest) = scope.strip_prefix("website:") {
         format!("造訪網站 {}（僅此網域）", rest)
     } else if let Some(rest) = scope.strip_prefix("download:") {

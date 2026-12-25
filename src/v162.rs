@@ -7,6 +7,7 @@
 //! 看得懂的原因＋下一步，並提供 extension 安裝狀態/parse 風險掃描
 //! 與 uninstall（workaround：先移除 extension 回復一般對話）。
 
+use crate::effects;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -76,7 +77,7 @@ fn find_string_key(v: &Value, key: &str, depth: usize) -> Option<String> {
 
 /// 泛型錯誤文字萃取：errorMessage 優先，其次 error（字串或物件內的
 /// message/errorMessage），再 message，最後 reason。
-pub fn generic_error_text(v: &Value) -> Option<String> {
+pub(crate) fn generic_error_text(v: &Value) -> Option<String> {
     if let Some(s) = find_string_key(v, "errorMessage", 0) {
         return Some(sanitize_error(&s));
     }
@@ -156,7 +157,7 @@ pub fn error_from_agent_end(ev: &Value) -> Option<String> {
 }
 
 /// 是否為「無詳細訊息」的泛型錯誤（不應覆蓋先前更具體的錯誤）。
-pub fn is_generic_error(s: &str) -> bool {
+fn is_generic_error(s: &str) -> bool {
     s.contains("無詳細訊息") || s.contains("未給 errorMessage")
 }
 
@@ -195,7 +196,7 @@ pub fn format_agent_error(error: &str) -> String {
 }
 
 /// 有文字＋有錯誤時的附註（接在部分文字後）。
-pub fn format_error_note(error: &str) -> String {
+pub(crate) fn format_error_note(error: &str) -> String {
     format!(
         "\n\n⚠️ 附註：本回合同時發生錯誤：{}（上方文字可能不完整）。若每句都這樣，先跑 `meowse uninstall-extension` 驗證是否 extension 引起，再跑 `meowse doctor`，並把原因貼回報。",
         error
@@ -203,7 +204,7 @@ pub fn format_error_note(error: &str) -> String {
 }
 
 /// 回合事件診斷摘要（寫 Activity 用）：事件型別計數、stopReason、錯誤。
-pub fn turn_diagnostic(
+pub(crate) fn turn_diagnostic(
     counts: &[(String, usize)],
     stop_reason: &str,
     text_chars: usize,
@@ -309,22 +310,25 @@ pub const RESERVED_TOOL_NAMES: &[&str] = &[
     "google_search", "url_context", "retrieval", "search", "fetch",
 ];
 
-/// 從 extension 原始碼萃取註冊工具名：reg("name", ...) 與
-/// registerTool({ name: "name", label: ... }) 兩種寫法。
+/// 從 extension 原始碼萃取註冊工具名：reg("name", ...)、
+/// regTool("name", ...) 與 registerTool({ name: "name", label: ... })
+/// / reg({ name: "name", label: ... }) 寫法（Phase5 註冊閘門）。
 pub fn registered_tool_names(src: &str) -> Vec<String> {
     let mut names = Vec::new();
-    let mut rest = src;
-    while let Some(p) = rest.find("reg(\"") {
-        let after = &rest[p + 5..];
-        if let Some(end) = after.find('"') {
-            let name = &after[..end];
-            if !name.is_empty()
-                && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-            {
-                names.push(name.to_string());
+    for prefix in ["reg(\"", "regTool(\""] {
+        let mut rest = src;
+        while let Some(p) = rest.find(prefix) {
+            let after = &rest[p + prefix.len()..];
+            if let Some(end) = after.find('"') {
+                let name = &after[..end];
+                if !name.is_empty()
+                    && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+                {
+                    names.push(name.to_string());
+                }
             }
+            rest = &rest[p + prefix.len()..];
         }
-        rest = &rest[p + 5..];
     }
     let lines: Vec<&str> = src.lines().collect();
     for (i, line) in lines.iter().enumerate() {
@@ -368,11 +372,18 @@ pub fn reserved_name_scan(src: &str) -> Vec<String> {
 pub fn count_tools(src: &str) -> usize {
     let direct = src.matches("registerTool({").count();
     let via_reg = src.matches("reg(\"").count();
+    // Phase5 註冊閘門：reg({ name, label }) 直接註冊 + regTool("name", ...)
+    // 輔助註冊（regTool 定義內含一處 reg({，需扣掉）。
+    let reg_obj = src.matches("reg({").count();
+    let reg_tool = src.matches("regTool(\"").count();
+    let mut total = direct + via_reg + reg_obj + reg_tool;
     if via_reg > 0 && direct > 0 {
-        direct - 1 + via_reg
-    } else {
-        direct + via_reg
+        total -= 1;
     }
+    if reg_tool > 0 && reg_obj > 0 {
+        total -= 1;
+    }
+    total
 }
 
 fn extension_version(src: &str) -> Option<String> {
@@ -395,7 +406,7 @@ pub fn extension_doctor_lines(dir: &Path) -> Vec<String> {
     for (name, bundled) in EXTENSIONS {
         total_tools += count_tools(bundled);
         let path = dir.join(name);
-        match std::fs::read_to_string(&path) {
+        match effects::read_string(&path) {
             Ok(installed) => {
                 let version = extension_version(&installed)
                     .map(|v| format!("v{}", v))
@@ -447,11 +458,11 @@ pub fn uninstall_extensions(dir: &Path) -> (Vec<String>, usize, usize) {
     let mut failed = 0usize;
     for (name, _) in EXTENSIONS {
         let path = dir.join(name);
-        if !path.exists() {
+        if !effects::path_exists(&(path)) {
             lines.push(format!("未安裝（略過）：{}", path.display()));
             continue;
         }
-        match std::fs::remove_file(&path) {
+        match effects::delete_file(&path) {
             Ok(()) => {
                 removed += 1;
                 lines.push(format!("已移除：{}", path.display()));

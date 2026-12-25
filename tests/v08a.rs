@@ -18,6 +18,39 @@ fn median(mut v: Vec<Duration>) -> Duration {
 
 /// 壓力資料：200 對話 × 50 訊息＋100 記憶檔 × 50 行。
 /// 手動跑：cargo test --release --test v08a bench_pressure -- --ignored --nocapture
+/// Phase4：前端拆 assets/shell + assets/*.css + assets/js/*.js，
+/// 遞迴讀主 UI 資產（排除 space-templates 獨立示範空間）串接後
+/// 做原始碼守衛，守衛意圖與拆分前讀 index.html 相同。
+fn assets_text() -> String {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if p.file_name().map(|n| n != "space-templates").unwrap_or(true) {
+                        walk(&p, out);
+                    }
+                } else if matches!(
+                    p.extension().and_then(|e| e.to_str()),
+                    Some("html" | "css" | "js")
+                ) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"),
+        &mut files,
+    );
+    files.sort();
+    files
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect()
+}
+
 #[test]
 #[ignore]
 fn bench_pressure() {
@@ -368,10 +401,10 @@ fn memory_index_incremental_and_tfidf() {
 
 #[test]
 fn gzip_roundtrip_via_python_and_ratio() {
-    // index.html 真實壓縮率
-    let html = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/index.html")).unwrap();
+    // 組裝前主 UI 資產真實壓縮率（Phase4 拆檔後遞迴串接）
+    let html = assets_text().into_bytes();
     let gz = util::gzip_compress(&html);
-    println!("index.html {} -> gzip {} ({:.1}%)", html.len(), gz.len(),
+    println!("assets {} -> gzip {} ({:.1}%)", html.len(), gz.len(),
         gz.len() as f64 * 100.0 / html.len() as f64);
     assert!(gz.len() < html.len() / 3, "壓縮率應優於 3x：{} -> {}", html.len(), gz.len());
     assert_eq!(&gz[0..2], &[0x1f, 0x8b]);

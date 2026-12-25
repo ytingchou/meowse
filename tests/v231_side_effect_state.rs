@@ -81,6 +81,39 @@ fn spawn_count(count: &Path) -> usize {
 /// GET /api/voice/status；whisper 類型偵測（--help spawn）必須快取，
 /// 不可每看一次設定就 spawn 一次外部程式（同 doctor 探版本同類）。
 /// 【紅燈待 coordinator 修】目前 voice_status 每次都 spawn。
+/// Phase4：前端拆 assets/shell + assets/*.css + assets/js/*.js，
+/// 遞迴讀主 UI 資產（排除 space-templates 獨立示範空間）串接後
+/// 做原始碼守衛，守衛意圖與拆分前讀 index.html 相同。
+fn assets_text() -> String {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if p.file_name().map(|n| n != "space-templates").unwrap_or(true) {
+                        walk(&p, out);
+                    }
+                } else if matches!(
+                    p.extension().and_then(|e| e.to_str()),
+                    Some("html" | "css" | "js")
+                ) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"),
+        &mut files,
+    );
+    files.sort();
+    files
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect()
+}
+
 #[test]
 fn settings_get_does_not_respawn_whisper_probe() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -222,15 +255,22 @@ fn read_repo(rel: &str) -> String {
 /// app 層原始碼（拆模組前後都涵蓋：src/app.rs + src/app/*.rs）
 fn app_source() -> String {
     let mut s = read_repo("src/app.rs");
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app");
-    if let Ok(rd) = std::fs::read_dir(&dir) {
-        let mut names: Vec<_> = rd.flatten().map(|e| e.path()).collect();
-        names.sort();
-        for p in names {
-            if p.extension().map(|e| e == "rs").unwrap_or(false) {
-                s.push_str(&std::fs::read_to_string(&p).unwrap_or_default());
+    // Phase3：子模組再拆子目錄，遞迴收集 .rs（守衛意圖不變）
+    fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() { walk(&p, out); }
+                else if p.extension().map(|e| e == "rs").unwrap_or(false) { out.push(p); }
             }
         }
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app");
+    let mut names = Vec::new();
+    walk(&dir, &mut names);
+    names.sort();
+    for p in names {
+        s.push_str(&std::fs::read_to_string(&p).unwrap_or_default());
     }
     s
 }
@@ -238,7 +278,7 @@ fn app_source() -> String {
 /// 前端狀態殘留守衛（本輪已修，防回歸）。
 #[test]
 fn frontend_state_residue_guards_present() {
-    let html = read_repo("assets/index.html");
+    let html = assets_text();
     // 核准卡只進自己的對話 + 重繪後重新綁定（串話/死按鈕）
     assert!(
         html.contains("if(!h.chatId||h.chatId===state.chatId)"),
@@ -262,7 +302,7 @@ fn frontend_state_residue_guards_present() {
     assert!(html.contains("const trigger=lastTrigger;lastTrigger=null;"));
     assert!(html.contains("busyWasDisabled"));
     // OAuth 先開空白分頁再 await（避免彈出封鎖後 pending 殘留）
-    assert!(html.contains("const win=window.open(\"about:blank\",\"_blank\");\n    try{\n      const r=await post(`/api/v12/mcp/"));
+    assert!(html.contains("const win=openExternal(\"about:blank\",\"_blank\");\n    try{\n      const r=await post(`/api/v12/mcp/"));
     // 檔案選擇取消要 resolve，不懸掛
     assert!(html.contains("input.oncancel=()=>resolve(null);"));
     // 語音訊息綁錄音開始時的對話，不綁上傳當下
@@ -297,12 +337,12 @@ fn every_schedule_spawn_registers_running() {
 fn oauth_pending_is_cleared_after_finish() {
     let src = app_source();
     assert!(
-        src.contains("oauth_pending") && src.contains("oauth_pending.lock()") ,
+        src.contains("oauth_pending") && (src.contains("oauth_pending.lock()") || src.contains("oauth_pending.lock_recover()")) ,
         "找不到 oauth_pending"
     );
     let removes = src.matches("oauth_pending").count();
     assert!(
-        src.contains(".remove(&server_name)") || src.contains("oauth_pending.lock().unwrap_or_else(|e| e.into_inner()).remove"),
+        src.contains(".remove(&server_name)") || src.contains("oauth_pending.lock().unwrap_or_else(|e| e.into_inner()).remove") || src.contains("oauth_pending.lock_recover().remove"),
         "oauth_pending 從未 remove（共 {} 處引用），完成後狀態殘留",
         removes
     );

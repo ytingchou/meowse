@@ -12,7 +12,7 @@ impl App {
             if depth > 3 {
                 return;
             }
-            if let Ok(rd) = fs::read_dir(dir) {
+            if let Ok(rd) = effects::read_dir(dir) {
                 for e in rd.flatten() {
                     let p = e.path();
                     if p.is_dir() {
@@ -20,7 +20,7 @@ impl App {
                         let dname = e.file_name().to_string_lossy().to_string();
                         if dname.ends_with(".space") || dname == ".state" { continue; }
                         walk(home, &p, out, depth + 1);
-                    } else if let (Ok(rel), Ok(m)) = (p.strip_prefix(home), fs::metadata(&p)) {
+                    } else if let (Ok(rel), Ok(m)) = (p.strip_prefix(home), effects::metadata(&p)) {
                         let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
                         out.push(json!({
                             "name": p.file_name().unwrap_or_default().to_string_lossy(),
@@ -41,11 +41,11 @@ impl App {
         // System files：Meowse 自己的檔案（唯讀呈現）
         for name in ["MEMORY.md","SOUL.md","IDENTITY.md","USER.md","AGENTS.md","data.json"] {
             let p = self.home.join(name);
-            if let Ok(m) = fs::metadata(&p) {
+            if let Ok(m) = effects::metadata(&p) {
                 out.push(json!({"name":name,"path":name,"size":m.len(),"mtime":0,"kind":"md","system":true}));
             }
         }
-        let pinned = self.store.lock().unwrap_or_else(|e| e.into_inner()).db.pinned_files.clone();
+        let pinned = self.store.lock_recover().db.pinned_files.clone();
         for f in out.iter_mut() {
             let path = f["path"].as_str().unwrap_or("").to_string();
             f["pinned"] = json!(pinned.contains(&path));
@@ -67,14 +67,14 @@ impl App {
             (util::user_home().join(".pi/agent/skills"), "pi"),
         ];
         for (dir, source) in dirs {
-            if let Ok(rd) = fs::read_dir(&dir) {
+            if let Ok(rd) = effects::read_dir(&dir) {
                 let mut entries: Vec<_> = rd.flatten().collect();
                 entries.sort_by_key(|e| e.file_name());
                 for e in entries {
                     let p = e.path();
                     let skill_md = if p.is_dir() { p.join("SKILL.md") } else { p.clone() };
                     if skill_md.file_name().map(|n| n == "SKILL.md").unwrap_or(false) && skill_md.is_file() {
-                        let content = fs::read_to_string(&skill_md).unwrap_or_default();
+                        let content = effects::read_string(&skill_md).unwrap_or_default();
                         let (name, desc, version) = crate::v10::parse_skill_meta(&content);
                         let name = if name.is_empty() {
                             p.file_name().unwrap_or_default().to_string_lossy().to_string()
@@ -115,7 +115,7 @@ impl App {
         }
         crate::v10::save_disabled_skills(&self.home, &disabled)?;
         {
-            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut store = self.store.lock_recover();
             store.log_activity("skills", &format!(
                 "skill「{}」{}（下一則訊息起 system prompt {}注入）",
                 name,
@@ -133,7 +133,7 @@ impl App {
             .find(|s| s["name"].as_str() == Some(name))
             .ok_or_else(|| format!("找不到 skill「{}」", name))?;
         let path = skill["path"].as_str().unwrap_or("").to_string();
-        let content = fs::read_to_string(&path)
+        let content = effects::read_string(&path)
             .map_err(|e| format!("讀取 skill 失敗：{}", e))?;
         let preview: String = content.chars().take(8000).collect();
         Ok(json!({"ok": true, "skill": skill, "content": preview,
@@ -145,7 +145,7 @@ impl App {
             .find(|s| s["name"].as_str() == Some(name))
             .ok_or_else(|| format!("找不到 skill「{}」", name))?;
         let path = skill["path"].as_str().unwrap_or("").to_string();
-        let content = fs::read_to_string(&path)
+        let content = effects::read_string(&path)
             .map_err(|e| format!("讀取 skill 失敗：{}", e))?;
         Ok(json!({"ok": true, "name": name, "fileName": format!("{}-SKILL.md", name),
             "content": content,
@@ -169,14 +169,14 @@ impl App {
         }
         let dir = self.home.join("skills").join(&name);
         let dest = dir.join("SKILL.md");
-        if dest.exists() && !overwrite {
+        if effects::path_exists(&(dest)) && !overwrite {
             return Err(format!(
                 "skill「{}」已存在；要覆蓋請勾選覆寫（overwrite）", name));
         }
-        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        effects::ensure_dir_all(&dir).map_err(|e| e.to_string())?;
         util::atomic_write(&dest, content.as_bytes()).map_err(|e| e.to_string())?;
         {
-            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut store = self.store.lock_recover();
             store.log_activity("skills", &format!("匯入 skill「{}」", name));
             store.save();
         }
@@ -188,7 +188,7 @@ impl App {
     /// 高頻覆寫不再無界吃磁碟。
     pub(super) fn prune_versions(vdir: &std::path::Path) {
         let mut versions: Vec<String> = Vec::new();
-        if let Ok(rd) = fs::read_dir(vdir) {
+        if let Ok(rd) = effects::read_dir(vdir) {
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
                 if n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty() {
@@ -199,9 +199,9 @@ impl App {
         versions.sort();
         if versions.len() > 20 {
             for old in &versions[..versions.len() - 20] {
-                let _ = fs::remove_file(vdir.join(old));
-                let _ = fs::remove_file(vdir.join(format!("{}.data.db", old)));
-                let _ = fs::remove_file(vdir.join(format!("{}.space.json", old)));
+                let _ = effects::delete_file(vdir.join(old));
+                let _ = effects::delete_file(vdir.join(format!("{}.data.db", old)));
+                let _ = effects::delete_file(vdir.join(format!("{}.space.json", old)));
             }
         }
     }
@@ -213,27 +213,27 @@ impl App {
             .home
             .join("workspace/.versions")
             .join(rel.replace(['/', '\\'], "_"));
-        fs::create_dir_all(&vdir).map_err(|e| e.to_string())?;
+        effects::ensure_dir_all(&vdir).map_err(|e| e.to_string())?;
         let version = format!("{}", util::now_ms());
         let html = self.home.join(rel);
         if html.is_file() {
-            fs::copy(&html, vdir.join(&version)).map_err(|e| e.to_string())?;
+            effects::copy(&html, vdir.join(&version)).map_err(|e| e.to_string())?;
         } else {
-            fs::write(vdir.join(&version), b"").map_err(|e| e.to_string())?;
+            effects::write_bytes(vdir.join(&version), b"").map_err(|e| e.to_string())?;
         }
         let mut has_db = false;
         let mut has_manifest = false;
         if let Ok(db) = crate::v13::space_db_path(&self.home, rel) {
-            if db.exists() {
+            if effects::path_exists(&(db)) {
                 crate::v13::checkpoint_file(&db);
-                fs::copy(&db, vdir.join(format!("{}.data.db", version)))
+                effects::copy(&db, vdir.join(format!("{}.data.db", version)))
                     .map_err(|e| e.to_string())?;
                 has_db = true;
             }
         }
         if let Ok(manifest) = crate::v13::space_manifest_path(&self.home, rel) {
-            if manifest.exists() {
-                fs::copy(&manifest, vdir.join(format!("{}.space.json", version)))
+            if effects::path_exists(&(manifest)) {
+                effects::copy(&manifest, vdir.join(format!("{}.space.json", version)))
                     .map_err(|e| e.to_string())?;
                 has_manifest = true;
             }
@@ -251,43 +251,52 @@ impl App {
     ) -> Result<Value, String> {
         // 還原前先快照現況（HTML+db），還原錯了還能回去
         let _ = self.snapshot_space(rel);
-        fs::copy(vdir.join(version), dest).map_err(|e| e.to_string())?;
+        effects::copy(vdir.join(version), dest).map_err(|e| e.to_string())?;
         let mut restored_db = false;
         let db_src = vdir.join(format!("{}.data.db", version));
-        if db_src.exists() {
+        if effects::path_exists(&(db_src)) {
             let db_dest = crate::v13::space_db_path(&self.home, rel)?;
             if let Some(parent) = db_dest.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                effects::ensure_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            fs::copy(&db_src, &db_dest).map_err(|e| e.to_string())?;
-            let _ = fs::remove_file(db_dest.with_extension("db-wal"));
-            let _ = fs::remove_file(db_dest.with_extension("db-shm"));
+            effects::copy(&db_src, &db_dest).map_err(|e| e.to_string())?;
+            let _ = effects::delete_file(db_dest.with_extension("db-wal"));
+            let _ = effects::delete_file(db_dest.with_extension("db-shm"));
             restored_db = true;
         }
         let manifest_src = vdir.join(format!("{}.space.json", version));
-        if manifest_src.exists() {
+        if effects::path_exists(&(manifest_src)) {
             let manifest_dest = crate::v13::space_manifest_path(&self.home, rel)?;
             if let Some(parent) = manifest_dest.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                effects::ensure_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            fs::copy(&manifest_src, &manifest_dest).map_err(|e| e.to_string())?;
+            effects::copy(&manifest_src, &manifest_dest).map_err(|e| e.to_string())?;
         }
         Ok(json!({"ok": true, "restoredDb": restored_db,
                   "message": if restored_db { "已還原 space 頁面與資料庫到該版本" } else { "已還原 space 頁面（該版本無資料庫快照）" }}))
     }
 
     pub(super) fn handle_v13_api(self: &Arc<Self>, req: &Request, seg: &[&str]) -> Option<Response> {
+        if let Some(r) = self.handle_v13_api_a(req, seg) { return Some(r); }
+        if let Some(r) = self.handle_v13_api_b(req, seg) { return Some(r); }
+        if let Some(r) = self.handle_v13_api_c(req, seg) { return Some(r); }
+        if let Some(r) = self.handle_v13_api_d(req, seg) { return Some(r); }
+        None
+    }
+
+    /// Phase5：handle_v13_api 分組 1/4（arm 逐字搬移，順序不變）
+    fn handle_v13_api_a(self: &Arc<Self>, req: &Request, seg: &[&str]) -> Option<Response> {
         let body = req.json();
         let m = req.method.as_str();
         let err = |msg: &str| Response::json(400, &json!({"ok":false,"error":msg}));
         let ok = |v: Value| Response::json(200, &v);
-        let resp = match (m, seg) {
-            ("GET", ["api", "databases"]) => match crate::v13::list_databases(&self.home) {
+        match (m, seg) {
+            ("GET", ["api", "databases"]) => Some(match crate::v13::list_databases(&self.home) {
                 Ok(list) => ok(json!({"ok": true, "databases": list,
                     "sqlite": crate::v13::doctor_json(&self.home)})),
                 Err(e) => err(&e),
-            },
-            ("POST", ["api", "databases"]) => {
+            }),
+            ("POST", ["api", "databases"]) => Some({
                 let name = body["name"].as_str().unwrap_or("");
                 let ddl: Vec<String> = body["ddl"]
                     .as_array()
@@ -297,8 +306,8 @@ impl App {
                     Ok(v) => ok(v),
                     Err(e) => err(&e),
                 }
-            }
-            ("GET", ["api", "databases", "schema"]) => {
+            }),
+            ("GET", ["api", "databases", "schema"]) => Some({
                 let name = req.query.get("name").cloned().unwrap_or_default();
                 match crate::v13::db_path(&self.home, &name)
                     .and_then(|p| crate::v13::schema_of(&p))
@@ -310,8 +319,8 @@ impl App {
                     }
                     Err(e) => err(&e),
                 }
-            }
-            ("POST", ["api", "databases", "query"]) => {
+            }),
+            ("POST", ["api", "databases", "query"]) => Some({
                 let name = body["name"].as_str().unwrap_or("");
                 let sql = body["sql"].as_str().unwrap_or("");
                 let params = body.get("params").cloned().unwrap_or(json!([]));
@@ -323,8 +332,27 @@ impl App {
                     }
                     Err(e) => err(&e),
                 }
-            }
-            ("POST", ["api", "databases", "execute"]) => {
+            }),
+            _ => None,
+        }
+    }
+
+    /// Phase5：handle_v13_api 分組 2/4（arm 逐字搬移，順序不變）
+    fn handle_v13_api_b(self: &Arc<Self>, req: &Request, seg: &[&str]) -> Option<Response> {
+        let m = req.method.as_str();
+        match (m, seg) {
+            ("POST", ["api", "databases", "execute"]) => self.handle_v13_api_b_arm1(req, seg),
+            ("POST", ["api", "databases", "export"]) => self.handle_v13_api_b_arm2(req, seg),
+            _ => None,
+        }
+    }
+
+    /// Phase5：handle_v13_api_b arm 抽出（本體逐字搬移）
+    fn handle_v13_api_b_arm1(self: &Arc<Self>, req: &Request, _seg: &[&str]) -> Option<Response> {
+        let body = req.json();
+        let err = |msg: &str| Response::json(400, &json!({"ok":false,"error":msg}));
+        let ok = |v: Value| Response::json(200, &v);
+        Some({
                 // UI 使用者親自操作：危險 SQL 需二次確認（confirmDanger），一般寫入直接執行
                 let name = body["name"].as_str().unwrap_or("");
                 let sql = body["sql"].as_str().unwrap_or("");
@@ -343,8 +371,14 @@ impl App {
                     }
                     Err(e) => err(&e),
                 }
-            }
-            ("POST", ["api", "databases", "export"]) => {
+            })
+    }
+
+    /// Phase5：handle_v13_api_b arm 抽出（本體逐字搬移）
+    fn handle_v13_api_b_arm2(self: &Arc<Self>, req: &Request, _seg: &[&str]) -> Option<Response> {
+        let body = req.json();
+        let err = |msg: &str| Response::json(400, &json!({"ok":false,"error":msg}));
+        Some({
                 let name = body["name"].as_str().unwrap_or("").to_string();
                 let table = body["table"].as_str().unwrap_or("").to_string();
                 let sql = if !table.is_empty() {
@@ -369,8 +403,17 @@ impl App {
                     },
                     Err(e) => err(&e),
                 }
-            }
-            ("GET", ["api", "spaces", "data"]) => {
+            })
+    }
+
+    /// Phase5：handle_v13_api 分組 3/4（arm 逐字搬移，順序不變）
+    fn handle_v13_api_c(self: &Arc<Self>, req: &Request, seg: &[&str]) -> Option<Response> {
+        let body = req.json();
+        let m = req.method.as_str();
+        let err = |msg: &str| Response::json(400, &json!({"ok":false,"error":msg}));
+        let ok = |v: Value| Response::json(200, &v);
+        match (m, seg) {
+            ("GET", ["api", "spaces", "data"]) => Some({
                 let rel = req.query.get("path").cloned().unwrap_or_default();
                 if let Err(e) = self.space_gate(&rel, false) {
                     return Some(err(&e));
@@ -382,8 +425,8 @@ impl App {
                     }
                     Err(e) => err(&e),
                 }
-            }
-            ("POST", ["api", "spaces", "data"]) => {
+            }),
+            ("POST", ["api", "spaces", "data"]) => Some({
                 let rel = body["path"].as_str().unwrap_or("");
                 if let Err(e) = self.space_gate(rel, true) {
                     return Some(err(&e));
@@ -396,8 +439,8 @@ impl App {
                     }
                     Err(e) => err(&e),
                 }
-            }
-            ("POST", ["api", "spaces", "action"]) => {
+            }),
+            ("POST", ["api", "spaces", "action"]) => Some({
                 // bridge 轉發：path 由 parent 以開啟中的 space 為準，action 參數在此驗證
                 let rel = body["path"].as_str().unwrap_or("");
                 let action = body["action"].as_str().unwrap_or("");
@@ -418,8 +461,19 @@ impl App {
                     Ok(v) => ok(json!({"ok": true, "result": v})),
                     Err(e) => err(&e),
                 }
-            }
-            ("POST", ["api", "spaces", "snapshot"]) => {
+            }),
+            _ => None,
+        }
+    }
+
+    /// Phase5：handle_v13_api 分組 4/4（arm 逐字搬移，順序不變）
+    fn handle_v13_api_d(self: &Arc<Self>, req: &Request, seg: &[&str]) -> Option<Response> {
+        let body = req.json();
+        let m = req.method.as_str();
+        let err = |msg: &str| Response::json(400, &json!({"ok":false,"error":msg}));
+        let ok = |v: Value| Response::json(200, &v);
+        match (m, seg) {
+            ("POST", ["api", "spaces", "snapshot"]) => Some({
                 let rel = body["path"].as_str().unwrap_or("");
                 if let Err(e) = self.space_gate(rel, true) {
                     return Some(err(&e));
@@ -428,10 +482,9 @@ impl App {
                     Ok(v) => ok(v),
                     Err(e) => err(&e),
                 }
-            }
-            _ => return None,
-        };
-        Some(resp)
+            }),
+            _ => None,
+        }
     }
 
     // ================= v0.20 分享與範本 =================
@@ -443,7 +496,7 @@ impl App {
         let mut parts: Vec<String> = Vec::new();
         for s in self.list_skills() {
             let path = s["path"].as_str().unwrap_or("");
-            let content = fs::read_to_string(path).unwrap_or_default();
+            let content = effects::read_string(path).unwrap_or_default();
             parts.push(format!("{}|{}|{}|{}",
                 s["name"].as_str().unwrap_or(""),
                 s["source"].as_str().unwrap_or(""),
@@ -470,7 +523,7 @@ impl App {
                     "error": "技能名稱重複（Meowse 與 Pi 目錄各一份），請改名或停用其中一份"}));
             }
             seen.push(name.clone());
-            match fs::read_to_string(&path) {
+            match effects::read_string(&path) {
                 Ok(content) => {
                     if let Err(e) = crate::v10::validate_skill_content(&content) {
                         errors.push(json!({"name": name, "path": path, "error": e}));
@@ -482,7 +535,7 @@ impl App {
         }
         let enabled = skills.iter().filter(|s| s["enabled"].as_bool().unwrap_or(false)).count();
         {
-            let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut store = self.store.lock_recover();
             store.log_activity("skills", &format!(
                 "技能熱重載：共 {} 個（啟用 {}）、{} 個錯誤", skills.len(), enabled, errors.len()));
             store.save();
@@ -574,7 +627,7 @@ impl App {
         let clean = if clean.is_empty() { "space".to_string() } else { clean };
         let mut rel = format!("workspace/spaces/{}.html", clean);
         let mut n = 2;
-        while self.home.join(&rel).exists() {
+        while effects::path_exists(&(self.home.join(&rel))) {
             rel = format!("workspace/spaces/{}-{}.html", clean, n);
             n += 1;
         }
@@ -589,7 +642,7 @@ impl App {
         let rel = self.unique_space_path(base_name);
         let path = self.home.join(&rel);
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            effects::ensure_dir_all(parent).map_err(|e| e.to_string())?;
         }
         util::atomic_write(&path, html.as_bytes()).map_err(|e| e.to_string())?;
         let manifest = manifest.cloned().unwrap_or_else(Self::generic_space_manifest);
@@ -627,20 +680,18 @@ impl App {
 
     pub(super) fn space_package_export(&self, rel: &str, include_records: bool) -> Result<Value, String> {
         self.space_gate(rel, false)?;
-        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let store = self.store.lock_recover();
         let path = store.safe_path(rel).ok_or("路徑不合法")?;
         drop(store);
-        let html = fs::read_to_string(&path).map_err(|e| format!("讀不到 Space：{}", e))?;
+        let html = effects::read_string(&path).map_err(|e| format!("讀不到 Space：{}", e))?;
         let manifest = crate::v13::load_manifest(&self.home, rel).ok().flatten();
         let mut records = json!({});
         let mut record_count = 0usize;
         // v0.20.1 匯出截斷/失敗明確警告，不靜默丟資料
         let mut warnings: Vec<String> = Vec::new();
         if include_records {
-            match &manifest {
-                Some(m) => {
-                    if let Some(tables) = m["tables"].as_array() {
-                        for t in tables {
+            if let Some(tables) = manifest.as_ref().and_then(|m| m["tables"].as_array()) {
+                for t in tables {
                             let tname = t["name"].as_str().unwrap_or("");
                             if tname.is_empty() { continue; }
                             match crate::v13::records_query(
@@ -662,10 +713,9 @@ impl App {
                                 Err(e) => warnings.push(format!(
                                     "資料表「{}」讀取失敗，未進分享包：{}", tname, e)),
                             }
-                        }
-                    }
                 }
-                None => warnings.push("此 Space 無資料層 manifest，分享包不含資料".into()),
+            } else if manifest.is_none() {
+                warnings.push("此 Space 無資料層 manifest，分享包不含資料".into());
             }
         }
         let name = rel.rsplit('/').next().unwrap_or(rel)

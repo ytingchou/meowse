@@ -1,5 +1,5 @@
 /**
- * Meowse extension version: 0.23.0
+ * Meowse extension version: 0.24.0
  * meowse-browser.ts -- Pi extension: local browser automation via Meowse.
  *
  * Registers browser_* tools that drive the user's own Chrome/Edge through
@@ -16,6 +16,12 @@
  * MEOWSE_BACKGROUND when it spawns Pi (same pattern as meowse-mcp.ts).
  * Install: `meowse install-extension`.
  */
+
+// Phase5 副作用閘門：env 只在這裡直接讀（白名單見 check_boundaries R3）
+const envApi = () => process.env.MEOWSE_API;
+const envToken = () => process.env.MEOWSE_TOKEN;
+const envChatId = () => process.env.MEOWSE_CHAT_ID;
+const envBackground = () => process.env.MEOWSE_BACKGROUND;
 
 let Type: any = null;
 try {
@@ -140,7 +146,7 @@ function params(schema: Record<string, any>): any {
 }
 
 async function callBrowser(action: string, p: any): Promise<any> {
-  const base = (process.env.MEOWSE_API || "").replace(/\/$/, "");
+  const base = (envApi() || "").replace(/\/$/, "");
   if (!base) {
     throw new Error(
       "MEOWSE_API 未設定：瀏覽器工具只能在 Meowse 啟動的 Pi session 內使用。請從 Meowse 對話裡操作。",
@@ -150,13 +156,13 @@ async function callBrowser(action: string, p: any): Promise<any> {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "x-meowse-token": process.env.MEOWSE_TOKEN || "",
+      "x-meowse-token": envToken() || "",
     },
     body: JSON.stringify({
       action,
       params: p || {},
-      chatId: process.env.MEOWSE_CHAT_ID || "",
-      background: process.env.MEOWSE_BACKGROUND === "1",
+      chatId: envChatId() || "",
+      background: envBackground() === "1",
     }),
   });
   const text = await res.text();
@@ -185,8 +191,9 @@ function textResult(data: any): any {
 const BOUNDARY =
   "邊界：絕不輸入密碼/驗證碼/信用卡；登入/結帳頁停下跳卡請使用者接管。引用頁面內容以 browser_extract 實際文字為準。";
 
-export default function (pi: any): void {
-  pi.registerTool({
+// Phase5：自 default export 分組抽出，註冊順序不變
+function register_browser_1(reg: any): void {
+  reg({
     name: "browser_open",
     label: "開啟網頁",
     description:
@@ -198,7 +205,7 @@ export default function (pi: any): void {
     },
   });
 
-  pi.registerTool({
+  reg({
     name: "browser_navigate",
     label: "導航到 URL",
     description: "在目前分頁導航到 URL（同 browser_open，可指定 tabId）。" + BOUNDARY,
@@ -208,7 +215,7 @@ export default function (pi: any): void {
     },
   });
 
-  pi.registerTool({
+  reg({
     name: "browser_extract",
     label: "擷取頁面文字與元素",
     description:
@@ -217,9 +224,11 @@ export default function (pi: any): void {
     async execute(_id: string, p: any) {
       return textResult(await callBrowser("extract", p));
     },
-  });
+  });}
+// Phase5：自 default export 分組抽出，註冊順序不變
+function register_browser_2(reg: any): void {
 
-  pi.registerTool({
+  reg({
     name: "browser_screenshot",
     label: "瀏覽器截圖",
     description:
@@ -243,7 +252,7 @@ export default function (pi: any): void {
     },
   });
 
-  pi.registerTool({
+  reg({
     name: "browser_click",
     label: "點擊元素",
     description:
@@ -253,9 +262,11 @@ export default function (pi: any): void {
     async execute(_id: string, p: any) {
       return textResult(await callBrowser("click", p));
     },
-  });
+  });}
+// Phase5：自 default export 分組抽出，註冊順序不變
+function register_browser_3(reg: any): void {
 
-  pi.registerTool({
+  reg({
     name: "browser_type",
     label: "輸入文字到欄位",
     description:
@@ -272,7 +283,7 @@ export default function (pi: any): void {
     },
   });
 
-  pi.registerTool({
+  reg({
     name: "browser_select",
     label: "選擇下拉選項",
     description: "在 select 元素選 value（選項 value 或可見文字）。",
@@ -282,7 +293,7 @@ export default function (pi: any): void {
     },
   });
 
-  pi.registerTool({
+  reg({
     name: "browser_scroll",
     label: "捲動頁面",
     description: "捲動頁面：dy 像素（預設 600，向下為正），或給 selector 捲到該元素。",
@@ -292,7 +303,7 @@ export default function (pi: any): void {
     },
   });
 
-  pi.registerTool({
+  reg({
     name: "browser_key",
     label: "按鍵",
     description: "送出按鍵，如 Enter/Tab/Escape/ArrowDown/PageDown。結帳頁會停下接管。",
@@ -300,9 +311,11 @@ export default function (pi: any): void {
     async execute(_id: string, p: any) {
       return textResult(await callBrowser("key", p));
     },
-  });
+  });}
+// Phase5：自 default export 分組抽出，註冊順序不變
+function register_browser_4(reg: any): void {
 
-  pi.registerTool({
+  reg({
     name: "browser_tabs",
     label: "列出瀏覽器分頁",
     description: "列出目前瀏覽器分頁（id/標題/URL/是否 active）。",
@@ -312,7 +325,7 @@ export default function (pi: any): void {
     },
   });
 
-  pi.registerTool({
+  reg({
     name: "browser_close",
     label: "關閉分頁",
     description: "關閉指定分頁（tabId 省略 = 目前分頁）。要關整個瀏覽器請使用者到瀏覽器分頁按停止。",
@@ -322,7 +335,7 @@ export default function (pi: any): void {
     },
   });
 
-  pi.registerTool({
+  reg({
     name: "browser_upload",
     label: "上傳檔案",
     description:
@@ -333,7 +346,7 @@ export default function (pi: any): void {
     },
   });
 
-  pi.registerTool({
+  reg({
     name: "browser_evaluate",
     label: "在頁面執行 JS",
     description:
@@ -342,5 +355,13 @@ export default function (pi: any): void {
     async execute(_id: string, p: any) {
       return textResult(await callBrowser("evaluate", p));
     },
-  });
+  });}
+
+export default function (pi: any): void {
+  const reg = (def: any) => pi.registerTool(def);
+  register_browser_1(reg);
+  register_browser_2(reg);
+  register_browser_3(reg);
+  register_browser_4(reg);
 }
+

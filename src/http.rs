@@ -1,12 +1,13 @@
+use crate::effects;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::util;
+use crate::util::LockExt;
 
 pub struct Request {
     pub method: String,
@@ -235,20 +236,20 @@ fn etag_of(body: &[u8]) -> String {
     format!("\"{:016x}-{:x}\"", util::fnv1a64(body), body.len())
 }
 
-/// gzip 快取（index.html 等重複大 body 只壓一次）；上限 4 筆防膨脹
+/// gzip 快取（首頁 HTML 等重複大 body 只壓一次）；上限 4 筆防膨脹
 fn gzip_cached(body: &[u8]) -> Vec<u8> {
     static CACHE: std::sync::OnceLock<Mutex<Vec<(u64, usize, Arc<Vec<u8>>)>>> =
         std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
     let key = util::fnv1a64(body);
     {
-        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = cache.lock_recover();
         if let Some((_, _, hit)) = guard.iter().find(|(k, l, _)| *k == key && *l == body.len()) {
             return (**hit).clone();
         }
     }
     let compressed = Arc::new(util::gzip_compress(body));
-    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = cache.lock_recover();
     if guard.len() >= 4 {
         guard.remove(0);
     }
@@ -313,7 +314,7 @@ pub type Handler = Arc<dyn Fn(Request) -> Response + Send + Sync>;
 /// 主 server 預設綁定位址：所有 IPv4 介面（區網可達，靠隨機 token 保護）。
 pub const DEFAULT_BIND_ADDR: &str = "0.0.0.0";
 /// 只限本機的綁定位址（設定 bindAddr / MEOWSE_BIND / --bind 可改回）。
-pub const LOOPBACK_BIND_ADDR: &str = "127.0.0.1";
+const LOOPBACK_BIND_ADDR: &str = "127.0.0.1";
 
 /// v0.23 型別強化：主 server 綁定位址只有兩種合法狀態，非法位址
 /// （特定網卡 IP、IPv6、主機名）在型別層就寫不出來——字串只能經
@@ -443,14 +444,14 @@ pub fn serve_bind(
     stop: Arc<std::sync::atomic::AtomicBool>,
     tls: Option<Arc<crate::v11::TlsServerConfig>>,
 ) -> std::io::Result<()> {
-    let listener = TcpListener::bind((bind_addr, port))?;
+    let listener = effects::tcp_listen((bind_addr, port))?;
     // v0.15：blocking accept，消除非阻塞輪詢的 100ms 延遲地板
     // （每條新連線原本平均等半個輪詢週期、p50 約 100ms）。
     // stop 時由喚醒執行緒自連線把 accept 叫醒，檢查旗標後退出。
     let local = listener.local_addr()?;
     {
         let stop = stop.clone();
-        std::thread::spawn(move || loop {
+        effects::spawn_thread(move || loop {
             if stop.load(Ordering::SeqCst) {
                 let wake = if local.ip().is_unspecified() {
                     std::net::SocketAddr::new(
@@ -464,10 +465,10 @@ pub fn serve_bind(
                 } else {
                     local
                 };
-                let _ = TcpStream::connect_timeout(&wake, Duration::from_millis(500));
+                let _ = effects::tcp_connect_timeout(&wake, Duration::from_millis(500));
                 return;
             }
-            std::thread::sleep(Duration::from_millis(50));
+            effects::pause(Duration::from_millis(50));
         });
     }
     let active = Arc::new(AtomicUsize::new(0));
@@ -475,7 +476,7 @@ pub fn serve_bind(
         if stop.load(Ordering::SeqCst) {
             return Ok(());
         }
-        match listener.accept() {
+        match effects::tcp_accept(&(listener)) {
             Ok((s, peer_addr)) => {
                 if stop.load(Ordering::SeqCst) {
                     return Ok(());
@@ -489,42 +490,14 @@ pub fn serve_bind(
                 let tls = tls.clone();
                 let peer = peer_addr.ip().to_string();
                 active.fetch_add(1, Ordering::SeqCst);
-                std::thread::spawn(move || {
-                    // v0.15：RAII 歸還計數＋catch_unwind 隔離。
-                    // handler panic 不再洩漏 active 計數（累積 128 次
-                    // 永久拒服，gap-audit S-1），連線執行緒死、服務活。
-                    struct ActiveGuard(Arc<AtomicUsize>);
-                    impl Drop for ActiveGuard {
-                        fn drop(&mut self) {
-                            self.0.fetch_sub(1, Ordering::SeqCst);
-                        }
-                    }
-                    let _guard = ActiveGuard(active);
-                    let _ = s.set_nodelay(true);
-                    // 握手/讀取逾時：慢速連線不佔執行緒太久
-                    let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
-                    // v0.21.2 soak：慢讀者（含 SSE）寫入不永久佔執行緒
-                    let _ = s.set_write_timeout(Some(Duration::from_secs(30)));
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        match tls {
-                            Some(cfg) => match crate::v11::TlsStream::accept(s, &cfg) {
-                                Ok(stream) => handle_conn(stream, h, peer),
-                                Err(_) => { /* TLS 握手失敗直接關閉（不洩漏細節） */ }
-                            },
-                            None => handle_conn(s, h, peer),
-                        }
-                    }));
-                    if result.is_err() {
-                        eprintln!("[meowse] HTTP handler panic 已隔離，連線關閉、服務繼續");
-                    }
-                });
+                effects::spawn_thread(move || serve_conn(s, h, peer, active, tls));
             }
             Err(_) => {
                 if stop.load(Ordering::SeqCst) {
                     return Ok(());
                 }
                 // accept 暫時性錯誤（EMFILE 等）短暫退避，不忙迴圈
-                std::thread::sleep(Duration::from_millis(10));
+                effects::pause(Duration::from_millis(10));
             }
         }
     }
@@ -565,7 +538,7 @@ fn handle_conn<S: Read + Write>(stream: S, handler: Handler, peer: String) {
         let resp = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(req))) {
             Ok(r) => r,
             Err(_) => {
-                eprintln!("[meowse] handler panic 已隔離，回 500");
+                effects::log!("[meowse] handler panic 已隔離，回 500");
                 Response::json(
                     500,
                     &serde_json::json!({"error": "內部錯誤（已記錄），請重試；若持續發生請看 Activity/doctor"}),
@@ -573,118 +546,167 @@ fn handle_conn<S: Read + Write>(stream: S, handler: Handler, peer: String) {
             }
         };
         match resp {
-            Response::Bytes {
-                status,
-                content_type,
-                body,
-                extra_headers,
-            } => {
-                let compressible = status == 200
-                    && body.len() >= 512
-                    && (content_type.starts_with("text/")
-                        || content_type.starts_with("application/json"));
-                // ETag：GET 大 body（index.html 等）可 304 省流量；
-                // HTML 改 no-cache（可重驗證）而非 no-store，API 維持 no-store。
-                let is_html = content_type.starts_with("text/html");
-                let etag = if is_get && status == 200 && body.len() >= 512 {
-                    Some(etag_of(&body))
-                } else {
-                    None
-                };
-                if let (Some(tag), Some(inm)) = (&etag, &if_none_match) {
-                    if inm.trim() == tag || inm.trim() == "*" {
-                        let head = format!(
-                            "HTTP/1.1 304 Not Modified\r\nETag: {}\r\nCache-Control: {}\r\nConnection: {}\r\n\r\n",
-                            tag,
-                            if is_html { "no-cache" } else { "no-store" },
-                            if keep_alive { "keep-alive" } else { "close" }
-                        );
-                        if reader.get_mut().write_all(head.as_bytes()).is_err() || reader.get_mut().flush().is_err() {
-                            return;
-                        }
-                        if keep_alive {
-                            continue;
-                        }
-                        return;
-                    }
-                }
-                let (out_body, encoding) = if compressible && accept_gzip {
-                    let gz = gzip_cached(&body);
-                    if gz.len() < body.len() {
-                        (gz, Some("gzip"))
-                    } else {
-                        (body, None)
-                    }
-                } else {
-                    (body, None)
-                };
-                let mut head = format!(
-                    "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {}\r\nCache-Control: {}\r\n",
-                    status,
-                    status_text(status),
-                    content_type,
-                    out_body.len(),
-                    if keep_alive { "keep-alive" } else { "close" },
-                    if is_html { "no-cache" } else { "no-store" }
-                );
-                if let Some(enc) = encoding {
-                    head.push_str(&format!("Content-Encoding: {}\r\nVary: Accept-Encoding\r\n", enc));
-                }
-                if let Some(tag) = &etag {
-                    head.push_str(&format!("ETag: {}\r\n", tag));
-                }
-                for (k, v) in extra_headers {
-                    head.push_str(&format!("{}: {}\r\n", k, v));
-                }
-                head.push_str("\r\n");
-                if reader.get_mut().write_all(head.as_bytes()).is_err()
-                    || reader.get_mut().write_all(&out_body).is_err()
-                    || reader.get_mut().flush().is_err()
-                {
-                    return;
-                }
-                if !keep_alive {
+            Response::Bytes { status, content_type, body, extra_headers } => {
+                if !write_bytes_response(reader.get_mut(), status, content_type, body,
+                    extra_headers, keep_alive, accept_gzip, &if_none_match, is_get) {
                     return;
                 }
             }
             Response::Sse(rx) => {
-                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n";
-                if reader.get_mut().write_all(head.as_bytes()).is_err() {
-                    return;
-                }
-                let _ = reader.get_mut().flush();
-                loop {
-                    // v0.15：ping 5 秒，斷線 SSE 更快回收（原 25 秒滯留）
-                    match rx.recv_timeout(Duration::from_secs(5)) {
-                        Ok(data) => {
-                            if reader
-                                .get_mut()
-                                .write_all(format!("data: {}\n\n", data).as_bytes())
-                                .is_err()
-                            {
-                                break;
-                            }
-                            let _ = reader.get_mut().flush();
-                        }
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                            if reader.get_mut().write_all(b": ping\n\n").is_err() {
-                                break;
-                            }
-                            let _ = reader.get_mut().flush();
-                        }
-                        Err(_) => break,
-                    }
-                }
+                write_sse_response(reader.get_mut(), rx);
                 return;
             }
         }
     }
 }
 
+/// Phase5：handle_conn 階段抽出（本體逐字搬移；true=keep-alive 續讀下一請求）
+#[allow(clippy::too_many_arguments)]
+fn write_bytes_response<S: Write>(w: &mut S, status: u16, content_type: String, body: Vec<u8>,
+    extra_headers: Vec<(String, String)>, keep_alive: bool, accept_gzip: bool,
+    if_none_match: &Option<String>, is_get: bool) -> bool {
+        let compressible = status == 200
+            && body.len() >= 512
+            && (content_type.starts_with("text/")
+                || content_type.starts_with("application/json"));
+        // ETag：GET 大 body（首頁 HTML 等）可 304 省流量；
+        // HTML 改 no-cache（可重驗證）而非 no-store，API 維持 no-store。
+        let is_html = content_type.starts_with("text/html");
+        let etag = if is_get && status == 200 && body.len() >= 512 {
+            Some(etag_of(&body))
+        } else {
+            None
+        };
+        if let (Some(tag), Some(inm)) = (&etag, &if_none_match) {
+            if inm.trim() == tag || inm.trim() == "*" {
+                let head = format!(
+                    "HTTP/1.1 304 Not Modified\r\nETag: {}\r\nCache-Control: {}\r\nConnection: {}\r\n\r\n",
+                    tag,
+                    if is_html { "no-cache" } else { "no-store" },
+                    if keep_alive { "keep-alive" } else { "close" }
+                );
+                if w.write_all(head.as_bytes()).is_err() || w.flush().is_err() {
+                    return false;
+                }
+                if keep_alive {
+                    return true;
+                }
+                return false;
+            }
+        }
+        let (out_body, encoding) = if compressible && accept_gzip {
+            let gz = gzip_cached(&body);
+            if gz.len() < body.len() {
+                (gz, Some("gzip"))
+            } else {
+                (body, None)
+            }
+        } else {
+            (body, None)
+        };
+        let mut head = format!(
+            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {}\r\nCache-Control: {}\r\n",
+            status,
+            status_text(status),
+            content_type,
+            out_body.len(),
+            if keep_alive { "keep-alive" } else { "close" },
+            if is_html { "no-cache" } else { "no-store" }
+        );
+        if let Some(enc) = encoding {
+            head.push_str(&format!("Content-Encoding: {}\r\nVary: Accept-Encoding\r\n", enc));
+        }
+        if let Some(tag) = &etag {
+            head.push_str(&format!("ETag: {}\r\n", tag));
+        }
+        for (k, v) in extra_headers {
+            head.push_str(&format!("{}: {}\r\n", k, v));
+        }
+        head.push_str("\r\n");
+        if w.write_all(head.as_bytes()).is_err()
+            || w.write_all(&out_body).is_err()
+            || w.flush().is_err()
+        {
+            return false;
+        }
+        if !keep_alive {
+            return false;
+        }
+    true
+}
+
+/// Phase5：handle_conn 階段抽出（本體逐字搬移）
+fn write_sse_response<S: Write>(w: &mut S, rx: SseReceiver) {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n";
+        if w.write_all(head.as_bytes()).is_err() {
+        }
+        let _ = w.flush();
+        loop {
+            // v0.15：ping 5 秒，斷線 SSE 更快回收（原 25 秒滯留）
+            match rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(data) => {
+                    if w.write_all(format!("data: {}\n\n", data).as_bytes())
+                        .is_err()
+                    {
+                        break;
+                    }
+                    let _ = w.flush();
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if w.write_all(b": ping\n\n").is_err() {
+                        break;
+                    }
+                    let _ = w.flush();
+                }
+                Err(_) => break,
+            }
+        }
+}
+
 /// v0.20.1：有界佇列（256）——慢訂閱者不再無界累積記憶體；
 /// broadcast 端 try_send，滿了就斷開該訂閱（前端 EventSource 自動重連）。
-pub fn sse_channel() -> (SyncSender<String>, SseReceiver, Arc<AtomicBool>) {
+pub(crate) fn sse_channel() -> (SyncSender<String>, SseReceiver, Arc<AtomicBool>) {
     let (tx, rx) = sync_channel(256);
     let alive = Arc::new(AtomicBool::new(true));
     (tx, SseReceiver { rx, alive: alive.clone() }, alive)
+}
+
+
+/// Phase3 深度攤平：單條連線處理（原 spawn closure 本體逐字搬移）。
+fn serve_conn(
+    s: std::net::TcpStream,
+    h: Handler,
+    peer: String,
+    active: Arc<AtomicUsize>,
+    tls: Option<Arc<crate::v11::TlsServerConfig>>,
+) {
+    // v0.15：RAII 歸還計數＋catch_unwind 隔離。
+    // handler panic 不再洩漏 active 計數（累積 128 次
+    // 永久拒服，gap-audit S-1），連線執行緒死、服務活。
+    struct ActiveGuard(Arc<AtomicUsize>);
+    impl Drop for ActiveGuard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    let _guard = ActiveGuard(active);
+    let _ = s.set_nodelay(true);
+    // 握手/讀取逾時：慢速連線不佔執行緒太久
+    let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
+    // v0.21.2 soak：慢讀者（含 SSE）寫入不永久佔執行緒
+    let _ = s.set_write_timeout(Some(Duration::from_secs(30)));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        match tls {
+            // TLS 握手失敗直接關閉（不洩漏細節）
+            Some(cfg) => {
+                if let Ok(stream) = crate::v11::TlsStream::accept(s, &cfg) {
+                    handle_conn(stream, h, peer)
+                }
+            }
+            None => handle_conn(s, h, peer),
+        }
+    }));
+    if result.is_err() {
+        effects::log!("[meowse] HTTP handler panic 已隔離，連線關閉、服務繼續");
+    }
 }
