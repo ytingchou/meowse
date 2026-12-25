@@ -120,6 +120,7 @@ ALLOWED_EDGES = {
     "store/index": {"effects", "util", "v09", "v11"},  # Phase3 子模組
     "store/memindex": {"effects", "util", "v09", "v11"},  # v0.24.1 拆分
     "store/journal": {"effects", "util", "v09", "v11"},  # Phase3 子模組
+    "store/migrate": {"effects", "util", "v09", "v11"},  # v0.24.2 資料 migration
     "store/model": {"effects", "util", "v09", "v11"},  # Phase3 子模組
     "store/ops": {"effects", "util", "v09", "v11"},  # Phase3 子模組
     "store/proactive": {"effects", "util", "v09", "v11"},  # Phase3 子模組

@@ -26,6 +26,10 @@ use self::diff::*;
 mod journal;
 pub use self::journal::*;
 
+mod migrate;
+pub use self::migrate::{data_version_doctor_lines, data_version_report,
+    run_startup_migration, MigrationOutcome, MigrationStatus, CURRENT_DATA_VERSION};
+
 mod ops;
 pub(crate) use self::ops::*;
 

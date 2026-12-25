@@ -2,7 +2,13 @@
 
 給使用者看的版本重點：這一版多了什麼、修好了什麼、升級要注意什麼。技術細節與逐版完整紀錄見 [README.zh-TW.md](README.zh-TW.md)。
 
-目前最新版：**v0.24.1**。
+目前最新版：**v0.24.2**。
+
+## v0.24.2 — 舊版資料自動 migration
+
+- 用新版開啟舊版資料目錄會自動升級（支援 ≤v0.7 純快照、v0.8–v0.24.0 journal、v0.24.1 訊息級 journal）：遷移前自動備份到 `backups/migration-<時間戳>-…/`（含逐檔校驗 manifest，保留最近 3 份），遷移後驗證筆數，失敗自動回滾還原並唯讀保護、不毀資料；遷移中途被關閉/斷電，下次啟動自動回滾重跑或收尾。已是新格式則直接使用、不重跑。
+- 資料帶顯式版本標記（`data.meta.json` 的 `dataVersion` + 資料目錄 `DATA-VERSION.txt` 警告）。降版保護：新格式資料被相對舊的版本開啟時唯讀保護、拒絕覆寫；降回 v0.24.1 以前仍可能遺失訊息級 journal 變更，要降版先備份或還原 migration 備份（見 docs/data-migration.zh-TW.md）。
+- `meowse doctor` 顯示資料版本與最近遷移備份位置。升級注意：更新後重跑 `meowse install-extension`（extension 版本同步為 0.24.2）。
 
 ## v0.24.1 — 效能 P1：增量持久化、索引瘦身、執行緒池
 

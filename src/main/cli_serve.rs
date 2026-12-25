@@ -654,6 +654,10 @@ fn doctor(home: &std::path::Path) {
         .map(|db| db.config)
         .unwrap_or_default();
     effects::out!("模型 pattern：deep=「{}」 fast=「{}」 thinking={}", cfg.deep_pattern, cfg.fast_pattern, cfg.thinking);
+    // v0.24.2 資料版本與遷移備份位置
+    for line in meowse::store::data_version_doctor_lines(home) {
+        effects::out!("{}", line);
+    }
     let info = doctor_pi(home, &cfg);
     doctor_integrations(home, &cfg, &info);
     doctor_v11(home, &cfg);

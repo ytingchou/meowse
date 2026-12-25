@@ -5,7 +5,7 @@ use super::*;
 
 /// 解析 journal 內容：回傳 (有效紀錄 [(seq, ops)], 有效位元組長度)。
 /// 第一筆壞紀錄（crc 不符/JSON 壞/無換行結尾）即視為 torn write 停止。
-fn parse_journal(data: &[u8]) -> (Vec<(u64, Vec<Value>)>, usize) {
+pub(super) fn parse_journal(data: &[u8]) -> (Vec<(u64, Vec<Value>)>, usize) {
     let mut records = Vec::new();
     let mut offset = 0usize;
     while offset < data.len() {
@@ -38,7 +38,7 @@ fn parse_journal(data: &[u8]) -> (Vec<(u64, Vec<Value>)>, usize) {
 }
 
 
-fn db_counts(db: &Db) -> (usize, usize, usize, usize, usize, usize, usize, usize, usize) {
+pub(super) fn db_counts(db: &Db) -> (usize, usize, usize, usize, usize, usize, usize, usize, usize) {
     (
         db.chats.len(),
         db.chats.iter().map(|c| c.messages.len()).sum(),
@@ -53,7 +53,7 @@ fn db_counts(db: &Db) -> (usize, usize, usize, usize, usize, usize, usize, usize
 }
 
 
-fn write_snapshot(home: &Path, db: &Db, seq: u64) -> std::io::Result<u64> {
+pub(super) fn write_snapshot(home: &Path, db: &Db, seq: u64) -> std::io::Result<u64> {
     // 免 clone 整個 Db：_seq 是 Db 最後欄位，序列化尾端必為 ,"_seq":<digits>}
     let mut bytes = serde_json::to_vec(db).unwrap_or_default();
     if db.seq != seq {
@@ -68,14 +68,16 @@ fn write_snapshot(home: &Path, db: &Db, seq: u64) -> std::io::Result<u64> {
         }
     }
     util::atomic_write(&home.join("data.json"), &bytes)?;
-    let meta = json!({"v": 8, "seq": seq,
+    // v0.24.2：meta 帶顯式資料版本標記（舊版只讀 snapshotHash，不受影響）
+    let meta = json!({"v": 8, "dataVersion": super::migrate::CURRENT_DATA_VERSION,
+        "writtenBy": env!("CARGO_PKG_VERSION"), "seq": seq,
         "snapshotHash": format!("{:016x}", util::fnv1a64(&bytes))});
     util::atomic_write(&home.join(META_FILE), meta.to_string().as_bytes())?;
     Ok(bytes.len() as u64)
 }
 
 
-fn truncate_journal(home: &Path) -> std::io::Result<()> {
+pub(super) fn truncate_journal(home: &Path) -> std::io::Result<()> {
     let path = home.join(JOURNAL_FILE);
     let f = effects::create_file(&path)?;
     f.sync_all()?;
@@ -107,7 +109,7 @@ fn load_or_migrate(home: &Path) -> (Db, PersistState) {
 }
 
 /// Phase5：load_or_migrate 階段抽出（原 closure 本體逐字搬移）
-fn fresh_persist_state(db: &Db, seq: u64, jb: u64, je: u64, sb: u64, legacy: bool) -> PersistState {
+pub(super) fn fresh_persist_state(db: &Db, seq: u64, jb: u64, je: u64, sb: u64, legacy: bool) -> PersistState {
     let mut baseline = Baseline::default();
     let (_, _, pending) = compute_diff(db, &mut baseline, false);
     pending.apply(&mut baseline);
@@ -121,6 +123,9 @@ fn fresh_persist_state(db: &Db, seq: u64, jb: u64, je: u64, sb: u64, legacy: boo
         last_save_error: None,
         read_only_corrupt: false,
         last_drafts: Vec::new(),
+        data_version: super::migrate::CURRENT_DATA_VERSION,
+        migration_backup: None,
+        migration_note: None,
     }
 }
 
@@ -252,6 +257,22 @@ fn load_legacy_snapshot(home: &Path, snapshot_path: &Path, journal_path: &Path) 
 }
 
 
+/// v0.24.2 唯讀保護載入：遷移失敗/未來版本/未知 op 時只檢視不寫入
+/// （不截斷 journal、不重置外部改寫、不種子），錯誤白話浮現。
+fn load_protected(home: &Path, reason: &str) -> (Db, PersistState) {
+    let det = super::migrate::detect(home);
+    let (db, seq) = super::migrate::load_view(home, &det).unwrap_or_default();
+    let journal_bytes = effects::metadata(home.join(JOURNAL_FILE))
+        .map(|m| m.len()).unwrap_or(0);
+    let snap_bytes = effects::metadata(home.join("data.json"))
+        .map(|m| m.len()).unwrap_or(0);
+    let mut state = fresh_persist_state(&db, seq, journal_bytes, 0, snap_bytes, false);
+    state.read_only_corrupt = true;
+    state.last_save_error = Some(reason.to_string());
+    (db, state)
+}
+
+
 /// 精確唯讀載入（快照 + journal 重播，不寫檔、不截斷）：
 /// v0.9 main/desktop 未讀徽章/免打擾/doctor 設定皆走此路徑，
 /// 寫入後立即讀得到，不等 compaction。
@@ -276,7 +297,24 @@ pub fn load_db_readonly(home: &Path) -> Option<Db> {
 impl Store {
     pub fn open(home: PathBuf) -> Store {
         let _ = effects::ensure_dir_all(&home);
-        let (mut db, persist) = load_or_migrate(&home);
+        // v0.24.2：啟動先自動 migration（備份->遷移->驗證/回滾）；
+        // 唯讀保護時只檢視不寫入，避免舊版毀新資料或失敗後亂寫。
+        let migration = super::migrate::run_startup_migration(&home);
+        let (mut db, mut persist) = match &migration.read_only_reason {
+            Some(reason) => load_protected(&home, reason),
+            None => load_or_migrate(&home),
+        };
+        persist.data_version = if migration.status == super::migrate::MigrationStatus::ReadOnlyProtected {
+            migration.from_version
+        } else {
+            super::migrate::CURRENT_DATA_VERSION
+        };
+        persist.migration_backup =
+            migration.backup_dir.as_ref().map(|p| p.display().to_string());
+        persist.migration_note = Some(migration.note.clone());
+        if persist.read_only_corrupt && persist.last_save_error.is_none() {
+            persist.last_save_error = migration.read_only_reason.clone();
+        }
         let mut dirty = false;
         if db.connectors.is_empty() {
             db.connectors = default_connectors();
@@ -351,7 +389,11 @@ impl Store {
     /// 警告留在 last_save_error 供 UI 提示。
     pub fn try_save(&self) -> Result<(), String> {
         let mut state = self.persist.lock_recover();
-        state.last_save_error = None;
+        // 唯讀保護時保留原始白話原因（未來版本/遷移失敗/損壞），
+        // 不被通用 save 失敗訊息蓋掉
+        if !state.read_only_corrupt {
+            state.last_save_error = None;
+        }
         let result = self.try_save_locked(&mut state);
         match &result {
             // Ok 時保留 try_save_locked 可能留下的 compaction 警告
@@ -367,7 +409,9 @@ impl Store {
 
     fn try_save_locked(&self, state: &mut PersistState) -> Result<(), String> {
         if state.read_only_corrupt {
-            return Err("data.json 損壞保護中：唯讀模式拒絕覆寫，請先修復/還原備份後重啟".into());
+            return Err(state.last_save_error.clone().unwrap_or_else(|| {
+                "data.json 損壞保護中：唯讀模式拒絕覆寫，請先修復/還原備份後重啟".into()
+            }));
         }
         // v0.20.1 draft 走 sidecar：任何 save() 呼叫端改 draft 都落盤，
         // 但只寫小檔，不進 journal/快照（fingerprint 已排除 draft）
@@ -526,6 +570,11 @@ impl Store {
         json!({"seq": s.seq, "journalBytes": s.journal_bytes,
             "journalEntries": s.journal_entries, "snapshotBytes": s.snapshot_bytes,
             "legacyFallback": s.legacy_fallback,
+            "dataVersion": s.data_version,
+            "currentDataVersion": super::migrate::CURRENT_DATA_VERSION,
+            "migrationBackup": s.migration_backup,
+            "migrationNote": s.migration_note,
+            "readOnlyProtected": s.read_only_corrupt,
             "lastSaveError": s.last_save_error})
     }
 

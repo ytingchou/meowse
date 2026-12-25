@@ -445,6 +445,10 @@ pub(super) struct PersistState {
     pub(super) read_only_corrupt: bool,
     /// v0.20.1 上次寫入 drafts.json sidecar 的內容（未變不重寫）
     pub(super) last_drafts: Vec<u8>,
+    /// v0.24.2 資料版本與遷移結果（doctor/persist_stats 顯示）
+    pub(super) data_version: u64,
+    pub(super) migration_backup: Option<String>,
+    pub(super) migration_note: Option<String>,
 }
 
 

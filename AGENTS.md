@@ -51,7 +51,7 @@
 | `src/app/integrations.rs` + `integrations/` | 媒體/workflow/Telegram/Library 匯入 |
 | `src/app/space.rs` / `status.rs` / `memory.rs` / `backup.rs` / `web.rs` | Space 資料層 / 狀態彙總 / 記憶 / 備份還原 / web_search·fetch 與 citations |
 | `src/effects.rs` | **副作用閘門**（見下） |
-| `src/store.rs` + `store/` | 本地資料模型、journal、index、持久化（`store/diff.rs` 增量 diff/訊息級 journal op、`store/memindex.rs` 記憶 TF-IDF 索引，v0.24.1） |
+| `src/store.rs` + `store/` | 本地資料模型、journal、index、持久化（`store/diff.rs` 增量 diff/訊息級 journal op、`store/memindex.rs` 記憶 TF-IDF 索引，v0.24.1；`store/migrate.rs` 資料版本偵測/自動 migration/備份回滾/降版唯讀保護，v0.24.2，見 docs/data-migration.zh-TW.md） |
 | `src/pi.rs` + `pi/` | Pi Coding Agent 程序發現與 session RPC |
 | `src/mcp.rs` + `mcp/` | MCP client（stdio/HTTP/TLS） |
 | `src/browser.rs` + `browser/` | 本機瀏覽器 CDP 自動化 |

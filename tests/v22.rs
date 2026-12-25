@@ -237,5 +237,5 @@ fn v22_frontend_gates_and_continuity_hooks() {
     ] {
         assert!(html.contains(needle), "assets 缺 {}", needle);
     }
-    assert_eq!(meowse::app::VERSION, "0.24.1");
+    assert_eq!(meowse::app::VERSION, "0.24.2");
 }
