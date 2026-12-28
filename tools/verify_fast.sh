@@ -27,8 +27,8 @@ if command -v cargo >/dev/null 2>&1; then
   else
     echo "WARN: rustfmt component not installed; fmt check skipped locally (CI enforces it)"
   fi
-  step "secret_scan + v23_invariants"
-  cargo test --offline --locked --test secret_scan --test v23_invariants
+  step "secret_scan + v23_invariants + v245 extension conflict rules"
+  cargo test --offline --locked --test secret_scan --test v23_invariants --test v245_extension_conflict_rules
   if [ "${1:-}" = "--full" ]; then
     if cargo clippy --version >/dev/null 2>&1; then
       step "clippy -D warnings"

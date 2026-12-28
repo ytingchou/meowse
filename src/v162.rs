@@ -312,6 +312,40 @@ pub const RESERVED_TOOL_NAMES: &[&str] = &[
     "google_search", "url_context", "retrieval", "search", "fetch",
 ];
 
+/// 常見 extension 裸名（v0.24.5 衝突預防）：其他 Pi extension 可能已
+/// 註冊的全域工具名。裸名保留給別人，Meowse 永遠只註冊 meowse_ 版。
+/// 前六個是 pi-hermes-memory 的實際工具名，其餘是泛用裸名。
+pub const COMMON_BARE_TOOL_NAMES: &[&str] = &[
+    // pi-hermes-memory（實測共存對象）
+    "memory_search", "memory_add", "memory_replace", "memory_remove",
+    "session_search", "skill_manage",
+    // 泛用裸名：其他 extension 很容易先佔
+    "memory", "session", "skill", "skills", "note", "notes", "todo",
+    "task", "tasks", "schedule", "goal", "browser", "web", "file",
+    "files", "read", "write", "edit", "search_files", "list_files",
+    "run_command", "execute_command", "get_time", "current_time",
+    "weather", "translate", "summarize", "chat", "agent", "subagent",
+    "workflow", "document", "image", "screenshot", "clipboard",
+    "window", "database", "space", "network", "tracking", "ideas",
+    "feed", "card", "avatar", "podcast", "booking",
+];
+
+/// 剝除 meowse_ 後與保留名/常見裸名相同、但已審查確認為刻意共存的
+/// 既有工具（加前綴正是為了與裸名共存）。新增同類工具不得默默沿用：
+/// 先審查撞名對象，確認前綴足以區分後才登記到這裡，否則改名。
+pub const STRIPPED_COLLISION_ALLOWLIST: &[&str] =
+    &["memory_search", "web_search", "web_fetch"];
+
+/// Meowse extension 允許訂閱的 Pi 事件白名單（v0.24.5）。新增 pi.on
+/// 事件前先想清楚會不會覆蓋/吞掉其他 extension 的事件，再登記到這裡；
+/// 未登記者由 extension_conflict_scan 擋下（測試與 doctor 共用）。
+pub const ALLOWED_PI_EVENTS: &[&str] = &["tool_call"];
+
+/// 注入 Pi 的 Meowse system prompt 段落標記（v0.24.5）：段落有明確
+/// 開頭/結尾，不覆寫其他 extension 的段落，模型也分得出哪段是 Meowse。
+pub const PROMPT_MARKER_BEGIN: &str = "[Meowse system prompt 段落開始]";
+pub const PROMPT_MARKER_END: &str = "[Meowse system prompt 段落結束]";
+
 /// 從 extension 原始碼萃取註冊工具名：reg("name", ...)、
 /// regTool("name", ...) 與 registerTool({ name: "name", label: ... })
 /// / reg({ name: "name", label: ... }) 寫法（Phase5 註冊閘門）。
@@ -355,28 +389,192 @@ pub fn registered_tool_names(src: &str) -> Vec<String> {
     names
 }
 
-/// 工具名撞名掃描：provider 保留名、或未加 meowse_ 命名空間的舊註冊
-/// 都回報。後者會與其他 Pi extension 共用全域工具表時撞名/覆蓋；
-/// 典型例是舊版 Meowse 與 pi-hermes-memory 都註冊 memory_search。
+/// 工具名撞名掃描（doctor 與 tests/v245 共用單一來源）：provider
+/// 保留名、常見 extension 裸名、未加 meowse_ 命名空間、剝除前綴後
+/// 撞保留名/裸名（白名單外）、同檔重複註冊，都回報。典型例是舊版
+/// Meowse 與 pi-hermes-memory 都註冊裸名 memory_search。
 pub fn reserved_name_scan(src: &str) -> Vec<String> {
-    registered_tool_names(src)
-        .into_iter()
-        .filter_map(|n| {
-            if RESERVED_TOOL_NAMES.contains(&n.as_str()) {
-                Some(format!(
-                    "工具名 {} 撞 provider 保留/server tool 名稱（可能每請求 400），請改名並重跑 `meowse install-extension`",
-                    n
-                ))
-            } else if !n.starts_with("meowse_") {
-                Some(format!(
-                    "工具名 {} 未加 meowse_ 命名空間，可能與其他 Pi extension 撞名/覆蓋（例如 pi-hermes-memory 的 memory_search），請重跑 `meowse install-extension` 更新",
-                    n
-                ))
-            } else {
-                None
+    let names = registered_tool_names(src);
+    let mut risks = Vec::new();
+    for (i, n) in names.iter().enumerate() {
+        if names[..i].contains(n) {
+            risks.push(format!("工具名 {} 重複註冊（同名覆蓋風險）", n));
+        } else if RESERVED_TOOL_NAMES.contains(&n.as_str()) {
+            risks.push(format!(
+                "工具名 {} 撞 provider 保留/server tool 名稱（可能每請求 400），請改名並重跑 `meowse install-extension`",
+                n
+            ));
+        } else if COMMON_BARE_TOOL_NAMES.contains(&n.as_str()) {
+            risks.push(format!(
+                "工具名 {} 是常見 extension 裸名（例如 pi-hermes-memory 的工具），裸名保留給別人，Meowse 只註冊 meowse_ 版，請重跑 `meowse install-extension` 更新",
+                n
+            ));
+        } else if !n.starts_with("meowse_") {
+            risks.push(format!(
+                "工具名 {} 未加 meowse_ 命名空間，可能與其他 Pi extension 撞名/覆蓋（例如 pi-hermes-memory 的 memory_search），請重跑 `meowse install-extension` 更新",
+                n
+            ));
+        } else {
+            let stripped = &n["meowse_".len()..];
+            let collides = RESERVED_TOOL_NAMES.contains(&stripped)
+                || COMMON_BARE_TOOL_NAMES.contains(&stripped);
+            if collides && !STRIPPED_COLLISION_ALLOWLIST.contains(&stripped) {
+                risks.push(format!(
+                    "工具名 {} 剝除 meowse_ 後為 {}，撞 provider 保留名或常見 extension 裸名；若為刻意共存，先審查撞名對象並登記 STRIPPED_COLLISION_ALLOWLIST，否則改名",
+                    n, stripped
+                ));
             }
-        })
-        .collect()
+        }
+    }
+    risks
+}
+
+/// 從 extension 原始碼萃取 pi.on("event", ...) 訂閱的事件名。
+pub fn registered_event_names(src: &str) -> Vec<String> {
+    let mut events = Vec::new();
+    for quote in ['"', '\''] {
+        let prefix = format!("pi.on({}", quote);
+        let mut rest = src;
+        while let Some(p) = rest.find(&prefix) {
+            let after = &rest[p + prefix.len()..];
+            if let Some(end) = after.find(quote) {
+                let name = &after[..end];
+                if !name.is_empty()
+                    && name.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                {
+                    events.push(name.to_string());
+                }
+            }
+            rest = &rest[p + prefix.len()..];
+        }
+    }
+    events
+}
+
+fn is_comment_line(line: &str) -> bool {
+    let t = line.trim_start();
+    t.starts_with("//") || t.starts_with('*')
+}
+
+/// 取呼叫點後第一個字串字面量（名稱/key 靜態檢查用）。
+fn first_string_literal(window: &str) -> Option<String> {
+    let bytes = window.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i] as char;
+        if c == '"' || c == '\'' || c == '`' {
+            let after = &window[i + 1..];
+            if let Some(end) = after.find(c) {
+                return Some(after[..end].to_string());
+            }
+            return None;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 全域註冊 API：名稱/key 必須含 meowse，否則與其他 extension 撞名。
+const GLOBAL_REGISTRATION_APIS: &[&str] = &[
+    "registerCommand", "registerFlag", "registerProvider", "setStatus",
+    "setWidget", "appendEntry",
+];
+
+/// extension 衝突掃描（v0.24.5，doctor 與 tests/v245 共用）：未登記的
+/// pi.on 事件、未命名空間的全域註冊、monkey-patch 跡象都回報。
+/// 靜態啟發式：只看非註解行與呼叫點後第一個字串字面量；名稱用變數
+/// 組裝而無法靜態確認含 meowse 時一律回報，逼改成字面量登記。
+pub fn extension_conflict_scan(src: &str) -> Vec<String> {
+    let mut risks = Vec::new();
+    for ev in registered_event_names(src) {
+        if !ALLOWED_PI_EVENTS.contains(&ev.as_str()) {
+            risks.push(format!(
+                "pi.on 事件 {} 未登記在 ALLOWED_PI_EVENTS 白名單：新增事件前先確認不會覆蓋/吞掉其他 extension 的事件，再登記",
+                ev
+            ));
+        }
+    }
+    let lines: Vec<&str> = src.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        if is_comment_line(line) {
+            continue;
+        }
+        // 全域註冊：名稱/key 第一個字串字面量必須含 meowse
+        for api in GLOBAL_REGISTRATION_APIS {
+            let needle = format!(".{}(", api);
+            if let Some(p) = line.find(&needle) {
+                let window: String = lines[i..usize::min(i + 4, lines.len())]
+                    .join("\n")
+                    .chars()
+                    .skip(line[..p].chars().count())
+                    .take(400)
+                    .collect();
+                match first_string_literal(&window) {
+                    Some(name) if name.contains("meowse") => {}
+                    Some(name) => risks.push(format!(
+                        "第 {} 行 {} 名稱/key「{}」未含 meowse 命名空間，可能與其他 extension 撞名",
+                        i + 1, api, name
+                    )),
+                    None => risks.push(format!(
+                        "第 {} 行 {} 無法靜態確認名稱/key 含 meowse，請用含 meowse 的字面量登記",
+                        i + 1, api
+                    )),
+                }
+            }
+        }
+        // registerShortcut：快捷鍵本身無法加前綴，描述必須標明 meowse
+        if line.contains(".registerShortcut(") {
+            let window: String = lines[i..usize::min(i + 6, lines.len())]
+                .join("\n")
+                .chars()
+                .take(600)
+                .collect();
+            if !window.contains("meowse") {
+                risks.push(format!(
+                    "第 {} 行 registerShortcut 描述未標明 meowse，快捷鍵可能與其他 extension 衝突且無法辨識歸屬",
+                    i + 1
+                ));
+            }
+        }
+        // monkey-patch：覆寫 pi.*、globalThis 非 meowse 名、prototype
+        for (needle, what) in [
+            ("pi.", "覆寫 pi 物件屬性（monkey-patch 其他 extension 共用介面）"),
+            ("globalThis.", "指派 globalThis 全域變數"),
+        ] {
+            let mut rest = *line;
+            while let Some(p) = rest.find(needle) {
+                let after = &rest[p + needle.len()..];
+                let ident: String = after
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$')
+                    .collect();
+                let tail = after[ident.len()..].trim_start();
+                let assigns = tail.starts_with('=')
+                    && !tail.starts_with("==")
+                    && !tail.starts_with("=>");
+                if assigns
+                    && !ident.is_empty()
+                    && !ident.to_lowercase().contains("meowse")
+                {
+                    risks.push(format!(
+                        "第 {} 行 {}{} 被指派：{}，禁止",
+                        i + 1, needle, ident, what
+                    ));
+                }
+                rest = &rest[p + needle.len()..];
+            }
+        }
+        if line.contains("Object.defineProperty(pi")
+            || line.contains("Object.assign(pi")
+            || (line.contains(".prototype.") && line.contains(" = "))
+        {
+            risks.push(format!(
+                "第 {} 行疑似 monkey-patch（defineProperty/assign pi 或改 prototype），禁止覆寫其他 extension 共用介面",
+                i + 1
+            ));
+        }
+    }
+    risks
 }
 
 /// extension 原始碼註冊的工具數（registerTool 直接註冊 + reg() 輔助註冊；
@@ -431,8 +629,9 @@ pub fn extension_doctor_lines(dir: &Path) -> Vec<String> {
                 let mut risks = parse_risk_scan(&installed);
                 risks.extend(schema_risk_scan(&installed));
                 risks.extend(reserved_name_scan(&installed));
+                risks.extend(extension_conflict_scan(&installed));
                 let risk_text = if risks.is_empty() {
-                    "parse/schema/工具名撞名風險：無".to_string()
+                    "parse/schema/工具名撞名/extension 衝突風險：無".to_string()
                 } else {
                     format!("⚠️ 風險：{}", risks.join("；"))
                 };

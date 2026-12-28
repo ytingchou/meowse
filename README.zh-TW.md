@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.24.4
+# Meowse（喵斯）v0.24.5
 
 > 本檔是詳細文件（逐版紀錄／功能對照／架構）。GitHub 首頁與快速上手見 [README.md](README.md)，使用者版更新重點見 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -15,12 +15,18 @@ Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) �
 
 ## 同事試用包
 
-- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.4（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
+- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.5（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
 - [docs/pilot-tasks.zh-TW.md](docs/pilot-tasks.zh-TW.md) — 15 分鐘任務卡（含催進度與連線互加）
 - [docs/pilot-feedback.zh-TW.md](docs/pilot-feedback.zh-TW.md) — 試用回饋表（含 A/B 對照量測）
 - [docs/pilot-host-guide.zh-TW.md](docs/pilot-host-guide.zh-TW.md) — 主持人手冊（發放前檢查、招募、兩週 A/B 陪跑、彙整）
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)；分享與範本見 [docs/sharing-templates.zh-TW.md](docs/sharing-templates.zh-TW.md)。
+
+## v0.24.5 Pi extension 衝突預防規則
+
+- **規則**：提前避免 Meowse extension 與其他既有 Pi extension 衝突——工具名永遠 `meowse_`、不撞 provider 保留名/常見裸名（清單單一來源 `src/v162.rs`）、檔名與全域註冊（command/flag/provider/status/widget/entry）一律 meowse 命名空間、`pi.on` 事件白名單、禁止 monkey-patch、system prompt 段落加 meowse 標記、兩套記憶不要混用。全文見 AGENTS.md 專節，精簡版見 CONTRIBUTING.md。
+- **檢查**：`tests/v245_extension_conflict_rules.rs`（含負向案例）納入 fast 閘門；`meowse doctor` 共用同一掃描，會提醒已安裝 extension 的撞名/衝突風險。無自動檢查的規則（handler 不吞事件、升級重跑 install-extension 等）在 AGENTS.md 誠實標明。
+- **升級注意**：重跑 `meowse install-extension` 並重開 Pi session；工具名與資料格式不變。公司 Pi + pi-hermes-memory 實際共存待實機驗證。
 
 ## v0.24.4 Pi 工具命名空間：與 pi-hermes-memory 共存
 

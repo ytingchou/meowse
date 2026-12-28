@@ -29,8 +29,8 @@ if (Get-Command cargo -ErrorAction SilentlyContinue) {
     } else {
         Write-Host "WARN: rustfmt component not installed; fmt skipped locally (CI enforces it)"
     }
-    Step "secret_scan + v23_invariants" {
-        cargo test --offline --locked --test secret_scan --test v23_invariants
+    Step "secret_scan + v23_invariants + v245 extension conflict rules" {
+        cargo test --offline --locked --test secret_scan --test v23_invariants --test v245_extension_conflict_rules
     }
     if ($Full) {
         cargo clippy --version | Out-Null

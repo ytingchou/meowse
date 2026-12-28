@@ -25,7 +25,9 @@
 - 測試與文件不含任何 credentials，連假的也不行；用 `$VAR` 或執行期組裝。
 - Windows 腳本 ASCII-only；未在實機驗證的功能一律標「待驗」，不假裝完成。
 - 改狀態機實作 = 同步改 `formal/` 規格與鏡像檢查器，缺一不可。
-- Pi extension 工具名永遠加 `meowse_` 前綴（避開 provider 保留名）。
+- Pi extension 與其他既有 Pi extension 共存：工具名永遠 `meowse_`
+  前綴、全域註冊一律 meowse 命名空間，詳見下「Pi extension
+  衝突預防規則」專節（v0.24.5）。
 
 ## 模組職責表
 
@@ -101,6 +103,89 @@
 Cargo.toml 版本一致（測試斷言）；`process.env` 只准讀 `MEOWSE_*`
 白名單（check_boundaries R3）。
 
+## Pi extension 衝突預防規則（v0.24.5）
+
+前提：Pi 的工具、事件、command 等都是**全域共用表**，Meowse 不是
+唯一 extension。使用者機器上可能同時裝 pi-hermes-memory 或其他
+extension；Meowse 只能佔自己的命名空間，不覆蓋、不假設別人不存在。
+兩次實機教訓：裸名 `web_search`/`web_fetch` 撞 Anthropic server
+tool（每請求 400，v0.16.3）；裸名 `memory_search` 撞
+pi-hermes-memory（全域工具表覆蓋、模型分不清兩套記憶，v0.24.4）。
+規則與檢查一一對照（糾正先變檢查）；標「文件規則」者無自動檢查，
+靠 review 自律，不要假裝有擋。
+
+### 1. 工具名
+
+- Pi-facing 工具名永遠 `meowse_` 前綴，只註冊新名。
+- 不得等於 provider 保留/server tool 名；清單單一來源是
+  `src/v162.rs` 的 `RESERVED_TOOL_NAMES`，文件不複製全清單以免漂移。
+- 不得等於常見 extension 裸名（`COMMON_BARE_TOOL_NAMES`，含
+  pi-hermes-memory 六名 `memory_search`/`memory_add`/
+  `memory_replace`/`memory_remove`/`session_search`/`skill_manage`）；
+  裸名保留給別人。
+- 剝除 `meowse_` 後撞保留名/裸名者原則上改名；已審查的刻意共存
+  （`meowse_memory_search`、`meowse_web_search`、`meowse_web_fetch`）
+  登記在 `STRIPPED_COLLISION_ALLOWLIST`，新增同類先審查再登記，
+  不得默默沿用。
+- 新工具命名前先查上述三份清單再命名。
+- 後端舊裸名相容只准在 API 入口正規化（`/api/agent/tools` 入口把
+  新名正規化為內部 dispatch、舊裸名仍可打 API）；Pi 註冊只准新名，
+  不得為了相容在 Pi 端補註冊裸名。
+
+### 2. extension 檔案與全域狀態隔離
+
+- 檔名一律 `meowse-*.ts`，且必須登記在 `src/v162.rs` `EXTENSIONS`
+  （install/uninstall/doctor 單一來源）。
+- 只註冊自己的工具；不覆蓋、不 monkey-patch 其他 extension 或 Pi
+  共用介面（禁止覆寫 `pi.*`、改 prototype、`Object.assign(pi, …)`、
+  指派非 meowse 名的 `globalThis.*`）。
+- 全域狀態/env/暫存檔一律 meowse 命名空間：env 只讀 `MEOWSE_*`
+  白名單、暫存檔名含 `meowse`、全域變數名含 `meowse`。
+
+### 3. 事件 handler 與全域註冊
+
+- `pi.on` handler 只觀察/只攔自己的範圍：`tool_call` 只擋明確危險
+  指令（核准閘門現況）或 meowse 工具；不得吞掉/改寫其他 extension
+  的事件或工具結果，不得 return 阻斷非自己範圍的呼叫；不處理就
+  return `undefined` 放行。
+- 新增 `pi.on` 事件前先想覆蓋風險，並登記 `ALLOWED_PI_EVENTS`
+  白名單（現況只准 `tool_call`）才准上。
+- 新增 `registerCommand`/`registerShortcut`/`registerFlag`/
+  `registerProvider`/`setStatus`/`setWidget`/`appendEntry` 等全域
+  註冊前先想撞名：command/flag/provider/status key/widget key/
+  entry type 一律含 `meowse`（如 `meowse-memory`）；名稱用含
+  meowse 的字面量登記，不用變數組裝（靜態檢查無法確認就擋）。
+  快捷鍵本身無法加前綴，描述必須標明 meowse 歸屬，且選鍵前先想
+  會不會搶別人的鍵。
+
+### 4. system prompt 段落
+
+- 注入的 prompt 段落加明確 meowse 標記開頭/結尾
+  （`PROMPT_MARKER_BEGIN`/`PROMPT_MARKER_END`），不覆寫他人段落。
+- 兩套記憶明示不要混用：Meowse 記憶只用 `meowse_memory_*`，裸名
+  `memory_search` 等屬於其他 extension（如 pi-hermes-memory）。
+
+### 5. 升級必要步驟
+
+- 改工具名/extension 後，升級必須重跑 `meowse install-extension`
+  並重開 Pi session；只更新執行檔、沿用舊 extension 仍會撞名。
+  `meowse doctor` 會掃描已安裝 extension 的撞名/衝突風險。
+
+### 規則 ↔ 檢查對照
+
+| 規則 | 自動檢查 |
+|---|---|
+| 工具名全 `meowse_`、不重複、不撞保留名/裸名、剝前綴白名單 | `tests/v245_extension_conflict_rules.rs` + `src/v162.rs::reserved_name_scan`（doctor 共用）；共存模擬見 `tests/v244_tool_namespace.rs` |
+| 檔名 `meowse-*.ts` 且與 `EXTENSIONS` 登記一致 | `tests/v245_extension_conflict_rules.rs` |
+| 全域註冊名稱含 meowse、monkey-patch 禁止 | `src/v162.rs::extension_conflict_scan`（doctor 共用）+ v245 負向案例 |
+| `pi.on` 事件白名單 | `ALLOWED_PI_EVENTS` + v245（現況只准 `tool_call`） |
+| system prompt 標記、兩套記憶不要混用 | v245（查 `session.rs`/`journal.rs` 注入來源） |
+| env 只准 `MEOWSE_*` | `tools/check_boundaries.py` R3 白名單（權威）+ v245 前綴檢查 |
+| handler 不吞事件/不阻斷非自己範圍 | 文件規則、無自動檢查（靠 review；現況 `meowse-approval.ts` 只攔危險指令、其餘放行） |
+| 暫存檔名含 meowse、不假設自己是唯一 extension | 文件規則、無自動檢查 |
+| 升級重跑 install-extension + 重開 session | 文件規則、無自動檢查（doctor 掃描舊 extension 撞名是事後提醒） |
+| 後端舊名相容只在 API 入口、Pi 只註冊新名 | `tests/v244_tool_namespace.rs`（後端新舊名路由 + Pi 只註冊新名） |
+
 ## 副作用閘門（effects / fx gate）
 
 三層閘門，呼叫點只依賴閘門簽名，原始 API 只准出現在閘門內：
@@ -166,6 +251,7 @@ GET 路徑不得經閘門新增 spawn——閘門只搬移既有呼叫點，不�
 | 發版前 | `python3 tools/canary_check.py --strict` + `docs/canary.zh-TW.md` 分階段清單 |
 | 任何文字檔 | `cargo test --test secret_scan`（密鑰零命中，連假值都不行） |
 | fx 閘門 / assets/js | `cargo test --test v240_fx_gate` |
+| extensions / 工具名 / pi.on 事件 / 全域註冊 | `cargo test --test v245_extension_conflict_rules`（衝突預防；fast 閘門已含）+ `cargo test --test v244_tool_namespace` |
 
 CI gate：`.github/workflows/verify.yml`（fmt/clippy/test/secret/boundaries
 + 上表 python 檢查，只讀、不發版）。**workflow 檔需 repo 擁有者手動貼上

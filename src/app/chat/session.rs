@@ -53,7 +53,13 @@ impl App {
 
     /// system prompt + MCP / 瀏覽器使用說明
     pub(super) fn prompt_with_mcp(&self) -> String {
-        let mut prompt = self.store.lock_recover().system_prompt();
+        // v0.24.5 衝突預防：Meowse 注入段落加明確標記開頭/結尾，
+        // 不覆寫其他 Pi extension 的 system prompt 段落。
+        let mut prompt = format!(
+            "{}\n{}",
+            crate::v162::PROMPT_MARKER_BEGIN,
+            self.store.lock_recover().system_prompt()
+        );
         if let Ok((servers, _)) = self.mcp.servers() {
             let enabled: Vec<&str> = servers
                 .iter()
@@ -89,6 +95,7 @@ impl App {
         prompt.push_str(
             "\n本機瀏覽器：你有 meowse_browser_* 工具（meowse_browser_open/navigate/extract/screenshot/click/type/select/scroll/key/tabs/close/upload/evaluate），             驅動使用者自己的 Chrome/Edge（獨立 profile，登入狀態存本機）。需要看網站、查內網系統、填表時用它；先 meowse_browser_extract 看實際文字與元素 selector，             引用頁面內容要引實際擷取文字，不要捏造頁面內容；meowse_browser_screenshot 會把 PNG 圖片一併回傳給你看（同時存 Library），若你的模型看不到圖片內容要誠實說明、改用 extract，不要假裝看過。             邊界：絕不輸入密碼、驗證碼、信用卡——遇到登入/驗證/結帳頁，工具會停下跳「需要你幫忙」卡請使用者接管可見視窗，你等使用者完成後重新 extract 再繼續，不要繞過。             網站造訪/上傳/下載依使用者目前的瀏覽器權限設定，可能直接執行、跳卡或被擋；被擋就照錯誤訊息說明下一步，不要假設會跳卡，也不要重試同一動作。下載會進 Library 並告知使用者。             evaluate 預設需核准且擋 cookie/localStorage/sessionStorage，不要試圖讀登入憑證。\n",
         );
+        prompt.push_str(&format!("\n{}\n", crate::v162::PROMPT_MARKER_END));
         prompt
     }
 

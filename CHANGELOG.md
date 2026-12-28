@@ -2,7 +2,13 @@
 
 給使用者看的版本重點：這一版多了什麼、修好了什麼、升級要注意什麼。技術細節與逐版完整紀錄見 [README.zh-TW.md](README.zh-TW.md)。
 
-目前最新版：**v0.24.4**。
+目前最新版：**v0.24.5**。
+
+## v0.24.5 — Pi extension 衝突預防規則：提前避免與其他 extension 撞名
+
+- 把 v0.24.4 的命名空間修復升級成完整預防規則（AGENTS.md「Pi extension 衝突預防規則」專節 + CONTRIBUTING 精簡版）：工具名永遠 `meowse_`、不撞 provider 保留名與常見 extension 裸名（Hermes 六名等）、extension 檔名/全域註冊/env 一律 meowse 命名空間、`pi.on` 事件白名單（現況只准 `tool_call`）、禁止 monkey-patch、system prompt 段落加 meowse 標記、兩套記憶不要混用。
+- 規則都有 deterministic 檢查：新增 `tests/v245_extension_conflict_rules.rs`（含負向案例，餵假違規原始碼證明抓得到），掃描函式在 `src/v162.rs` 與 `meowse doctor` 共用——doctor 現在也會掃已安裝 extension 的全域註冊/monkey-patch/未登記事件。fast 閘門已納入。
+- 行為變化只有 system prompt 多了段落開頭/結尾標記；工具名與資料格式不變。升級注意：重跑 `meowse install-extension` 並重開 Pi session（extension 版本同步為 0.24.5）。公司 Pi 環境與 pi-hermes-memory 實際共存仍待實機驗證。
 
 ## v0.24.4 — Pi 工具命名空間：修復與 pi-hermes-memory 的 memory_search 衝突
 

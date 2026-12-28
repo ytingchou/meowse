@@ -1,4 +1,4 @@
-# Pi 工具命名空間與 pi-hermes-memory 共存（v0.24.4）
+# Pi 工具命名空間與 pi-hermes-memory 共存（v0.24.5）
 
 ## 根因
 
@@ -12,6 +12,26 @@ pi-hermes-memory 都註冊裸名 `memory_search`：
 
 同名註冊會依 Pi 載入順序撞名、覆蓋或讓模型分不清兩套記憶；
 即使沒有直接覆蓋，`memory_search` 究竟查哪一套也不明確。
+
+## v0.24.5 衝突預防規則（提前避免與其他 extension 衝突）
+
+v0.24.4 修好當下的撞名；v0.24.5 把它升級成預防規則，涵蓋工具名
+以外所有全域共用面。規則全文與規則↔檢查對照在 `AGENTS.md`
+「Pi extension 衝突預防規則」專節，精簡版在 `CONTRIBUTING.md`；
+重點：
+
+- 工具名永遠 `meowse_`；不撞 provider 保留名
+  （`src/v162.rs::RESERVED_TOOL_NAMES` 單一來源）與常見 extension
+  裸名（`COMMON_BARE_TOOL_NAMES`，含 Hermes 六名）；剝前綴撞名
+  原則上改名，已審查共存登記 `STRIPPED_COLLISION_ALLOWLIST`。
+- 檔名 `meowse-*.ts`；全域註冊（command/flag/provider/status/
+  widget/entry）名稱含 `meowse`；禁止 monkey-patch；env/全域
+  狀態/暫存檔一律 meowse 命名空間。
+- `pi.on` 事件白名單 `ALLOWED_PI_EVENTS`（現況只准 `tool_call`）；
+  handler 只攔自己的範圍、不吞其他 extension 的事件。
+- system prompt 段落加 meowse 標記開頭/結尾；兩套記憶不要混用。
+- 自動檢查 `tests/v245_extension_conflict_rules.rs`（含負向案例）
+  納入 fast 閘門，`meowse doctor` 共用 `src/v162.rs` 掃描。
 
 ## v0.24.4 規則
 

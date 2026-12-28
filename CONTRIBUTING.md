@@ -64,7 +64,7 @@ Windows 腳本一律 ASCII-only。
   並在 `api.rs` 分派鏈與 `tools/check_boundaries.py` 登記。
   前端呼叫走 `assets/js/08-data.js` 的 api 包裝。
 - **新 agent 工具**：實作放 `src/app/agent_tools/`，工具名加
-  `meowse_` 前綴（避開 provider 保留名）；在
+  `meowse_` 前綴（見下「extension 衝突預防」）；在
   `extensions/meowse-agent-tools.ts` 註冊；破壞性工具走核准卡。
 - **新設定頁**：殼在 `assets/js/10-settings.js`，內容依性質放
   `11/12/13`；後端 route 放 `api_settings.rs`、實作放 `settings/`。
@@ -92,6 +92,30 @@ GET 路徑不得新增 spawn。批次 codemod 時排除閘門本體，
 介面窄化（預設 private，跨模組才 `pub(super)`/`pub(crate)`）；
 跨模組引用先在 `tools/check_boundaries.py` 登記。
 
+## Pi extension 衝突預防（硬規則，v0.24.5）
+
+Pi 的工具/事件/command 是全域共用表，Meowse 不是唯一 extension
+（使用者可能同時裝 pi-hermes-memory 等）。精簡版規則，全文與
+規則↔檢查對照見 [`AGENTS.md`](AGENTS.md)「Pi extension 衝突預防
+規則」專節：
+
+- 工具名永遠 `meowse_` 前綴；不撞 provider 保留名（清單單一來源
+  `src/v162.rs::RESERVED_TOOL_NAMES`）與常見 extension 裸名
+  （Hermes 六名等，裸名保留給別人）；新工具先查清單再命名。
+- extension 檔名 `meowse-*.ts` 並登記 `EXTENSIONS`；不覆蓋、
+  不 monkey-patch 其他 extension；env/全域狀態/暫存檔一律
+  meowse 命名空間。
+- `pi.on` handler 只攔自己的範圍、不吞其他 extension 的事件；
+  新增事件先登記 `ALLOWED_PI_EVENTS`。全域註冊
+  （command/flag/provider/status/widget/entry）名稱一律含
+  `meowse` 字面量；快捷鍵描述標明 meowse。
+- system prompt 注入段落加 meowse 標記開頭/結尾；兩套記憶
+  （Meowse vs Hermes）明示不要混用。
+- 改工具名/extension 後，升級重跑 `meowse install-extension`
+  並重開 Pi session。
+- 自動檢查：`cargo test --test v245_extension_conflict_rules`
+  （fast 閘門已含，doctor 共用同一掃描）。
+
 ## 密鑰硬規則
 
 **測試、fixture、範例、文件不得含任何 credentials，連假的也不行**
@@ -116,6 +140,7 @@ cargo test --test secret_scan   # 必須零命中
 | store 資料形狀 | `cargo test --test v23_invariants` |
 | 結構複雜度 | `python3 tools/complexity.py`（目標 ≤ 23.42） |
 | 任何文字檔 | `cargo test --test secret_scan` |
+| extensions／工具名／全域註冊 | `cargo test --test v245_extension_conflict_rules` |
 
 CI gate 在 `.github/workflows/verify.yml`（fmt/clippy/test/密鑰/
 邊界＋python 檢查）；workflow 檔需 repo 擁有者手動貼上才生效。
