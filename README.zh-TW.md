@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.24.7
+# Meowse（喵斯）v0.24.8
 
 > 本檔是詳細文件（逐版紀錄／功能對照／架構）。GitHub 首頁與快速上手見 [README.md](README.md)，使用者版更新重點見 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -15,12 +15,21 @@ Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) �
 
 ## 同事試用包
 
-- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.7（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
+- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.8（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
 - [docs/pilot-tasks.zh-TW.md](docs/pilot-tasks.zh-TW.md) — 15 分鐘任務卡（含催進度與連線互加）
 - [docs/pilot-feedback.zh-TW.md](docs/pilot-feedback.zh-TW.md) — 試用回饋表（含 A/B 對照量測）
 - [docs/pilot-host-guide.zh-TW.md](docs/pilot-host-guide.zh-TW.md) — 主持人手冊（發放前檢查、招募、兩週 A/B 陪跑、彙整）
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)；分享與範本見 [docs/sharing-templates.zh-TW.md](docs/sharing-templates.zh-TW.md)。
+
+## v0.24.8 Library HTML/Markdown 預覽（沙箱渲染＋相對資源＋Mermaid）
+
+- **根因**：Library 只把 `workspace/spaces/` 的 HTML 當 Space 渲染，其餘 HTML（含 wiki 匯出檔）落入純文字預覽顯示原始碼；「開啟」連結為單檔 `/api/spaces/file?path=...&ftoken=...`，相對圖片解析成不存在的 `/api/spaces/images/...` 且無授權，故圖片全破。
+- **HTML 沙箱預覽**：非 Space HTML 改 `sandbox=""` iframe（不執行 script、opaque origin 拿不到 API/token/localStorage）；新分頁走目錄範圍受限連結 `/api/spaces/preview/<ftoken>/<rel>`（5 分鐘、主 token 不進 URL），相對圖片/CSS/JS/字型/影音以頁面目錄解析；CSP `sandbox allow-scripts`＋資源收緊（`connect-src 'none'`、object/frame/base/form 全擋）。受限連結只放行入口目錄子樹內的靜態資源副檔名，同目錄其他 HTML/MD/文字檔與穿越一律拒絕；Space HTML 維持既有 allow-scripts＋bridge。
+- **外部圖片 click-to-load**：HTML 的 http(s) `src`/`poster` 改標點擊才載入、外部 srcset 停用、meta refresh 移除；Markdown 外部圖片同規則、相對圖片同目錄機制、raw HTML escape、`javascript:` 連結擋下。原始碼切換與編輯儲存路徑不變。
+- **Markdown＋Mermaid**：`.md`/`.markdown` 渲染預覽（標題/清單/表格/程式碼/連結/圖片）；mermaid 官方函式庫約 2.5MB 且硬規則不新增外部依賴、內網無 CDN，改自製精簡子集渲染器（flowchart/graph、sequenceDiagram、stateDiagram 基本形；其他圖型誠實降級原始碼），`assets/js/15-library-preview.js` 約 13.8KB 以 `/assets/library-preview.js` 懶載入、不進主頁面首載（INDEX gzip 約 +0.9KB）。標籤 escape、click 指令忽略（strict 方向）。新分頁開啟 MD 回渲染殼、`?raw=1` 看原文。詳見 [docs/library-html-preview.zh-TW.md](docs/library-html-preview.zh-TW.md)。
+- **檢查**：`tests/v248_library_preview.rs` 納入 fast 閘門（真 App 相對資源/穿越/CSP/外部改寫、node 真跑 renderer、前端接線守衛）。真瀏覽器目視與 Windows 真機待驗。
+- **升級注意**：重跑 `meowse install-extension` 並重開 Pi session（extension 版本同步為 0.24.8，行為不變）。
 
 ## v0.24.7 長對話捲動最佳化（回到底部＋串流跟隨）
 

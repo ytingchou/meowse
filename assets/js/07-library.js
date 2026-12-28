@@ -18,7 +18,7 @@ async function loadLibrary(){
   if(adv("databases"))get("/api/databases").then(d=>{state.libDbCount=(d.databases||[]).length;renderLibSide()}).catch(()=>{});
   get("/api/trash").then(x=>{state.libTrashCount=x.length;renderLibSide()}).catch(()=>{});
 }
-const LIB_DOC_KINDS=["md","txt","pdf","doc","docx","xls","xlsx","csv","ppt","pptx","json"];
+const LIB_DOC_KINDS=["md","markdown","txt","pdf","doc","docx","xls","xlsx","csv","ppt","pptx","json"];
 const LIB_IMG_KINDS=["png","jpg","jpeg","gif","svg","webp"];
 const LIB_VID_KINDS=["mp4","mov","webm"];
 function libSections(){
@@ -280,7 +280,7 @@ async function showVersions(path){
    主要操作一排可見、主預覽最大化、右側資訊欄（大小/時間/路徑複製/版本）。
    預覽依類型分流；二進位格式誠實顯示無法內嵌預覽，不再當文字硬讀。 */
 const LIB_AUDIO_KINDS=["mp3","m4a","wav","ogg"];
-const LIB_TEXT_KINDS=["md","txt","json","log","csv","js","ts","css","xml","yml","yaml","toml","ini","sh","py","rs","html","htm"];
+const LIB_TEXT_KINDS=["md","markdown","txt","json","log","csv","js","ts","css","xml","yml","yaml","toml","ini","sh","py","rs","html","htm"];
 function libNaturalSection(f){
   if(f.system)return "system";
   if(f.path.startsWith("workspace/spaces/"))return "spaces";
@@ -413,7 +413,7 @@ function bindLibDetailActions(path,f,reload){
       toast("已移入回收桶");state.libDetail=null;await reload()}});
 }
 /*P5*/
-async function libPreviewText(ctx,box){
+async function libPreviewText(ctx,box,sourceOnly){
   const {path,f,seq,reload}=ctx;
     const r=await fetchRaw(spaceUrl(path));
     if(!r.ok)throw new Error("讀取失敗（HTTP "+r.status+"）");
@@ -421,11 +421,12 @@ async function libPreviewText(ctx,box){
     if(seq!==state.libDetailSeq)return true;
     const truncated=text.length>60000;
     const shown=truncated?text.slice(0,60000):text;
-    setHtml(box,(f.kind==="md"
-      ?`<div class="md-view body">${md(shown)}</div>`
-      :`<pre class="code-view">${esc(shown)}</pre>`)+
-      `<div class="lib-preview-cap"><span class="grow">${truncated?"內容較長，僅顯示前 60,000 字 · ":""}${fmtBytes(f.size)}</span></div>
+    setHtml(box,`<pre class="code-view">${esc(shown)}</pre>`+
+      `<div class="lib-preview-cap"><span class="grow">${truncated?"內容較長，僅顯示前 60,000 字 · ":""}${fmtBytes(f.size)}</span>
+       ${sourceOnly?'<button class="lib-copy-btn" id="libBackPreview">回到預覽</button>':""}</div>
        <div id="libEditBox"></div>`);
+    const bp=$("#libBackPreview");
+    if(bp)bp.onclick=()=>guard(libDetailPreview(ctx));
     const eb=$("#libActEdit");
     if(eb)eb.onclick=()=>{
       const editBox=$("#libEditBox");if(!editBox)return;
@@ -442,8 +443,16 @@ async function libPreviewText(ctx,box){
     };
   return false;
 }
+function wireLibEditToSource(ctx,box){
+  /* 編輯先切原始碼再開既有編輯器 */
+  const eb=$("#libActEdit");if(!eb)return;
+  eb.onclick=()=>guard((async()=>{
+    await libPreviewText(ctx,box,true);
+    const b2=$("#libActEdit");if(b2)b2.click();
+  })());
+}
 async function libDetailPreview(ctx){
-  const {path,f,seq,isImg,isVid,isAudio,isSpace,isPdf,isCsv,isText,reload}=ctx;
+  const {path,f,seq,isImg,isVid,isAudio,isSpace,isHtml,isMd,isPdf,isCsv,isText,reload}=ctx;
   // 主預覽（依類型分流；失敗誠實顯示原因＋下載）
   const box=$("#libPreviewBox");
   const failHtml=(title,reason)=>`<div class="lib-preview-fail">
@@ -496,6 +505,41 @@ async function libDetailPreview(ctx){
       $("#libSpaceReload").onclick=()=>guard(loadFrame());
       guard(loadFrame());
       guard(loadSpaceInfo(path,seq));
+    }else if(isHtml){
+      /* v0.24.8 HTML 沙箱預覽：不執行 script、相對資源走目錄範圍連結 */
+      setHtml(box,`<iframe id="libHtmlFrame" class="lib-preview-frame" sandbox=""
+        referrerpolicy="no-referrer" title="${esc(f.name)}"></iframe>
+        <div class="lib-preview-cap"><span class="grow">沙箱預覽（不執行 script）· 外部圖片不自動載入</span>
+        <button class="lib-copy-btn" id="libShowSource">原始碼</button>
+        <button class="lib-copy-btn" id="libHtmlReload">重新載入</button></div>
+        <div id="libEditBox"></div>`);
+      const loadFrame=async()=>{
+        const fr=$("#libHtmlFrame");if(!fr)return;
+        try{const r=await post("/api/spaces/open-link",{path});fr.src=r.url}
+        catch(e){setFail("HTML 載入失敗",e.message)}
+      };
+      $("#libHtmlReload").onclick=()=>guard(loadFrame());
+      $("#libShowSource").onclick=()=>guard(libPreviewText(ctx,box,true));
+      wireLibEditToSource(ctx,box);
+      guard(loadFrame());
+    }else if(isMd){
+      /* v0.24.8 Markdown+Mermaid 預覽：renderer 懶載入、相對圖片同目錄解析 */
+      const r=await fetchRaw(spaceUrl(path));
+      if(!r.ok)throw new Error("讀取失敗（HTTP "+r.status+"）");
+      const text=await r.text();
+      if(seq!==state.libDetailSeq)return true;
+      let base="";
+      try{const link=await post("/api/spaces/open-link",{path});
+        base=link.url.slice(0,link.url.lastIndexOf("/")+1)}catch(_){}
+      await loadScript("/assets/library-preview.js");
+      if(seq!==state.libDetailSeq)return true;
+      const truncated=text.length>200000;
+      setHtml(box,`<div class="md-view body">${libMdHtml(truncated?text.slice(0,200000):text,base)}</div>
+        <div class="lib-preview-cap"><span class="grow">${truncated?"內容較長，僅顯示前 200,000 字 · ":""}${fmtBytes(f.size)}</span>
+        <button class="lib-copy-btn" id="libShowSource">原始碼</button></div>
+        <div id="libEditBox"></div>`);
+      $("#libShowSource").onclick=()=>guard(libPreviewText(ctx,box,true));
+      wireLibEditToSource(ctx,box);
     }else if(isPdf){
       setHtml(box,`<iframe class="lib-preview-frame" src="${spaceUrl(path)}" title="${esc(f.name)}"></iframe>
         <div class="lib-preview-cap"><span class="grow">PDF · ${fmtBytes(f.size)}</span></div>`);
@@ -540,9 +584,11 @@ async function renderLibDetail(){
   const isVid=LIB_VID_KINDS.includes(f.kind)&&!isAudio;
   const isPdf=f.kind==="pdf";
   const isCsv=f.kind==="csv";
-  const isText=LIB_TEXT_KINDS.includes(f.kind)&&!isSpace&&!isCsv;
-  const previewable=isSpace||isImg||isVid||isAudio||isPdf||isCsv||isText;
-  const editable=isText&&!f.system&&(path.startsWith("workspace/spaces/")||path.startsWith("workspace/library/"));
+  const isHtml=!isSpace&&["html","htm"].includes(f.kind);
+  const isMd=["md","markdown"].includes(f.kind);
+  const isText=LIB_TEXT_KINDS.includes(f.kind)&&!isSpace&&!isCsv&&!isHtml&&!isMd;
+  const previewable=isSpace||isHtml||isMd||isImg||isVid||isAudio||isPdf||isCsv||isText;
+  const editable=(isText||isHtml||isMd)&&!f.system&&(path.startsWith("workspace/spaces/")||path.startsWith("workspace/library/"));
   const canRename=!f.system&&(path.startsWith("workspace/library/")||path.startsWith("workspace/spaces/"));
   const canDelete=!f.system;
   const act=(id,ic,label,cls)=>`<button class="btn ${cls||""}" id="${id}">${icon(ic,15)}${label}</button>`;
@@ -579,7 +625,7 @@ async function renderLibDetail(){
   wireLibDetailHead();wireLibCopy();
   const reload=async()=>{state.spaces=await get("/api/spaces");await renderLibrary()};
   bindLibDetailActions(path,f,reload);
-  if(await libDetailPreview({path,f,seq,isImg,isVid,isAudio,isSpace,isPdf,isCsv,isText,reload}))return;
+  if(await libDetailPreview({path,f,seq,isImg,isVid,isAudio,isSpace,isHtml,isMd,isPdf,isCsv,isText,reload}))return;
   // 版本歷史（可還原；還原前確認）
   guard((async()=>{
     const versions=await get("/api/spaces/versions?path="+encodeURIComponent(path));

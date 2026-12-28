@@ -133,6 +133,7 @@
 .lib-preview-fail .row{justify-content:center;margin-top:16px}
 .lib-preview pre.code-view{margin:0;padding:20px 24px;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.65;max-height:min(72dvh,900px);overflow:auto}
 .lib-preview .md-view{padding:8px 28px 24px;max-height:min(72dvh,900px);overflow:auto}
+.lib-mermaid-wrap{overflow:auto;padding:8px 0}.lib-mermaid{max-width:100%;height:auto;color:var(--text)}
 .lib-preview .table-scroll{overflow:auto;max-height:min(72dvh,900px)}
 .lib-info{display:flex;flex-direction:column;gap:14px;min-width:0}
 .lib-info-card{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:16px 18px}

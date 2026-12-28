@@ -48,6 +48,12 @@ const finePointer=()=>!!(window.matchMedia&&
 const fxObserveResize=(el,fn)=>{
   if(!window.ResizeObserver)return null;
   const ro=new ResizeObserver(fn);ro.observe(el);return ro};
+/* v0.24.8 懶載入本機 asset（如 Library MD/Mermaid 渲染器）：同 src 只載一次 */
+const fxLoadedScripts={};
+const loadScript=src=>fxLoadedScripts[src]||(fxLoadedScripts[src]=new Promise((res,rej)=>{
+  const el=document.createElement("script");el.src=src;
+  el.onload=()=>res();el.onerror=()=>rej(new Error("載入失敗："+src));
+  document.head.appendChild(el)}));
 /*fx-gate-end*/
 let token=new URLSearchParams(location.search).get("token")||"";
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));

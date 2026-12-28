@@ -19,8 +19,9 @@ impl App {
             .unwrap_or_default();
         if presented.is_empty() {
             // 受限開啟連結不帶主 token，ftoken 檢查在下方仍須執行
-            if !(req.method == "GET" && req.path == "/api/spaces/file"
-                && req.query.contains_key("ftoken")) {
+            if !(req.method == "GET" && ((req.path == "/api/spaces/file"
+                && req.query.contains_key("ftoken"))
+                || req.path.starts_with("/api/spaces/preview/"))) {
                 return false;
             }
         }
@@ -38,15 +39,21 @@ impl App {
                 return true;
             }
         }
-        // v0.20.1 Space 受限開啟連結：只准該檔 GET（ftoken 參數）
+        // v0.20.1 受限開啟連結：單檔只准該檔（ftoken 參數）
         if req.method == "GET" && req.path == "/api/spaces/file" {
             if let Some(ft) = req.query.get("ftoken") {
                 let want = req.query.get("path").cloned().unwrap_or_default();
-                let now = util::now_ms();
-                let mut map = self.file_tokens.lock_recover();
-                map.retain(|_, (_, exp)| *exp > now);
-                if let Some((path, _)) = map.get(ft) {
-                    if *path == want {
+                if self.file_token_entry(ft).as_deref() == Some(want.as_str()) {
+                    return true;
+                }
+            }
+        }
+        // v0.24.8 HTML/MD preview：目錄範圍受限連結（相對資源同目錄子樹，
+        // 入口檔或資源副檔名才放行；穿越/越界在 preview_scope_ok 擋下）
+        if req.method == "GET" {
+            if let Some(rest) = req.path.strip_prefix("/api/spaces/preview/") {
+                if let Some((ft, rel)) = rest.split_once('/') {
+                    if self.preview_scope_ok(ft, rel) {
                         return true;
                     }
                 }

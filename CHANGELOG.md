@@ -2,7 +2,14 @@
 
 給使用者看的版本重點：這一版多了什麼、修好了什麼、升級要注意什麼。技術細節與逐版完整紀錄見 [README.zh-TW.md](README.zh-TW.md)。
 
-目前最新版：**v0.24.7**。
+目前最新版：**v0.24.8**。
+
+## v0.24.8 — Library HTML/Markdown 預覽：沙箱渲染、相對圖片、Mermaid
+
+- 修復：從公司內部 wiki 產生的 HTML 放進 Library 後，預覽只看到一堆 HTML 原始碼；用「開啟」在新分頁看，相對路徑圖片（`images/x.png` 等）又全部看不到。根因是 Library 只把 `workspace/spaces/` 的 HTML 當可渲染 Space、其餘 HTML 當純文字顯示，且開啟連結是單檔路徑、相對資源解析不到同目錄檔案。
+- Library 內 HTML 改沙箱 iframe 渲染（不執行 script、拿不到 Meowse API/token）；新分頁開啟走目錄範圍受限連結，相對圖片/CSS/JS 正確載入，CSP sandbox 隔離、不能 fetch API/外網；外部圖片改點擊才載入，不預設連外。原始碼切換與編輯保留。
+- Markdown（`.md`/`.markdown`）渲染預覽：標題/清單/表格/程式碼/連結/相對圖片，外部圖片點擊才載入、raw HTML 不渲染防 XSS；` ```mermaid ` 區塊離線渲染成圖（flowchart/sequence/state 基本形，精簡自製渲染器懶載入、不連 CDN、不拖慢首載；不支援圖型誠實顯示原始碼）。詳見 docs/library-html-preview.zh-TW.md。
+- 升級注意：重跑 `meowse install-extension` 並重開 Pi session（extension 版本同步為 0.24.8，行為不變）。wiki 匯出 HTML 實際版面與 Windows 真機待實機目視驗證。
 
 ## v0.24.7 — 長對話捲動最佳化：回到底部按鈕＋串流自動跟隨
 

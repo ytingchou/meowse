@@ -128,8 +128,9 @@ pub struct App {
     subs: Mutex<Vec<(String, SyncSender<String>, bool, std::sync::Arc<std::sync::atomic::AtomicBool>)>>,
     /// v0.20.1 agent 範圍受限短期 token：token -> 到期 ms（只准 agent/tools 等端點）
     agent_tokens: Mutex<HashMap<String, i64>>,
-    /// v0.20.1 Space 受限開啟連結：token -> (path, 到期 ms)
-    file_tokens: Mutex<HashMap<String, (String, i64)>>,
+    /// v0.20.1 受限開啟連結：token -> (目錄範圍, 入口檔, 到期 ms)；
+    /// v0.24.8 HTML/MD 目錄範圍供相對資源，單檔連結範圍為空字串
+    file_tokens: Mutex<HashMap<String, (String, String, i64)>>,
     /// v0.20.1 Network hello 限流：peer IP -> (次數, 視窗起點)
     hello_attempts: Mutex<HashMap<String, (u32, i64)>>,
     help_waiters: HelpWaiters,

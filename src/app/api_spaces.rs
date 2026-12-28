@@ -37,12 +37,25 @@ impl App {
                     match crate::v11::random_hex(24) {
                         Ok(ft) => {
                             let exp = util::now_ms() + 5 * 60 * 1000;
+                            // v0.24.8 HTML/MD：目錄範圍連結，頁面 URL 本身帶
+                            // 目錄路徑，相對圖片/CSS/JS 自然解析到同目錄資源；
+                            // 其餘檔案維持單檔連結（範圍空字串）
+                            let ext = rel.rsplit('.').next().unwrap_or("").to_lowercase();
+                            let dir_scoped = matches!(ext.as_str(), "html" | "htm" | "md" | "markdown");
+                            let scope = if dir_scoped {
+                                rel.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default()
+                            } else { String::new() };
                             let mut map = self.file_tokens.lock_recover();
-                            map.retain(|_, (_, e)| *e > util::now_ms());
-                            map.insert(ft.clone(), (rel.clone(), exp));
-                            ok(json!({"ok": true, "expiresAt": exp,
-                                "url": format!("/api/spaces/file?path={}&ftoken={}",
-                                    crate::http::url_encode(&rel), ft)}))
+                            map.retain(|_, (_, _, e)| *e > util::now_ms());
+                            map.insert(ft.clone(), (scope, rel.clone(), exp));
+                            let url = if dir_scoped {
+                                format!("/api/spaces/preview/{}/{}", ft,
+                                    crate::http::url_encode(&rel))
+                            } else {
+                                format!("/api/spaces/file?path={}&ftoken={}",
+                                    crate::http::url_encode(&rel), ft)
+                            };
+                            ok(json!({"ok": true, "expiresAt": exp, "url": url}))
                         }
                         Err(e) => err(&e),
                     }
@@ -54,6 +67,10 @@ impl App {
 
     /// Phase5：api_spaces_1 分組 2/3（arm 逐字搬移，順序不變）
     fn api_spaces_1_b(self: &Arc<Self>, ctx: &ApiCtx) -> Option<Response> {
+        if ctx.req.method == "GET" && ctx.seg.len() >= 5
+            && ctx.seg[..3] == ["api", "spaces", "preview"] {
+            return Some(self.api_spaces_preview(ctx));
+        }
         match (ctx.req.method.as_str(), ctx.seg) {
             ("GET", ["api", "spaces", "file"]) => self.api_spaces_1_b_arm1(ctx),
             _ => None,
@@ -81,6 +98,15 @@ impl App {
                             "svg" => "image/svg+xml",
                             "webp" => "image/webp",
                             "pdf" => "application/pdf",
+                            "css" => "text/css; charset=utf-8",
+                            "js" | "mjs" => "text/javascript; charset=utf-8",
+                            "avif" => "image/avif",
+                            "ico" => "image/x-icon",
+                            "bmp" => "image/bmp",
+                            "woff" => "font/woff",
+                            "woff2" => "font/woff2",
+                            "ttf" => "font/ttf",
+                            "otf" => "font/otf",
                             // v0.17.1：影片正確 MIME；webm 語音訊息（library/voice）
                             // 仍是 audio，其餘 webm 視為影片（原全標 audio 無法播）
                             "mp4" => "video/mp4",
@@ -482,6 +508,279 @@ impl App {
         } else {
             match util::atomic_write(&p,body["content"].as_str().unwrap_or("").as_bytes()){
                 Ok(())=>ok(json!({"ok":true})), Err(e)=>err(&e.to_string()) }
+        }
+    }
+}
+/// v0.24.8 preview 資源副檔名白名單：目錄範圍連結只放行入口檔與
+/// 靜態資源，同目錄其他 HTML/MD/文字檔不因相對資源需求而外洩。
+const PREVIEW_RESOURCE_EXTS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "svg", "webp", "avif", "ico", "bmp", "css", "js", "mjs", "json",
+    "woff", "woff2", "ttf", "otf", "mp4", "webm", "mov", "mp3", "m4a", "ogg", "wav", "pdf",
+];
+/// Library（非 Space）HTML 的 CSP：sandbox 取得 opaque origin（腳本
+/// 拿不到 Meowse API/token/localStorage），資源只准同目錄相對路徑
+/// 與 data/blob；外部圖片經改寫 click-to-load 後才以 https 載入。
+const LIB_HTML_CSP: &str = "sandbox allow-scripts; default-src 'none'; \
+    script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
+    img-src 'self' data: blob: https: http:; media-src 'self' data: blob:; \
+    font-src 'self' data:; connect-src 'none'; frame-src 'none'; \
+    object-src 'none'; base-uri 'none'; form-action 'none'";
+const LIB_MD_CSP: &str = "sandbox allow-scripts; default-src 'none'; \
+    script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; \
+    img-src 'self' data: blob: https: http:; connect-src 'self'; \
+    object-src 'none'; base-uri 'none'; form-action 'none'";
+
+fn preview_normalize(rel: &str) -> Option<String> {
+    let rel = rel.replace('\\', "/");
+    if rel.is_empty() || rel.contains('\0') || rel.starts_with('/') {
+        return None;
+    }
+    let bytes = rel.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in rel.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(part),
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("/"))
+    }
+}
+
+fn preview_mime(ext: &str, rel: &str) -> &'static str {
+    match ext {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "md" | "markdown" | "txt" | "csv" | "log" => "text/plain; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "bmp" => "image/bmp",
+        "pdf" => "application/pdf",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" if rel.contains("/voice/") => "audio/webm",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "ogg" => "audio/ogg",
+        "wav" => "audio/wav",
+        _ => "application/octet-stream",
+    }
+}
+
+/// 外部資源改寫：src/poster 的 http(s) 絕對 URL 改標 data-meowse-ext
+/// （不自動載入、點擊才載），srcset 外部候選整組停用，meta refresh 移除。
+fn lib_html_external_guard(html: &str) -> String {
+    let mut out = html.to_string();
+    for attr in ["src", "poster"] {
+        for q in ['"', '\''] {
+            for scheme in ["https://", "http://", "//"] {
+                out = out.replace(
+                    &format!("{attr}={q}{scheme}"),
+                    &format!("data-meowse-ext={q}{scheme}"),
+                );
+            }
+        }
+    }
+    out = out
+        .replace("srcset=\"http", "data-meowse-srcset=\"http")
+        .replace("srcset='http", "data-meowse-srcset='http");
+    // meta refresh 可把新分頁導去外部站，移除整段標籤
+    let mut scan = 0usize;
+    loop {
+        let lower = out.to_lowercase();
+        let Some(rel_start) = lower[scan..].find("<meta") else {
+            break;
+        };
+        let start = scan + rel_start;
+        let Some(end_rel) = lower[start..].find('>') else {
+            break;
+        };
+        if lower[start..start + end_rel].contains("refresh") {
+            out.replace_range(start..start + end_rel + 1, "");
+        } else {
+            scan = start + end_rel + 1;
+        }
+    }
+    if out.contains("data-meowse-ext") {
+        let script = "<script>document.querySelectorAll('[data-meowse-ext]')"
+            .to_string()
+            + ".forEach(function(el){el.title='點擊載入外部資源';"
+            + "el.style.cursor='pointer';el.style.outline='1px dashed #999';"
+            + "el.addEventListener('click',function(){el.src=el.dataset.meowseExt;"
+            + "el.removeAttribute('data-meowse-ext');el.style.outline='';},{once:true})});</script>";
+        if let Some(pos) = out.to_lowercase().rfind("</body>") {
+            out.insert_str(pos, &script);
+        } else {
+            out.push_str(&script);
+        }
+    }
+    out
+}
+
+fn lib_md_shell(title: &str) -> String {
+    let title = title
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    format!(
+        "<!DOCTYPE html><html lang=\"zh-Hant\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <title>{title}</title><style>body{{font-family:system-ui,sans-serif;\
+         max-width:860px;margin:24px auto;padding:0 20px;line-height:1.65}}\
+         img{{max-width:100%}}pre{{overflow:auto;background:#8882;padding:12px;border-radius:8px}}\
+         table{{border-collapse:collapse}}th,td{{border:1px solid #8886;padding:6px 10px}}\
+         .lib-mermaid{{max-width:100%;height:auto}}</style></head><body>\
+         <div id=\"doc\">載入中…</div>\
+         <script src=\"/assets/library-preview.js\"></script>\
+         <script>function loadExternalImage(b){{var i=document.createElement('img');\
+         i.alt=b.textContent;i.src=b.dataset.extimg;i.style.maxWidth='100%';b.replaceWith(i)}}\
+         fetch(location.pathname+'?raw=1').then(function(r){{return r.text()}})\
+         .then(function(t){{var base=location.pathname.slice(0,location.pathname.lastIndexOf('/')+1);\
+         document.getElementById('doc').innerHTML=libMdHtml(t,base)}})\
+         .catch(function(e){{document.getElementById('doc').textContent='載入失敗：'+e}});</script>\
+         </body></html>"
+    )
+}
+
+impl App {
+    /// 受限連結入口檔（單檔連結驗證用）；過期即清。
+    pub(super) fn file_token_entry(&self, ft: &str) -> Option<String> {
+        let now = util::now_ms();
+        let mut map = self.file_tokens.lock_recover();
+        map.retain(|_, (_, _, exp)| *exp > now);
+        map.get(ft).map(|(_, entry, _)| entry.clone())
+    }
+
+    /// v0.24.8 preview 目錄範圍驗證：正規化後須在入口檔所在目錄子樹內，
+    /// 且為入口檔本身或資源副檔名；穿越（../、編碼、反斜線）一律擋。
+    pub(super) fn preview_scope_ok(&self, ft: &str, rel: &str) -> bool {
+        let Some(norm) = preview_normalize(rel) else {
+            return false;
+        };
+        let now = util::now_ms();
+        let mut map = self.file_tokens.lock_recover();
+        map.retain(|_, (_, _, exp)| *exp > now);
+        let Some((scope, entry, _)) = map.get(ft) else {
+            return false;
+        };
+        if scope.is_empty() {
+            return false;
+        }
+        if norm != *entry && !norm.starts_with(&format!("{scope}/")) {
+            return false;
+        }
+        if norm == *entry {
+            return true;
+        }
+        let ext = norm.rsplit('.').next().unwrap_or("").to_lowercase();
+        PREVIEW_RESOURCE_EXTS.contains(&ext.as_str())
+    }
+
+    /// GET /api/spaces/preview/<ftoken>/<rel...>：相對資源與入口同目錄供應。
+    fn api_spaces_preview(self: &Arc<Self>, ctx: &ApiCtx) -> Response {
+        let ft = ctx.seg[3];
+        let rel = ctx.seg[4..].join("/");
+        if !self.preview_scope_ok(ft, &rel) {
+            return api_err("檔案不存在或路徑不合法");
+        }
+        let Some(norm) = preview_normalize(&rel) else {
+            return api_err("檔案不存在或路徑不合法");
+        };
+        if let Err(e) = self.space_gate(&norm, false) {
+            return api_err(&e);
+        }
+        let store = self.store.lock_recover();
+        let Some(p) = store
+            .safe_path_in(&norm, &["workspace/"])
+            .filter(|p| p.is_file())
+        else {
+            return api_err("檔案不存在或路徑不合法");
+        };
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let raw = ctx.req.query.get("raw").map(|v| v == "1").unwrap_or(false);
+        let mut headers = vec![
+            ("Accept-Ranges".to_string(), "bytes".to_string()),
+            ("X-Content-Type-Options".to_string(), "nosniff".to_string()),
+            ("Referrer-Policy".to_string(), "no-referrer".to_string()),
+        ];
+        // Markdown 入口：新分頁渲染殼（raw=1 回原文供殼與原始碼檢視）
+        if matches!(ext.as_str(), "md" | "markdown") && !raw {
+            headers.push(("Content-Security-Policy".into(), LIB_MD_CSP.into()));
+            let title = p
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            return Response::Bytes {
+                status: 200,
+                content_type: "text/html; charset=utf-8".into(),
+                body: lib_md_shell(&title).into_bytes(),
+                extra_headers: headers,
+            };
+        }
+        let mut data = effects::read_bytes(&p).unwrap_or_default();
+        if matches!(ext.as_str(), "html" | "htm") {
+            if norm.starts_with("workspace/spaces/") {
+                // Space 是使用者自建 app：維持既有 sandbox allow-scripts，
+                // 相對資源改走 preview 路徑後自然可載入
+                headers.push((
+                    "Content-Security-Policy".into(),
+                    "sandbox allow-scripts".into(),
+                ));
+            } else {
+                headers.push(("Content-Security-Policy".into(), LIB_HTML_CSP.into()));
+                let text = String::from_utf8_lossy(&data).to_string();
+                data = lib_html_external_guard(&text).into_bytes();
+            }
+        } else if matches!(ext.as_str(), "svg" | "md" | "markdown") {
+            headers.push(("Content-Security-Policy".into(), "sandbox".into()));
+        }
+        if let Some((start, end)) = ctx
+            .req
+            .header("range")
+            .and_then(|range| crate::http::parse_range(range, data.len() as u64))
+        {
+            headers.push((
+                "Content-Range".into(),
+                format!("bytes {}-{}/{}", start, end, data.len()),
+            ));
+            return Response::Bytes {
+                status: 206,
+                content_type: preview_mime(&ext, &norm).into(),
+                body: data[start as usize..=end as usize].to_vec(),
+                extra_headers: headers,
+            };
+        }
+        Response::Bytes {
+            status: 200,
+            content_type: preview_mime(&ext, &norm).into(),
+            body: data,
+            extra_headers: headers,
         }
     }
 }

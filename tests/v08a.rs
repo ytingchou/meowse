@@ -30,10 +30,12 @@ fn assets_text() -> String {
                     if p.file_name().map(|n| n != "space-templates").unwrap_or(true) {
                         walk(&p, out);
                     }
-                } else if matches!(
+                } else if p.file_name().map(|n| n != "15-library-preview.js").unwrap_or(true)
+                    && matches!(
                     p.extension().and_then(|e| e.to_str()),
                     Some("html" | "css" | "js")
                 ) {
+                    // v0.24.8 15-library-preview.js 為懶載入 asset，不進主 UI 首載，不計入
                     out.push(p);
                 }
             }

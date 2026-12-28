@@ -55,6 +55,20 @@ fn handle_public_shell(&self, req: &Request) -> Option<Response> {
                     extra_headers: vec![],
                 });
             }
+            // v0.24.8 Library MD/Mermaid 渲染器懶載入 asset（無資料、
+            // 不進 INDEX_HTML 首載；預覽 Markdown 時才載入）
+            ("GET", "/assets/library-preview.js") => {
+                return Some(Response::Bytes {
+                    status: 200,
+                    content_type: "text/javascript; charset=utf-8".into(),
+                    body: include_str!("../../assets/js/15-library-preview.js")
+                        .as_bytes().to_vec(),
+                    extra_headers: vec![(
+                        "Cache-Control".into(),
+                        "public, max-age=3600".into(),
+                    )],
+                });
+            }
             ("GET", "/sw.js") => {
                 return Some(Response::Bytes {
                     status: 200,
