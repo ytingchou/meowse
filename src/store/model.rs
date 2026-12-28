@@ -62,6 +62,10 @@ pub struct Config {
     /// workflowEditor / notifyChannels / manualModelMode / databases。
     /// 只影響介面顯示，資料與 API 不刪；開回即恢復入口。
     pub advanced_features: std::collections::BTreeMap<String, bool>,
+    /// v0.24.7 長對話捲動：送出/串流自動跟隨最新訊息（預設開；
+    /// 舊 data.json 缺欄位時由 Default 補 true）。關閉後不自動捲，
+    /// 「回到最新」按鈕與新訊息提示仍在。
+    pub auto_scroll_follow: bool,
 }
 
 
@@ -111,6 +115,7 @@ impl Default for Config {
             network_endpoint: String::new(),
             tab_order: vec!["chat".into(),"today".into(),"goals".into(),"library".into(),"feed".into(),"ideas".into()],
             advanced_features: std::collections::BTreeMap::new(),
+            auto_scroll_follow: true,
         }
     }
 }

@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.24.6
+# Meowse（喵斯）v0.24.7
 
 > 本檔是詳細文件（逐版紀錄／功能對照／架構）。GitHub 首頁與快速上手見 [README.md](README.md)，使用者版更新重點見 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -15,12 +15,22 @@ Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) �
 
 ## 同事試用包
 
-- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.6（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
+- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.7（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
 - [docs/pilot-tasks.zh-TW.md](docs/pilot-tasks.zh-TW.md) — 15 分鐘任務卡（含催進度與連線互加）
 - [docs/pilot-feedback.zh-TW.md](docs/pilot-feedback.zh-TW.md) — 試用回饋表（含 A/B 對照量測）
 - [docs/pilot-host-guide.zh-TW.md](docs/pilot-host-guide.zh-TW.md) — 主持人手冊（發放前檢查、招募、兩週 A/B 陪跑、彙整）
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)；分享與範本見 [docs/sharing-templates.zh-TW.md](docs/sharing-templates.zh-TW.md)。
+
+## v0.24.7 長對話捲動最佳化（回到底部＋串流跟隨）
+
+- **回到底部浮動按鈕**：上捲離開底部超過門檻（240px）時，訊息區下方置中出現「↓ 回到最新」（absolute 浮動在捲動區外、不擋 composer、手機可用）；近距離（≤1.5 個畫面高）平滑捲、遠距離直接跳，`prefers-reduced-motion` 時直接跳；回到底部後消失。
+- **送出／串流自動跟隨**：送出即恢復跟隨並捲到最新，串流輸出跟著捲（串流繪製已 rAF 節流，跟隨同步捲到底不抖動）；新訊息／核准卡／錯誤卡同樣分流。
+- **上捲暫停、不搶捲動**：滾輪上捲、觸控下拉、PageUp／Home／↑、拖捲軸都立即暫停跟隨，串流繼續但畫面停住；按鈕提示「↓ 新回覆」或「↓ N 則新訊息」，點了跳最新並恢復跟隨；自己捲回底部附近（80px 內、向下）自動恢復。程式化捲動（跟隨／還原／載入更早）有守衛不誤判為使用者上捲，平滑跳底途中接管會停在原地。
+- **開關**：設定＞一般＞外觀「自動跟隨最新訊息」（`config.autoScrollFollow`，預設開、舊資料缺欄位補開、設定同步包 appearance 段一併帶）；關閉後送出／串流不自動捲，按鈕與新訊息提示仍在、手動跳仍可用。
+- **連續性不退化**：切換對話還原上次位置或貼底（捲動位置新增落 localStorage，重新整理也還原），未讀分隔線不變；視窗／輸入框高度變化與圖片載入增高時跟隨中保持貼底。
+- **檢查**：`tests/v247_scroll_follow.rs` 納入 fast 閘門——純邏輯狀態機 `makeScrollFollow` 自 `assets/js/04-chat.js` 抽出用 node 真跑 9 情境（上捲出現按鈕／送出跟隨／串流跟隨／上捲暫停／回底部恢復／新訊息計數／開關關閉／切換還原／停止清提示），DOM 接線原始碼守衛，設定開關真 App API 驗證預設與持久化。真瀏覽器手感（手機觸控／Windows）待實機目視驗證。詳見 [docs/scroll-follow.zh-TW.md](docs/scroll-follow.zh-TW.md)。
+- **升級注意**：重跑 `meowse install-extension` 並重開 Pi session（extension 版本同步為 0.24.7，行為不變）。
 
 ## v0.24.6 Windows 命令列太長修復（cmd 8191 上限）
 

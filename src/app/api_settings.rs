@@ -29,6 +29,7 @@ impl App {
                     "notifications": cfg.notifications, "tabOrder": cfg.tab_order,
                     "permissionNotifications": cfg.permission_notifications, "localApproval": cfg.local_approval,
                     "notifyCategories": cfg.notify_categories, "advancedFeatures": cfg.advanced_features,
+                    "autoScrollFollow": cfg.auto_scroll_follow,
                     "browserPermissions": {"visit": cfg.browser_visit,
                         "download": cfg.browser_download, "upload": cfg.browser_upload,
                         "credentialFill": cfg.browser_credential_fill},
@@ -648,6 +649,7 @@ impl App {
                 if let Some(v) = body["notifications"].as_bool() { cfg.notifications = v; }
                 if let Some(v) = body["permissionNotifications"].as_bool() { cfg.permission_notifications = v; }
                 if let Some(v) = body["localApproval"].as_bool() { cfg.local_approval = v; }
+                if let Some(v) = body["autoScrollFollow"].as_bool() { cfg.auto_scroll_follow = v; }
                 if let Some(obj) = body["notifyCategories"].as_object() {
                     for (k, v) in obj.iter().filter(|(k, _)| {
                         ["approval","schedule","patrol","feed","ideas","update","system"]

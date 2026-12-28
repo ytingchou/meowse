@@ -252,6 +252,7 @@ GET 路徑不得經閘門新增 spawn——閘門只搬移既有呼叫點，不�
 | 任何文字檔 | `cargo test --test secret_scan`（密鑰零命中，連假值都不行） |
 | fx 閘門 / assets/js | `cargo test --test v240_fx_gate` |
 | Pi spawn / 命令列長度 / pipe closed | `cargo test --test v246_cmd_line_limit`（cmd 8191 守門 7000、長 prompt 走檔案、啟動即結束重試一次、pipe closed 白話；fast 閘門已含）。硬規則：長內容（system prompt 等）不得塞命令列參數，超限改 stdin/檔案，命令列只放短參數與路徑 |
+| 長對話捲動跟隨 / 回到底部按鈕 | `cargo test --test v247_scroll_follow`（狀態機 `makeScrollFollow` 抽出 node 真跑 9 情境、DOM 接線守衛、autoScrollFollow 設定持久化；fast 閘門已含）。硬規則：使用者上捲立即暫停跟隨不搶捲動、程式化捲動走 progScrollUntil 守衛不誤判、捲動副作用走 fx 閘門，詳見 docs/scroll-follow.zh-TW.md |
 | extensions / 工具名 / pi.on 事件 / 全域註冊 | `cargo test --test v245_extension_conflict_rules`（衝突預防；fast 閘門已含）+ `cargo test --test v244_tool_namespace` |
 
 CI gate：`.github/workflows/verify.yml`（fmt/clippy/test/secret/boundaries

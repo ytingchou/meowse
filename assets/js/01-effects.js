@@ -36,6 +36,18 @@ const setWinHref=(win,url)=>{win.location.href=url;return url};
 const reloadPage=()=>location.reload();
 const replaceUrl=(...a)=>history.replaceState(...a);
 const pushUrl=(...a)=>history.pushState(...a);
+/* v0.24.7 捲動副作用走閘門：捲到底（平滑/直接）與設定捲動位置 */
+const fxScrollToBottom=(el,smooth)=>{
+  if(smooth&&el.scrollTo)el.scrollTo({top:el.scrollHeight,behavior:"smooth"});
+  else el.scrollTop=el.scrollHeight;};
+const fxScrollTop=(el,top)=>{el.scrollTop=top;return top};
+const reducedMotion=()=>!!(window.matchMedia&&
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+const finePointer=()=>!!(window.matchMedia&&
+  window.matchMedia("(pointer: fine)").matches);
+const fxObserveResize=(el,fn)=>{
+  if(!window.ResizeObserver)return null;
+  const ro=new ResizeObserver(fn);ro.observe(el);return ro};
 /*fx-gate-end*/
 let token=new URLSearchParams(location.search).get("token")||"";
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));

@@ -1,4 +1,4 @@
-async function stopStreaming(){await post(`/api/chats/${state.chatId}/abort`,{});clearStreamBubble();setRunning(false);renderQueue(null);markListRunning(state.chatId,false);guard(loadChats());toast("已停止")}
+async function stopStreaming(){await post(`/api/chats/${state.chatId}/abort`,{});clearStreamBubble();scrollFollowSettled();setRunning(false);renderQueue(null);markListRunning(state.chatId,false);guard(loadChats());toast("已停止")}
 let draftTimer=null;
 function draftKey(){return "meowse-draft-"+state.chatId}
 function scheduleDraftSave(){clearTimeout(draftTimer);draftTimer=later(saveDraftNow,600)}
@@ -189,6 +189,8 @@ async function sendText(text,behaviorOverride){
   try{store.set("meowse-pending-send",
     JSON.stringify({chatId:state.chatId,text,clientMsgId:tmpId,ts:Date.now()}))}catch(e){}
   state.firstUnreadId="";
+  /* v0.24.7 送出即恢復跟隨捲到最新（關閉時不捲、按鈕提示） */
+  scrollFollowSend();
   if(state.chat){state.chat.messages.push({id:tmpId,role:"user",
     text:(behavior==="steer"?"↪ 插話：":behavior==="followUp"?"⏭ 排隊：":"")+text,steps:[],ts:Date.now(),reactions:[],
     replyQuote:body.replyQuote||""});renderMessages()}
@@ -245,7 +247,7 @@ function showInlineError(message){
     else guard(sendText(state.lastSentText))};
   const fx=el.querySelector("[data-fixme]");if(fx)fx.onclick=()=>openFixDialog();
   el.querySelector("[data-dismiss]").onclick=()=>el.remove();
-  maybeScrollBottom();
+  scrollFollowContent("message");
 }
 /* 回到分頁且正在看對話：清未讀 badge */
 fxOn(document,"visibilitychange",()=>{
@@ -288,7 +290,8 @@ async function reconcileRunning(){
     state.streamText=fresh.streamText||"";
     renderMessages(true);renderQueue(fresh.queue);setRunning(state.running);
     if(state.running)paintStream();else clearStreamBubble();
-    if(keepScroll!=null)box.scrollTop=keepScroll;
+    if(keepScroll!=null)progScrollTop(box,keepScroll);
+    scrollFollowPaint();
   }catch(e){/* 離線時保留現況，連上後 onopen 再校正 */}
 }
 function handleEvent(d){
@@ -309,7 +312,7 @@ function handleEvent(d){
          &&!state.chat.messages.some(x=>x.id===d.message.id||(d.message.clientId&&x.clientId===d.message.clientId))){
         state.chat.messages.push(d.message);state.msgShown+=1;
         insertHtml($("#msgWrap"),"beforeend",msgEl(d.message));
-        bindMsgActions();maybeScrollBottom();
+        bindMsgActions();scrollFollowContent("message");
       }
       guard(loadChats());break;
     case "draft":
@@ -326,7 +329,7 @@ function handleEvent(d){
       if(d.message&&state.chat&&!state.chat.messages.some(x=>x.id===d.message.id)){
         state.chat.messages.push(d.message);state.msgShown+=1;
         insertHtml($("#msgWrap"),"beforeend",msgEl(d.message));
-        bindMsgActions();maybeScrollBottom();
+        bindMsgActions();scrollFollowContent("message");
         /* 正在看這個對話：回覆即已讀，不留 badge；分頁隱藏則保留未讀 */
         if(!docHidden()&&state.view==="chat")markChatRead(state.chatId);
       }else if(!d.message){guard(openChat(state.chatId))}

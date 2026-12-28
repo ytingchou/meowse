@@ -1,5 +1,5 @@
 /**
- * Meowse extension version: 0.24.6
+ * Meowse extension version: 0.24.7
  * Namespace: every Pi-facing tool is meowse_* (v0.24.4), avoiding
  * collisions with other Pi extensions in the shared global tool table.
  * meowse-mcp.ts -- Pi extension: company-internal MCP tools via Meowse.

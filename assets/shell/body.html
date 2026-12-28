@@ -27,8 +27,10 @@
         </button>
         <div id="demoBanner"></div>
       </header>
-      <div id="messages" role="log" aria-live="polite" aria-label="對話訊息"><div class="msg-wrap" id="msgWrap"></div>
-        <button id="jumpBottom" type="button">↓ 回到最新</button></div>
+      <div id="messagesWrap">
+        <div id="messages" role="log" aria-live="polite" aria-label="對話訊息"><div class="msg-wrap" id="msgWrap"></div></div>
+        <button id="jumpBottom" type="button" aria-label="回到最新訊息">↓ 回到最新</button>
+      </div>
       <div id="chipBar" aria-label="下一步建議"></div>
       <div id="queueBar"></div>
       <div id="runBar" style="display:none"></div>

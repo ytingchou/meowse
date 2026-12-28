@@ -12,7 +12,8 @@
 | 處理中重新整理頁面 | 同上：重整後開啟對話即補齊串流文字/佇列/running；完成訊息由 `done` 事件或校正補上，不重複（訊息 id 去重） | tests/v22 |
 | 草稿未送切換/重整 | 草稿文字 localStorage + 後端 sidecar 雙存；附件與引用改為**每對話獨立**保存（記憶體 + localStorage，>2MB 附件誠實提示需重新附加），切換不串話 | 前端 `saveChatUi/restoreChatUi` |
 | 多對話並行處理 | 各對話獨立 stream buffer/回合狀態；其他對話完成跳 toast（點了跳回該對話）、清單藍點/未讀徽章即時更新；delta 只畫目前對話，不串話 | 全域 SSE + `done` 非目前對話分支 |
-| 捲動位置/未讀分隔線重進 | 每對話保存 scrollTop/nearBottom，切回還原（貼底則回最新）；後端在標已讀前回傳 `firstUnreadId`，前端畫「以下為未讀」分隔線 | tests/v22 未讀測試 |
+| 捲動位置/未讀分隔線重進 | 每對話保存 scrollTop/nearBottom（記憶體 + localStorage，v0.24.7 起重新整理也還原），切回還原（貼底則回最新）；後端在標已讀前回傳 `firstUnreadId`，前端畫「以下為未讀」分隔線 | tests/v22 未讀測試；tests/v247 還原情境 |
+| 長對話捲動跟隨（v0.24.7） | 上捲離底出現「回到最新」浮動按鈕；送出/串流自動跟隨，上捲立即暫停不搶捲動、未跟隨時新回覆/新訊息計數提示，捲回底部自動恢復；設定可關閉自動跟隨。詳見 docs/scroll-follow.zh-TW.md | tests/v247（狀態機 node 真跑 + 接線守衛 + 設定持久化） |
 | 插話/排隊中切換與重整 | 後端 stream buffer 保存 steering/followUp 內容，詳情 API 回傳 `queue`，切回/重整還原佇列列；SSE `queue` 事件即時更新 | tests/v22 |
 | 離線/斷線重連 | SSE 斷線狀態列顯示「連線中斷，自動重連中…」；`onopen`/`online` 後 `reconcileRunning()` 以後端補齊訊息/串流/佇列/running（保留草稿與捲動）；離線事件即時標示 | 前端邏輯 + 狀態列 |
 | 瀏覽器多分頁同對話 | 草稿同步（`draft` 事件，tabId 排除自己、不在打字時才覆寫）；別分頁送出的使用者訊息即時出現（`user-message` 事件）；完成訊息 id 去重 | 後端 broadcast + 前端分支 |

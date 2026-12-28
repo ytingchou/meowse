@@ -49,6 +49,9 @@ function genMainHtml(g){
       <span class="muted small">${t("languageNote")}</span></span>
       <select id="cfgLang" aria-label="${t("language")}"><option value="zh-TW" ${cfg.language==="zh-TW"?"selected":""}>繁體中文</option>
       <option value="en" ${cfg.language==="en"?"selected":""}>English</option></select></div>
+    <div class="set-row"><span class="grow"><label for="cfgAutoScroll">自動跟隨最新訊息</label><br>
+      <span class="muted small">送出後捲到最新、回覆時跟著捲；往上捲看舊訊息會暫停並提示新回覆。關閉後按「回到最新」自己跳。</span></span>
+      <label class="switch"><input type="checkbox" id="cfgAutoScroll" ${cfg.autoScrollFollow!==false?"checked":""} aria-label="自動跟隨最新訊息"><i></i></label></div>
     ${genUsageHtml(cfg,status,usage)}
 `;
 }
@@ -299,7 +302,7 @@ function genLanHtml(cfg,v11s,lan,voice){
     </details>
 `;
 }
-function bindGenNavAvatar(){
+function bindGenNavAvatar(saveCfg){
   $$("#setBody [data-gennav]").forEach(b=>b.onclick=()=>{
     const el=byId(b.dataset.gennav);
     if(el)el.scrollIntoView({behavior:"smooth",block:"start"})});
@@ -326,6 +329,11 @@ function bindGenNavAvatar(){
   $$("#setBody [data-accent]").forEach(b=>b.onclick=async()=>{
     state.config.accent=b.dataset.accent;applyTheme();
     await put("/api/config",{accent:b.dataset.accent});guard(renderSetPane())});
+  const autoScrollEl=$("#cfgAutoScroll");
+  if(autoScrollEl)autoScrollEl.onchange=e=>guard((async()=>{
+    await saveCfg({autoScrollFollow:e.target.checked});
+    scrollFollowPaint();
+  })());
 }
 function bindGenDesktopUpdate(saveCfg,saveDesktop){
   $$("#setBody [data-adv]").forEach(el=>el.onchange=()=>guard((async()=>{
@@ -527,7 +535,7 @@ async function setGeneral(body,seq){
     toast((r.notes&&r.notes.length)?r.notes.join("；"):"桌面設定已儲存")};
   const saveV11=async(patch)=>{const r=await put("/api/v11/settings",patch);
     toast(r.message||t("saved"));return r};
-  bindGenNavAvatar();
+  bindGenNavAvatar(saveCfg);
   bindGenDesktopUpdate(saveCfg,saveDesktop);
   bindGenProactiveEngine(saveCfg);
   bindGenV11(saveCfg,saveV11,lan);

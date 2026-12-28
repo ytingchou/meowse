@@ -300,6 +300,9 @@ fn settings_section_appearance(source: &Value) -> Map<String, Value> {
             appearance.insert(key.into(), v);
         }
     }
+    if let Some(v) = source.get("autoScrollFollow").and_then(|v| v.as_bool()) {
+        appearance.insert("autoScrollFollow".into(), json!(v));
+    }
     if let Some(arr) = source.get("tabOrder").and_then(|v| v.as_array()) {
         let tabs: Vec<Value> = arr
             .iter()

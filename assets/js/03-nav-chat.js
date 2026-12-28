@@ -93,7 +93,9 @@ function switchView(v){
   if(v==="feed")guard(loadFeed()); if(v==="ideas")guard(loadIdeas());
   if(v==="goals")guard(loadGoals()); if(v==="library")guard(loadLibrary());
   if(v==="browser")guard(loadBrowser());
-  if(v==="chat")later(()=>$("#input").focus(),30);
+  if(v==="chat"){later(()=>$("#input").focus(),30);
+    /* 切回對話檢視後依實際版面重算回到底部按鈕（隱藏期間 dist 不準） */
+    raf(()=>scrollFollowPaint())}
 }
 /* ============ chats / side chats ============ */
 let chatsSeq=0;
@@ -173,7 +175,9 @@ function saveChatUi(){
   state.chatUi[state.chatId]={scrollTop:box?box.scrollTop:0,nearBottom:state.nearBottom,
     attachments:state.attachments,replyTo:state.replyTo};
   try{
-    const payload=JSON.stringify({attachments:state.attachments,replyTo:state.replyTo});
+    /* v0.24.7 捲動位置落 localStorage，重新整理也還原 */
+    const payload=JSON.stringify({attachments:state.attachments,replyTo:state.replyTo,
+      scrollTop:box?box.scrollTop:0,nearBottom:state.nearBottom});
     if(payload.length<2_000_000)store.set(composerKey(state.chatId),payload);
     else if(state.attachments.length)toast("附件太大，重新整理後需重新附加（草稿文字已保存）");
   }catch(e){}
@@ -217,11 +221,12 @@ async function openChat(id){
   const saved=restoreChatUi(id);
   renderChatList();renderMessages();restoreDraft();setRunning(state.running);
   renderQueue(state.chat.queue);
-  if(state.running)paintStream();else clearStreamBubble();
+  /* v0.24.7 切回：還原舊位置暫停跟隨或貼底跟隨，先定位再畫串流 */
   if(saved&&!saved.nearBottom&&saved.scrollTop!=null){
-    const box=$("#messages");box.scrollTop=saved.scrollTop;
-    state.nearBottom=false;const j=$("#jumpBottom");if(j)j.style.display="block";
-  }
+    progScrollTop($("#messages"),saved.scrollTop);
+    state.nearBottom=false;scrollFollowRestore(false);
+  }else scrollFollowSnap();
+  if(state.running)paintStream();else clearStreamBubble();
   if(!sse)connectSSE();
 }
 async function newChat(title,firstMsg){

@@ -159,8 +159,11 @@ function renderMessages(keepScroll){
   for(const h of state.helps.values())
     if(!h.chatId||h.chatId===state.chatId)insertHtml(wrap,"beforeend",helpHtml(h.chatId,h.help));
   bindMsgActions();bindWidgets();bindResume();bindHelpCards();renderChipBar();bindHome($("#msgWrap"));
-  if(keepScroll){box.scrollTop=prevTop+(box.scrollHeight-prevH)}
-  else scrollBottom();
+  if(keepScroll){progScrollTop(box,prevTop+(box.scrollHeight-prevH));scrollFollowPaint()}
+  else{const v=scrollFollowView();
+    /* 跟隨中才捲到底；使用者上捲看舊訊息時重繪不搶捲動（v0.24.7） */
+    if(v.following&&v.auto)scrollFollowSnap();
+    else{progScrollTop(box,prevTop);scrollFollowPaint()}}
 }
 /* v0.22.1 長對話：往上載入只 prepend 新節點，不全量重繪既有訊息 */
 async function prependEarlier(){
@@ -188,17 +191,60 @@ async function prependEarlier(){
   const total=state.chat.msgTotal??state.chat.messages.length;
   const hidden=(state.chat.msgStart??0)+Math.max(0,state.chat.messages.length-state.msgShown);
   if(bar){if(hidden>0)bar.querySelector("button").textContent=`載入更早訊息（還有 ${hidden} 則）`;else bar.remove()}
-  box.scrollTop=prevTop+(box.scrollHeight-prevH);
+  progScrollTop(box,prevTop+(box.scrollHeight-prevH));scrollFollowPaint();
 }
 let virtScrollBusy=false;
 fxOn(document,"DOMContentLoaded",()=>{
   const box=$("#messages");
   const jump=$("#jumpBottom");
-  if(jump)jump.onclick=()=>scrollBottom();
-  if(box)fxOn(box,"scroll",()=>{
-    state.nearBottom=box.scrollHeight-box.scrollTop-box.clientHeight<140;
-    if(state.nearBottom&&jump)jump.style.display="none";
-    if(virtScrollBusy||box.scrollTop>240)return;
+  if(jump)jump.onclick=()=>{scrollFollow.jump();if(finePointer())input.focus()};
+  if(!box)return;
+  lastScrollTop=box.scrollTop;
+  scrollFollow.paint();
+  /* 使用者上捲（滾輪/觸控/鍵盤/捲軸）立即暫停跟隨、不搶捲動 */
+  fxOn(box,"wheel",e=>{if(e.deltaY<0)scrollFollowUserUp()},{passive:true});
+  let touchY=null;
+  fxOn(box,"touchstart",e=>{touchY=e.touches[0].clientY},{passive:true});
+  fxOn(box,"touchmove",e=>{
+    if(touchY===null)return;
+    if(e.touches[0].clientY-touchY>6){scrollFollowUserUp();touchY=e.touches[0].clientY}
+  },{passive:true});
+  fxOn(box,"touchend",()=>{touchY=null},{passive:true});
+  fxOn(box,"pointerdown",e=>{
+    /* 拖捲軸：點在捲動區右緣捲軸帶即視為主動接管捲動 */
+    if(e.clientX>box.getBoundingClientRect().right-24)scrollFollowUserUp();
+  },{passive:true});
+  /* 版面高度變化：跟隨中保持貼底，未跟隨重算按鈕/恢復 */
+  let resizeRaf=0;
+  fxObserveResize(box,()=>{
+    if(resizeRaf)return;
+    resizeRaf=raf(()=>{resizeRaf=0;const v=scrollFollow.view();
+      if(v.following&&v.auto)scrollFollow.snap();
+      else scrollFollow.onScrollPos(
+        Math.max(0,box.scrollHeight-box.scrollTop-box.clientHeight),0)});
+  });
+  /* 圖片載入增高：跟隨中保持貼底，未跟隨只重算按鈕不搶捲 */
+  fxOn(box,"load",e=>{
+    if(!e.target||e.target.tagName!=="IMG")return;
+    const v=scrollFollow.view();
+    if(v.following&&v.auto)scrollFollow.snap();else scrollFollow.paint();
+  },true);
+  fxOn(document,"keydown",e=>{
+    if(state.view!=="chat")return;
+    const t=e.target;
+    if(t&&(t.tagName==="INPUT"||t.tagName==="TEXTAREA"||t.tagName==="SELECT"||t.isContentEditable))return;
+    if(e.key==="PageUp"||e.key==="Home"||e.key==="ArrowUp")scrollFollowUserUp();
+  });
+  fxOn(box,"scroll",()=>{
+    const top=box.scrollTop;
+    const dist=Math.max(0,box.scrollHeight-top-box.clientHeight);
+    const dir=top>lastScrollTop+1?1:top<lastScrollTop-1?-1:0;
+    /* 程式化捲動不誤判上捲；拖捲軸上捲由方向偵測暫停 */
+    if(dir<0&&Date.now()>=progScrollUntil)scrollFollow.userUp();
+    lastScrollTop=top;
+    state.nearBottom=dist<140;
+    scrollFollow.onScrollPos(dist,dir);
+    if(virtScrollBusy||top>240)return;
     if(!state.chat||state.msgShown>=state.chat.messages.length)return;
     virtScrollBusy=true;
     raf(async()=>{await prependEarlier();
@@ -407,13 +453,83 @@ async function msgAction(m,act,e){
     catch(e){toast("設排程失敗："+e.message,"error")}
   }
 }
-function scrollBottom(){const el=$("#messages");el.scrollTop=el.scrollHeight;
-  state.nearBottom=true;const j=$("#jumpBottom");if(j)j.style.display="none"}
-/* v0.14 串流不搶捲動：使用者往上看時不強制拉回，顯示「回到最新」pill */
-function maybeScrollBottom(){
-  if(state.nearBottom)scrollBottom();
-  else{const j=$("#jumpBottom");if(j)j.style.display="block"}
+/*scroll-follow-start*/
+/* v0.24.7 捲動跟隨狀態機（純邏輯，node 真跑；規格見 docs/scroll-follow.zh-TW.md） */
+const SCROLL_STICK_PX=80;
+const SCROLL_SHOW_PX=240;
+function makeScrollFollow(env){
+  let following=true,unseen=0,streaming=false;
+  function view(){
+    const dist=env.dist(),hasNew=unseen>0||streaming;
+    return{following,unseen,streaming,auto:env.auto(),
+      show:dist>SCROLL_SHOW_PX||(hasNew&&dist>SCROLL_STICK_PX),
+      label:unseen>0?`↓ ${unseen} 則新訊息`:streaming?"↓ 新回覆":"↓ 回到最新"};
+  }
+  function paint(){env.paint(view())}
+  function clearNew(){unseen=0;streaming=false}
+  return{
+    view,paint,
+    userUp(){following=false;paint()},
+    onScrollPos(dist,dir){
+      /* 捲回底部附近（向下或靜止）自動恢復；向上捲動途中不誤判 */
+      if(dist<=SCROLL_STICK_PX&&dir>=0){following=true;clearNew()}
+      paint()},
+    send(){
+      if(env.auto()){following=true;clearNew()}else following=false;
+      paint();return following&&env.auto()},
+    jump(){following=true;clearNew();
+      /* 近距離平滑、遠距離直接跳（長對話不長距離平滑捲） */
+      env.toBottom(env.dist()<=env.viewport()*1.5);paint()},
+    snap(){following=true;clearNew();env.toBottom(false);paint()},
+    restore(nearBottom){following=!!nearBottom;clearNew();paint()},
+    settled(){streaming=false;paint()},
+    contentGrown(kind){
+      if(following&&env.auto())env.toBottom(false);
+      else if(kind==="stream")streaming=true;
+      else{unseen+=1;streaming=false}
+      paint()},
+  };
 }
+/*scroll-follow-end*/
+/* 接線：progScrollUntil 守衛防程式化捲動誤判；paint 簽名去重不重複寫 DOM */
+let progScrollUntil=0,lastScrollTop=0,jumpPaintSig="";
+function progScrollTop(box,top){
+  progScrollUntil=Date.now()+150;fxScrollTop(box,top);lastScrollTop=top}
+const scrollFollow=makeScrollFollow({
+  dist:()=>{const b=$("#messages");
+    return b?Math.max(0,b.scrollHeight-b.scrollTop-b.clientHeight):0},
+  viewport:()=>{const b=$("#messages");return b?b.clientHeight:0},
+  auto:()=>!state.config||state.config.autoScrollFollow!==false,
+  toBottom:smooth=>{const b=$("#messages");if(!b)return;
+    progScrollUntil=Date.now()+(smooth?700:150);
+    fxScrollToBottom(b,smooth&&!reducedMotion());
+    state.nearBottom=true;lastScrollTop=b.scrollTop},
+  paint:paintJumpBottom,
+});
+function paintJumpBottom(view){
+  const j=$("#jumpBottom");if(!j)return;
+  const sig=(view.show?"1":"0")+"|"+view.label;
+  if(sig===jumpPaintSig)return;jumpPaintSig=sig;
+  j.style.display=view.show?"block":"none";
+  j.textContent=view.label;
+  j.setAttribute("aria-label",view.label.replace("↓ ",""));
+  j.classList.toggle("has-new",view.unseen>0||view.streaming);
+}
+function scrollFollowView(){return scrollFollow.view()}
+function scrollFollowSnap(){scrollFollow.snap()}
+function scrollFollowSend(){return scrollFollow.send()}
+function scrollFollowContent(kind){scrollFollow.contentGrown(kind)}
+function scrollFollowRestore(near){scrollFollow.restore(near)}
+function scrollFollowPaint(){scrollFollow.paint()}
+function scrollFollowSettled(){scrollFollow.settled()}
+function scrollFollowUserUp(){
+  /* 平滑跳底進行中使用者接管：停在原地，不繼續搶捲動 */
+  const b=$("#messages");
+  if(b&&progScrollUntil-Date.now()>200){
+    fxScrollTop(b,b.scrollTop);progScrollUntil=0;lastScrollTop=b.scrollTop}
+  scrollFollow.userUp();
+}
+function scrollBottom(){scrollFollow.snap()}
 /* streaming bubble */
 let streamRaf=0;
 function paintStream(){
@@ -430,7 +546,8 @@ function paintStreamNow(){
      <div class="bubble"><div class="body" id="streamBody"></div></div></div>`);el=$("#streamMsg")}
   setHtml($("#streamBody"),state.streamText?splitBubbles(state.streamText).map(seg=>`<div class="body seg-body">${md(seg)}</div>`).join('<hr class="seg-sep">'):
     '<span class="activity"><span class="typing"><i></i><i></i><i></i></span>處理中…</span>');
-  maybeScrollBottom();
+  /* 串流跟隨（paintStream 已 rAF 節流）；上捲後只提示新回覆 */
+  scrollFollowContent("stream");
 }
 function clearStreamBubble(){
   /* 取消尚未觸發的 rAF，否則它會在清除後重建處理中泡泡 */
@@ -548,7 +665,7 @@ function showHelp(chatId,help){
   const dup=state.helps.has(help.id);
   state.helps.set(help.id,{chatId,help});
   if(chatId===state.chatId&&!$(`[data-help="${help.id}"]`)){
-    insertHtml($("#msgWrap"),"beforeend",helpHtml(chatId,help));bindHelpCards();maybeScrollBottom()}
+    insertHtml($("#msgWrap"),"beforeend",helpHtml(chatId,help));bindHelpCards();scrollFollowContent("message")}
   if(dup)return;
   /* 正在看這個對話：核准卡本身可見，不再跳 toast 打斷 */
   const viewing=chatId===state.chatId&&!docHidden()&&state.view==="chat";

@@ -98,6 +98,7 @@ fn settings_import_basic(cfg: &mut Config, secs: &Value, sections: Option<&[Stri
             if let Some(v) = s["language"].as_str() {
                 if ["zh-TW", "en"].contains(&v) { cfg.language = v.into(); }
             }
+            if let Some(v) = s["autoScrollFollow"].as_bool() { cfg.auto_scroll_follow = v; }
             if let Some(v) = s["tabOrder"].as_array() {
                 cfg.tab_order = v.iter().filter_map(|x| x.as_str().map(|t| t.to_string())).collect();
             }

@@ -119,7 +119,8 @@ button[data-busy="1"]{opacity:.55;pointer-events:none}
 #statusLine.info .dot{background:var(--accent)}
 #demoBanner{display:none;margin:6px auto 0;max-width:720px;background:#fdf6e0;color:#7a5c00;border:1px solid #ecd98a;border-radius:12px;padding:8px 14px;font-size:13px;text-align:left}
 html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-color:#6b5f2e}
-#messages{flex:1;overflow-y:auto;padding:14px 18px 10px;overflow-anchor:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#messagesWrap{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
+#messages{flex:1;min-height:0;overflow-y:auto;padding:14px 18px 10px;overflow-anchor:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .msg-wrap{max-width:760px;margin:0 auto}
 .msg{display:flex;gap:10px;margin:16px 0;position:relative;content-visibility:auto;contain-intrinsic-size:auto 140px}
 .cite{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 4px;margin:0 1px;border-radius:999px;background:var(--accent-soft);color:var(--accent-text);font-size:11px;font-weight:650;vertical-align:super;line-height:1}
@@ -154,8 +155,12 @@ html[data-theme="dark"] #demoBanner{background:#3a331c;color:#e8d48a;border-colo
 .long-toggle{color:var(--accent-text);font-size:13px;padding:4px 2px}
 .date-sep{text-align:center;color:var(--muted);font-size:12px;margin:18px 0 6px}
 .date-sep span{background:var(--muted-bg);border-radius:999px;padding:3px 12px}
-#jumpBottom{position:sticky;bottom:12px;left:50%;transform:translateX(-50%);z-index:5;display:none;
-  background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow);border-radius:999px;padding:7px 16px;font-size:13px}
+/* v0.24.7 回到底部浮動按鈕（捲動區外 absolute，不擋 composer） */
+#jumpBottom{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);z-index:6;display:none;
+  background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow);border-radius:999px;
+  padding:8px 18px;min-height:42px;font-size:13.5px;white-space:nowrap;max-width:calc(100% - 32px)}
+#jumpBottom:hover{background:var(--hover)}
+#jumpBottom.has-new{border-color:var(--accent);color:var(--accent-text);font-weight:650}
 .err-card{border:1px solid var(--danger);border-radius:14px;padding:12px 16px;margin:10px 0;max-width:760px}
 .chat-item .unread-dot{background:var(--accent);color:#fff;border-radius:999px;font-size:11px;min-width:18px;height:18px;
   display:inline-flex;align-items:center;justify-content:center;padding:0 5px;flex:0 0 auto}
