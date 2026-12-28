@@ -160,7 +160,7 @@ impl App {
         let text = v["text"].as_str().or_else(|| v["innerText"].as_str())
             .unwrap_or("").to_string();
         if text.trim().is_empty() {
-            return Err("瀏覽器擷取不到文字（頁面可能需登入接管或載入未完成）；請改用 browser_open 人工確認".into());
+            return Err("瀏覽器擷取不到文字（頁面可能需登入接管或載入未完成）；請改用 meowse_browser_open 人工確認".into());
         }
         Ok(FetchedPage {
             url: v["url"].as_str().unwrap_or(url).to_string(),

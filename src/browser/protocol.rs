@@ -43,7 +43,7 @@ impl BrowserError {
         Self::new("browser_crashed", message, "到瀏覽器分頁重新啟動；若一直失敗，看資料目錄 browser.log 最後幾行。")
     }
     pub(super) fn bad_request(message: String) -> Self {
-        Self::new("bad_request", message, "檢查參數（url/selector/text）後再試；先用 browser_extract 看元素清單與 selector。")
+        Self::new("bad_request", message, "檢查參數（url/selector/text）後再試；先用 meowse_browser_extract 看元素清單與 selector。")
     }
     pub(crate) fn to_json(&self) -> Value {
         json!({"ok": false, "error": self.message, "errorKind": self.kind, "hint": self.hint})
@@ -533,7 +533,7 @@ impl Cdp {
             return Err(BrowserError::new(
                 "js_error",
                 format!("頁面 JS 執行失敗：{}", desc.chars().take(400).collect::<String>()),
-                "檢查 selector 是否存在（先 browser_extract 看元素清單），或頁面是否已導航離開。",
+                "檢查 selector 是否存在（先 meowse_browser_extract 看元素清單），或頁面是否已導航離開。",
             ));
         }
         Ok(r["result"]["value"].clone())

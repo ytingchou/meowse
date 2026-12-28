@@ -141,7 +141,7 @@ impl App {
             let n = store.backfill_claims();
             if n > 0 {
                 changes.push(format!(
-                    "claim 出處回填：舊記憶補建 {} 筆 claim（原始出處未知標記，可用 memory_explain 查）",
+                    "claim 出處回填：舊記憶補建 {} 筆 claim（原始出處未知標記，可用 meowse_memory_explain 查）",
                     n
                 ));
                 store.save();

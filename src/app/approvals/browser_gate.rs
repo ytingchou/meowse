@@ -184,7 +184,7 @@ impl App {
                 "agent 遇到密碼/驗證碼/信用卡欄位，依「填入憑證=Ask」停下。請切換到瀏覽器視窗自己填；完成後按「允許」我再 extract 確認，不要把憑證告訴 agent。", None);
             if answer == "allow" {
                 return Ok(Some(json!({"ok": true, "takeover": true,
-                    "message": "使用者已接管填入憑證。請先 browser_extract 重新確認頁面狀態，不要假設已成功。"})));
+                    "message": "使用者已接管填入憑證。請先 meowse_browser_extract 重新確認頁面狀態，不要假設已成功。"})));
             }
             return Err(BrowserError::denied("使用者未接管填入憑證，未執行".into()));
         }
@@ -247,21 +247,21 @@ impl App {
             match cfg.evaluate.as_str() {
                 "off" => {
                     return Err(BrowserError::denied(
-                        "browser_evaluate 已停用（瀏覽器分頁 evaluate 設定為 off）".into(),
+                        "meowse_browser_evaluate 已停用（瀏覽器分頁 evaluate 設定為 off）".into(),
                     ))
                 }
                 "allow" => {}
                 _ => {
                     if background {
                         return Err(BrowserError::denied(
-                            "browser_evaluate 需要核准，背景任務不能跳核准卡，已阻擋".into(),
+                            "meowse_browser_evaluate 需要核准，背景任務不能跳核准卡，已阻擋".into(),
                         ));
                     }
                     let expr = params["expression"].as_str().unwrap_or("");
                     let scope = format!("evaluate:{}", if host.is_empty() { "目前頁面" } else { &host });
                     let answer = self.ask_help_scoped(
                         chat_id,
-                        "核准 browser_evaluate？",
+                        "核准 meowse_browser_evaluate？",
                         &format!(
                             "agent 想在 {} 執行 JS（cookie/localStorage 已擋）：\n\n{}",
                             if host.is_empty() { "目前頁面" } else { &host },
@@ -382,9 +382,9 @@ impl App {
                                 v["image"] = json!({"type":"image",
                                     "data": browser::base64_encode(&bytes),
                                     "mimeType":"image/png"});
-                                v["note"] = json!("截圖已存 Library 且圖片已回傳給你看；若你的模型看不到圖片內容，請誠實說明並改用 browser_extract，不要假裝看過。");
+                                v["note"] = json!("截圖已存 Library 且圖片已回傳給你看；若你的模型看不到圖片內容，請誠實說明並改用 meowse_browser_extract，不要假裝看過。");
                             } else {
-                                v["note"] = json!("截圖已存 Library，但檔案超過 4MB 未回傳圖片給模型；請用 browser_extract 理解頁面。");
+                                v["note"] = json!("截圖已存 Library，但檔案超過 4MB 未回傳圖片給模型；請用 meowse_browser_extract 理解頁面。");
                             }
                     }
                 }
@@ -441,7 +441,7 @@ impl App {
                 );
                 if answer == "allow" {
                     Ok(json!({"ok": true, "takeover": true,
-                              "message": "使用者已接管並表示完成。請先 browser_extract 重新確認頁面狀態（是否已登入/已完成），再決定下一步；不要假設已成功。"}))
+                              "message": "使用者已接管並表示完成。請先 meowse_browser_extract 重新確認頁面狀態（是否已登入/已完成），再決定下一步；不要假設已成功。"}))
                 } else {
                     Err(e)
                 }

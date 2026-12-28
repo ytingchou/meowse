@@ -50,7 +50,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;p
 .total{font-size:22px;font-weight:650}.err{color:#b3261e;font-size:13px;min-height:18px}
 </style></head><body>
 <h1>記帳範例</h1>
-<div class="sub">Space 資料層範例：資料存在這個 space 專屬的 SQLite（data.db），agent 也能用 space_records_query 讀寫同一份資料。</div>
+<div class="sub">Space 資料層範例：資料存在這個 space 專屬的 SQLite（data.db），agent 也能用 meowse_space_records_query 讀寫同一份資料。</div>
 <div class="card"><div class="total" id="total">—</div><div class="sub" id="count"></div></div>
 <div class="card"><div class="row">
 <input id="item" placeholder="項目（如 午餐）" maxlength="80">

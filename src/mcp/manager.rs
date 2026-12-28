@@ -257,7 +257,7 @@ impl McpManager {
                "note": "GET 只回已連線快取，不主動連線；要連線列工具請 POST /api/mcp/tools"})
     }
 
-    /// 所有啟用 server 的工具（給 agent mcp_list）；連不上的誠實標示錯誤
+    /// 所有啟用 server 的工具（給 agent meowse_mcp_list）；連不上的誠實標示錯誤
     pub(crate) fn all_tools(&self) -> Value {
         let (servers, _) = self.servers().unwrap_or_default();
         let mut out = Vec::new();

@@ -10,7 +10,7 @@ version: 1.0.0
 
 1. 從逐字稿/筆記萃取：決策（已拍板）、行動項（誰做什麼、何時前）、未決問題、風險。
 2. 行動項有期限就用 tracking_create 建追蹤；長期方向用 goal_log 記進目標。
-3. 產出結構化記錄（card_list 或 document_create），不要只貼流水帳。
+3. 產出結構化記錄（meowse_card_list 或 meowse_document_create），不要只貼流水帳。
 
 ## 鐵則
 

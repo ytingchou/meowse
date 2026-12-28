@@ -264,7 +264,7 @@ impl BrowserManager {
                 let selector = params["selector"].as_str().unwrap_or("").to_string();
                 let value = params["value"].as_str().unwrap_or("").to_string();
                 if selector.is_empty() {
-                    return Err(BrowserError::bad_request("type 需要 selector（先 browser_extract 看元素清單）".into()));
+                    return Err(BrowserError::bad_request("type 需要 selector（先 meowse_browser_extract 看元素清單）".into()));
                 }
                 let port = self.ensure_running(source)?;
                 let target = self.target(port, params["tabId"].as_str())?;

@@ -613,7 +613,7 @@ impl App {
     // ---------- 媒體 ----------
     pub(in crate::app) fn media_image_generate(&self, prompt: &str, size: &str, chat_id: &str) -> Result<Value, String> {
         if prompt.trim().is_empty() {
-            return Err("image_generate 需要 prompt".into());
+            return Err("meowse_image_generate 需要 prompt".into());
         }
         let settings = crate::v12::load_v12_settings(&self.home);
         let image_models = crate::v12::image_capable_models(&self.models.lock_recover());
@@ -658,7 +658,7 @@ impl App {
 
     pub(in crate::app) fn podcast_create(&self, title: &str, script: &str) -> Result<Value, String> {
         if script.trim().is_empty() {
-            return Err("podcast_create 需要 script（腳本文字）".into());
+            return Err("meowse_podcast_create 需要 script（腳本文字）".into());
         }
         let settings = crate::v12::load_v12_settings(&self.home);
         let segments = crate::v12::podcast_segments(script, 300);

@@ -455,7 +455,7 @@ impl Store {
     }
 
 
-    /// memory_save：去重後寫 MEMORY.md 或當日筆記；已存在回報 exists。
+    /// meowse_memory_save：去重後寫 MEMORY.md 或當日筆記；已存在回報 exists。
     /// v0.9：同時建 claim 出處鏈（來源對話/日期/檔案），可查可糾正。
     #[allow(dead_code)] // Phase3 窄化後顯露：保留供平台/未來呼叫，行為不變
     pub(super) fn memory_save(&mut self, text: &str, target: &str, source: &str) -> Value {
@@ -488,10 +488,10 @@ impl Store {
             "supersedes": "", "supersededBy": "",
         }));
         json!({"ok":true,"exists":false,"path":rel,"claimId":claim_id,
-               "message":"已存入記憶（附 claim 出處，可用 memory_explain 查、memory_correct 糾正）"})
+               "message":"已存入記憶（附 claim 出處，可用 meowse_memory_explain 查、meowse_memory_correct 糾正）"})
     }
 
-    /// claim 出處查詢（memory_explain 等價）：id 精確或文字關鍵字
+    /// claim 出處查詢（meowse_memory_explain 等價）：id 精確或文字關鍵字
     pub(crate) fn claim_explain(&self, query: &str) -> Vec<Value> {
         let q = query.trim().to_lowercase();
         self.db.claims.iter()
@@ -508,7 +508,7 @@ impl Store {
         let new_text = new_text.trim();
         if new_text.is_empty() { return Err("更正內容不可為空".into()); }
         let pos = self.db.claims.iter().position(|c| c["id"].as_str() == Some(claim_id))
-            .ok_or_else(|| format!("找不到 claim「{}」（先用 memory_explain 查）", claim_id))?;
+            .ok_or_else(|| format!("找不到 claim「{}」（先用 meowse_memory_explain 查）", claim_id))?;
         if self.db.claims[pos]["status"].as_str() == Some("superseded") {
             return Err(format!("claim「{}」已被取代，請糾正最新版 claim", claim_id));
         }

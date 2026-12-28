@@ -2,7 +2,14 @@
 
 給使用者看的版本重點：這一版多了什麼、修好了什麼、升級要注意什麼。技術細節與逐版完整紀錄見 [README.zh-TW.md](README.zh-TW.md)。
 
-目前最新版：**v0.24.3**。
+目前最新版：**v0.24.4**。
+
+## v0.24.4 — Pi 工具命名空間：修復與 pi-hermes-memory 的 memory_search 衝突
+
+- 根因：Pi extension 共用全域工具表，舊版 Meowse 與 pi-hermes-memory 都註冊裸名 `memory_search`，會撞名/覆蓋，模型也分不清兩套記憶。
+- Meowse 88 個 Pi-facing 工具全部改為 `meowse_*`（`meowse_memory_search`、`meowse_schedule_create`、`meowse_browser_open`、`meowse_mcp_list` 等）；裸名 `memory_search`/`memory_add`/`memory_replace`/`memory_remove`/`session_search` 保留給 Hermes。
+- 後端 API 同時接受新名與舊裸名，既有 workflow/skill 直接呼叫 Meowse API 不斷裂；資料格式不變。
+- 升級注意：必須重跑 `meowse install-extension` 並重開 Pi session，否則舊 extension 仍會撞名。`meowse doctor` 會掃描未加 `meowse_` 的舊工具。詳見 docs/tool-namespace.zh-TW.md。
 
 ## v0.24.3 — 更新來源改造：私人 GitLab/Azure、自訂 manifest、預設關閉
 

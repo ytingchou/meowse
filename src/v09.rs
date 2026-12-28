@@ -393,23 +393,23 @@ pub fn validate_card(kind: &str, args: &Value) -> Result<Value, String> {
     match kind {
         "list" => {
             let items = args["items"].as_array()
-                .ok_or("card_list 需要 items 陣列（[{title,detail?,status?}] 或字串陣列）")?;
+                .ok_or("meowse_card_list 需要 items 陣列（[{title,detail?,status?}] 或字串陣列）")?;
             if items.is_empty() || items.len() > 50 {
-                return Err("card_list items 需 1–50 項".into());
+                return Err("meowse_card_list items 需 1–50 項".into());
             }
             let mut out = Vec::new();
             for it in items {
                 if let Some(s) = it.as_str() {
-                    if s.trim().is_empty() { return Err("card_list 項目不可為空".into()); }
+                    if s.trim().is_empty() { return Err("meowse_card_list 項目不可為空".into()); }
                     out.push(json!({"title": s.trim()}));
                 } else {
                     let t = it["title"].as_str().unwrap_or("").trim();
-                    if t.is_empty() { return Err("card_list 每項需要 title".into()); }
+                    if t.is_empty() { return Err("meowse_card_list 每項需要 title".into()); }
                     let mut row = json!({"title": t});
                     if let Some(d) = it["detail"].as_str() { row["detail"] = json!(d); }
                     if let Some(s) = it["status"].as_str() {
                         if !["done", "active", "pending", "failed"].contains(&s) {
-                            return Err("card_list status 只能是 done/active/pending/failed".into());
+                            return Err("meowse_card_list status 只能是 done/active/pending/failed".into());
                         }
                         row["status"] = json!(s);
                     }
@@ -421,16 +421,16 @@ pub fn validate_card(kind: &str, args: &Value) -> Result<Value, String> {
         }
         "agenda" => {
             let items = args["items"].as_array()
-                .ok_or("card_agenda 需要 items 陣列（[{time,title,detail?}]）")?;
+                .ok_or("meowse_card_agenda 需要 items 陣列（[{time,title,detail?}]）")?;
             if items.is_empty() || items.len() > 50 {
-                return Err("card_agenda items 需 1–50 項".into());
+                return Err("meowse_card_agenda items 需 1–50 項".into());
             }
             let mut out = Vec::new();
             for it in items {
                 let t = it["title"].as_str().unwrap_or("").trim();
                 let time = it["time"].as_str().unwrap_or("").trim();
                 if t.is_empty() || time.is_empty() {
-                    return Err("card_agenda 每項需要 time 與 title".into());
+                    return Err("meowse_card_agenda 每項需要 time 與 title".into());
                 }
                 let mut row = json!({"time": time, "title": t});
                 if let Some(d) = it["detail"].as_str() { row["detail"] = json!(d); }
@@ -442,21 +442,21 @@ pub fn validate_card(kind: &str, args: &Value) -> Result<Value, String> {
         "options" => {
             let question = args["question"].as_str().unwrap_or(&title).trim().to_string();
             if question.is_empty() {
-                return Err("card_options 需要 question（或 title）".into());
+                return Err("meowse_card_options 需要 question（或 title）".into());
             }
             let opts = args["options"].as_array()
-                .ok_or("card_options 需要 options 陣列（[{label,value?}] 或字串陣列）")?;
+                .ok_or("meowse_card_options 需要 options 陣列（[{label,value?}] 或字串陣列）")?;
             if opts.is_empty() || opts.len() > 8 {
-                return Err("card_options options 需 1–8 個".into());
+                return Err("meowse_card_options options 需 1–8 個".into());
             }
             let mut out = Vec::new();
             for o in opts {
                 if let Some(s) = o.as_str() {
-                    if s.trim().is_empty() { return Err("card_options 選項不可為空".into()); }
+                    if s.trim().is_empty() { return Err("meowse_card_options 選項不可為空".into()); }
                     out.push(json!({"label": s.trim(), "value": s.trim()}));
                 } else {
                     let label = o["label"].as_str().unwrap_or("").trim();
-                    if label.is_empty() { return Err("card_options 每個選項需要 label".into()); }
+                    if label.is_empty() { return Err("meowse_card_options 每個選項需要 label".into()); }
                     let value = o["value"].as_str().unwrap_or(label).trim();
                     out.push(json!({"label": label, "value": value}));
                 }
@@ -477,7 +477,7 @@ pub(crate) fn scope_description(scope: &str) -> String {
     } else if let Some(rest) = scope.strip_prefix("upload:") {
         format!("上傳檔案到 {}（僅此網域）", rest)
     } else if let Some(rest) = scope.strip_prefix("evaluate:") {
-        format!("在 {} 執行 browser_evaluate JS（僅此網域，cookie/storage 仍擋）", rest)
+        format!("在 {} 執行 meowse_browser_evaluate JS（僅此網域，cookie/storage 仍擋）", rest)
     } else if let Some(rest) = scope.strip_prefix("mcp:") {
         format!("MCP 工具 {}（僅此工具）", rest)
     } else if let Some(rest) = scope.strip_prefix("permission:") {

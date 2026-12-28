@@ -35,7 +35,7 @@ pub fn validate_goal_parent(goals: &[Goal], goal_id: &str, parent_id: &str) -> R
         return Err("目標不可把自己設為 parent".into());
     }
     if !goals.iter().any(|g| g.id == parent_id) {
-        return Err(format!("parent 目標「{}」不存在，拒絕設定（先用 goal_list 確認 id）", parent_id));
+        return Err(format!("parent 目標「{}」不存在，拒絕設定（先用 meowse_goal_list 確認 id）", parent_id));
     }
     // 沿 parent 鏈往上走，遇到 goal_id 即循環；步數上限防既有壞資料無限迴圈
     let mut cur = parent_id.to_string();

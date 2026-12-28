@@ -50,13 +50,35 @@ pub(super) struct ToolCtx<'a> {
 }
 
 
+/// Pi-facing 工具名一律 `meowse_*`（v0.24.4，避免與 pi-hermes-memory
+/// 的裸名 `memory_search` 等全域工具撞名/覆蓋）。後端 dispatch 仍以
+/// 舊裸名為 canonical，入口把新名前綴剝掉；原本就帶前綴的 canonical
+/// 工具（avatar/network/web 等）保留全名。舊 workflow/skill 直接呼叫
+/// `/api/agent/tools` 的裸名也繼續相容，但不再註冊給 Pi。
+fn canonical_agent_tool(tool: &str) -> &str {
+    match tool {
+        "meowse_avatar_get"
+        | "meowse_avatar_set"
+        | "meowse_skill_reload"
+        | "meowse_space_template_list"
+        | "meowse_space_template_create"
+        | "meowse_space_customize"
+        | "meowse_space_share"
+        | "meowse_network_list"
+        | "meowse_network_send"
+        | "meowse_web_search"
+        | "meowse_web_fetch" => tool,
+        _ => tool.strip_prefix("meowse_").unwrap_or(tool),
+    }
+}
+
 impl App {
-    /// v0.6 Agent 工具（schedule_*/memory_*）：權限閘門在 Meowse 端。
+    /// v0.6 Agent 工具（meowse_schedule_*/meowse_memory_*）：權限閘門在 Meowse 端。
     /// token 由 handle() 統一驗證；chatId 歸屬驗證（不存在的 chat 拒絕）；
-    /// 破壞性工具（schedule_delete/memory_forget）跳確認卡，背景執行直接拒絕。
+    /// 破壞性工具（meowse_schedule_delete/meowse_memory_forget）跳確認卡，背景執行直接拒絕。
     /// Phase2：只做驗證與分派，領域實作在 tool_* 方法。
     pub fn agent_tool(self: &Arc<Self>, body: &Value) -> Result<Value, String> {
-        let tool = body["tool"].as_str().unwrap_or("");
+        let tool = canonical_agent_tool(body["tool"].as_str().unwrap_or(""));
         let args = body.get("arguments").cloned().unwrap_or(json!({}));
         let chat_id = body["chatId"].as_str().unwrap_or("").to_string();
         let background = body["background"].as_bool().unwrap_or(false);
@@ -77,7 +99,7 @@ impl App {
     }
 
 
-    /// schedule_* 工具（Phase2 自 agent_tool 抽出，arm 本體逐字搬移）
+    /// meowse_schedule_* 工具（Phase2 自 agent_tool 抽出，arm 本體逐字搬移）
     pub(super) fn tool_schedule(self: &Arc<Self>, ctx: &ToolCtx) -> Result<Option<Value>, String> {
         if let Some(v) = self.tool_schedule_a(ctx)? { return Ok(Some(v)); }
         if let Some(v) = self.tool_schedule_b(ctx)? { return Ok(Some(v)); }
@@ -102,7 +124,7 @@ impl App {
                 let name = args["name"].as_str().unwrap_or("").trim().to_string();
                 let prompt = args["prompt"].as_str().unwrap_or("").trim().to_string();
                 if name.is_empty() || prompt.is_empty() {
-                    return Err("schedule_create 需要 name 與 prompt（要做的事）".into());
+                    return Err("meowse_schedule_create 需要 name 與 prompt（要做的事）".into());
                 }
                 let kind = args["kind"].as_str().unwrap_or("cron").to_string();
                 let expr = args["expr"].as_str().unwrap_or("").to_string();
@@ -173,11 +195,11 @@ impl App {
             }),
             "schedule_update" => tool_result({
                 let id = args["id"].as_str().unwrap_or("");
-                if id.is_empty() { return Err("schedule_update 需要 id（先用 schedule_list 查）".into()); }
+                if id.is_empty() { return Err("meowse_schedule_update 需要 id（先用 meowse_schedule_list 查）".into()); }
                 let mut store = self.store.lock_recover();
                 let config_zone = store.db.config.timezone_name.clone();
                 let Some(s) = store.db.schedules.iter_mut().find(|x| x.id == id) else {
-                    return Err(format!("找不到排程 id「{}」，先用 schedule_list 確認", id));
+                    return Err(format!("找不到排程 id「{}」，先用 meowse_schedule_list 確認", id));
                 };
                 if let Some(v) = args["name"].as_str() { s.name = v.into(); }
                 if let Some(v) = args["prompt"].as_str() { s.prompt = v.into(); }
@@ -213,7 +235,7 @@ impl App {
         match ctx.tool {
             "schedule_delete" => tool_result({
                 let id = args["id"].as_str().unwrap_or("");
-                if id.is_empty() { return Err("schedule_delete 需要 id（先用 schedule_list 查）".into()); }
+                if id.is_empty() { return Err("meowse_schedule_delete 需要 id（先用 meowse_schedule_list 查）".into()); }
                 let name = {
                     let store = self.store.lock_recover();
                     store.db.schedules.iter().find(|x| x.id == id).map(|x| x.name.clone())
@@ -241,7 +263,7 @@ impl App {
                 let sched = {
                     let store = self.store.lock_recover();
                     store.db.schedules.iter().find(|x| x.id == id).cloned()
-                        .ok_or_else(|| format!("找不到排程 id「{}」，先用 schedule_list 確認", id))?
+                        .ok_or_else(|| format!("找不到排程 id「{}」，先用 meowse_schedule_list 確認", id))?
                 };
                 // B2：只做友善錯誤檢查，登記由 execute 入口 RAII 收斂
                 if self.sched_running.lock_recover().contains(&sched.id) {

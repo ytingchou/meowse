@@ -35,7 +35,7 @@ async function renderDatabases(){
     <div class="card"><div class="row">
       <input id="dbNewName" placeholder="新資料庫名稱（英數/-/_）" style="max-width:240px" aria-label="新資料庫名稱">
       <button class="btn primary" id="dbCreateBtn">建立資料庫</button>
-      <span class="muted small">建表在詳情頁 SQL 框用 CREATE TABLE（Execute），或在對話請喵斯用 db_create 一併建表。</span>
+      <span class="muted small">建表在詳情頁 SQL 框用 CREATE TABLE（Execute），或在對話請喵斯用 meowse_db_create 一併建表。</span>
     </div></div>
     ${list.length?`<div class="lib-grid">${list.map(db=>`
       <div class="lib-card" data-dbcard-open="${esc(db.name)}" title="${esc(db.path||db.name)}">
@@ -96,7 +96,7 @@ async function renderDbDetailPage(name){
           ["路徑",libPathHtml(meta.path||("workspace/databases/"+name+".db")),libCopyBtn(meta.path||("workspace/databases/"+name+".db"))],
         ])}
         <div class="lib-info-card"><h3>說明</h3>
-          <div class="muted">參數綁定請在對話用 db_query／db_execute 的 params；這裡的 SQL 框直接寫 SQL。
+          <div class="muted">參數綁定請在對話用 meowse_db_query／meowse_db_execute 的 params；這裡的 SQL 框直接寫 SQL。
           資料庫檔案可直接複製備份。</div></div>
       </aside>
     </div>`);

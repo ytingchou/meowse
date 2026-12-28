@@ -297,7 +297,9 @@ pub fn schema_risk_scan(src: &str) -> Vec<String> {
 /// provider 保留 / server tool 名稱（v0.16.3 實機教訓）：function tool
 /// 若與這些同名，LLM/provider 可能誤轉為 server tool（如 web_search
 /// 被轉成不支援的 web_search_20250305）而每請求 400。註冊名不得等於
-/// 清單任一項；新工具一律加 meowse_ 前綴或確認不在清單。
+/// 清單任一項；v0.24.4 起所有 Meowse 工具一律加 meowse_ 前綴，
+/// 同時避開其他 Pi extension 的全域裸名（如 pi-hermes-memory 的
+/// memory_search/memory_add/session_search）。
 pub const RESERVED_TOOL_NAMES: &[&str] = &[
     // Anthropic server tools / 官方工具名
     "web_search", "web_fetch", "computer", "bash", "text_editor",
@@ -353,16 +355,26 @@ pub fn registered_tool_names(src: &str) -> Vec<String> {
     names
 }
 
-/// 保留名撞名掃描：註冊名等於 provider 保留/server tool 名稱即回報。
+/// 工具名撞名掃描：provider 保留名、或未加 meowse_ 命名空間的舊註冊
+/// 都回報。後者會與其他 Pi extension 共用全域工具表時撞名/覆蓋；
+/// 典型例是舊版 Meowse 與 pi-hermes-memory 都註冊 memory_search。
 pub fn reserved_name_scan(src: &str) -> Vec<String> {
     registered_tool_names(src)
         .into_iter()
-        .filter(|n| RESERVED_TOOL_NAMES.contains(&n.as_str()))
-        .map(|n| {
-            format!(
-                "工具名 {} 撞 provider 保留/server tool 名稱（可能每請求 400），請改名並重跑 `meowse install-extension`",
-                n
-            )
+        .filter_map(|n| {
+            if RESERVED_TOOL_NAMES.contains(&n.as_str()) {
+                Some(format!(
+                    "工具名 {} 撞 provider 保留/server tool 名稱（可能每請求 400），請改名並重跑 `meowse install-extension`",
+                    n
+                ))
+            } else if !n.starts_with("meowse_") {
+                Some(format!(
+                    "工具名 {} 未加 meowse_ 命名空間，可能與其他 Pi extension 撞名/覆蓋（例如 pi-hermes-memory 的 memory_search），請重跑 `meowse install-extension` 更新",
+                    n
+                ))
+            } else {
+                None
+            }
         })
         .collect()
 }
@@ -420,7 +432,7 @@ pub fn extension_doctor_lines(dir: &Path) -> Vec<String> {
                 risks.extend(schema_risk_scan(&installed));
                 risks.extend(reserved_name_scan(&installed));
                 let risk_text = if risks.is_empty() {
-                    "parse/schema/保留名風險：無".to_string()
+                    "parse/schema/工具名撞名風險：無".to_string()
                 } else {
                     format!("⚠️ 風險：{}", risks.join("；"))
                 };

@@ -205,7 +205,7 @@ fn cli_extension_desktop_a(args: &[String], home: &std::path::Path, _token: &str
                     }
                 }
             }
-            effects::out!("開啟本地核准後，Pi 執行危險指令（bash/PowerShell/cmd）前會跳核准卡；agent 可用 mcp_list / mcp_call 呼叫公司內 MCP、用 browser_* 操作本機 Chrome/Edge、用 schedule_*/memory_* 建排程與查/存/忘記憶、用 card_list/card_agenda/card_options 出結構化卡片、用 document_create 產 PDF/DOCX/XLSX/CSV/PPTX/HTML 文件進 Library（權限與接管都由 Meowse 把關）。");
+            effects::out!("開啟本地核准後，Pi 執行危險指令（bash/PowerShell/cmd）前會跳核准卡；agent 可用 meowse_mcp_list / meowse_mcp_call 呼叫公司內 MCP、用 meowse_browser_* 操作本機 Chrome/Edge、用 meowse_schedule_*/meowse_memory_* 建排程與查/存/忘記憶、用 meowse_card_list/meowse_card_agenda/meowse_card_options 出結構化卡片、用 meowse_document_create 產 PDF/DOCX/XLSX/CSV/PPTX/HTML 文件進 Library（權限與接管都由 Meowse 把關）。");
         },
             Some("autostart") => match args.get(1).map(|s| s.as_str()) {
             Some("on") => match desktop::autostart_set(&home, true) {

@@ -252,7 +252,7 @@ async function renderWorkflows(){
     <div class="list-row"><span class="grow"><strong>${esc(w.name)}</strong><br>
     <span class="muted small">${esc(w.description||"")} · ${w.steps.length} 步驟</span></span>
     <button class="btn primary" data-wfrun="${esc(w.id)}">執行</button></div>`).join("")
-    :'<p class="muted small">尚無 workflow（在對話說「建立工作流…」或用 workflow_create 工具）</p>')
+    :'<p class="muted small">尚無 workflow（在對話說「建立工作流…」或用 meowse_workflow_create 工具）</p>')
     +(d.runs.length?d.runs.slice(0,5).map(r=>`
     <div class="list-row"><span class="grow">${esc(r.name)}
       <span class="pill ${r.status==="done"?"ok":r.status==="failed"?"bad":"warn"}">${esc(r.status)}</span><br>
@@ -323,7 +323,7 @@ async function schedAction(s,act,e){
     {label:"簡易編輯時間（每天/平日/每週）",icon:"clock",fn:()=>guard(simpleScheduleEdit(s))},
     {label:"在對話裡修改",icon:"chat",fn:()=>{
       switchView("chat");
-      input.value=`修改排程「${s.name}」（id: ${s.id}，目前 ${s.kind} ${s.expr}）：請用 schedule_update 真的改成 `;
+      input.value=`修改排程「${s.name}」（id: ${s.id}，目前 ${s.kind} ${s.expr}）：請用 meowse_schedule_update 真的改成 `;
       autoGrow();input.focus();closeStatusPanel();}},
     {label:"執行歷史",icon:"clock",fn:async()=>{
       /* H5：列表只帶最近一筆，完整歷史點開才抓詳情 */

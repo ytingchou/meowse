@@ -4,7 +4,7 @@ use crate::app::*;
 use super::{push_card_msg, tool_result, ToolCtx};
 
 impl App {
-    /// feed_* / ideas_* 工具（Phase2 自 agent_tool 抽出，arm 本體逐字搬移）
+    /// meowse_feed_* / meowse_ideas_* 工具（Phase2 自 agent_tool 抽出，arm 本體逐字搬移）
     pub(super) fn tool_feed_ideas(self: &Arc<Self>, ctx: &ToolCtx) -> Result<Option<Value>, String> {
         if let Some(v) = self.tool_feed_ideas_a(ctx)? { return Ok(Some(v)); }
         if let Some(v) = self.tool_feed_ideas_b(ctx)? { return Ok(Some(v)); }
@@ -22,14 +22,14 @@ impl App {
                           "taste":store.db.taste.iter().take(10).cloned().collect::<Vec<_>>(),
                           "tasteProfile":store.taste_profile_summary(),
                           "tasteProfilePath":"memory/TASTE.md",
-                          "message":"這是目前 Feed brief 與品味摘要（Love/討論/刪除累積，見 memory/TASTE.md）；改口味用 feed_prompt_set 保留其他部分只改相關段落"}))
+                          "message":"這是目前 Feed brief 與品味摘要（Love/討論/刪除累積，見 memory/TASTE.md）；改口味用 meowse_feed_prompt_set 保留其他部分只改相關段落"}))
             }),
             "feed_prompt_set" => tool_result({
                 let prompt = args["prompt"].as_str()
                     .or_else(|| args["feedPrompt"].as_str())
                     .or_else(|| args["brief"].as_str())
                     .unwrap_or("").trim().to_string();
-                if prompt.is_empty() { return Err("feed_prompt_set 需要 prompt（新 brief 全文）".into()); }
+                if prompt.is_empty() { return Err("meowse_feed_prompt_set 需要 prompt（新 brief 全文）".into()); }
                 let mut store = self.store.lock_recover();
                 let old = store.db.config.feed_prompt.clone();
                 store.db.config.feed_prompt = prompt.clone();
@@ -42,7 +42,7 @@ impl App {
                 let title = args["title"].as_str().unwrap_or("").trim().to_string();
                 let body_text = args["body"].as_str().unwrap_or("").trim().to_string();
                 if title.is_empty() || body_text.is_empty() {
-                    return Err("feed_unit_create 需要 title 與 body".into());
+                    return Err("meowse_feed_unit_create 需要 title 與 body".into());
                 }
                 let mut store = self.store.lock_recover();
                 let why = args["why"].as_str().map(|x| x.to_string()).unwrap_or_else(||
@@ -95,7 +95,7 @@ impl App {
                 let id = args["id"].as_str().unwrap_or("");
                 let action = args["action"].as_str().unwrap_or("");
                 if id.is_empty() || !["run", "skip", "done", "open"].contains(&action) {
-                    return Err("ideas_act 需要 id 與 action（run/skip/done/open，先 ideas_list）".into());
+                    return Err("meowse_ideas_act 需要 id 與 action（run/skip/done/open，先 meowse_ideas_list）".into());
                 }
                 if action == "run" && background {
                     return Err("背景任務不能執行 idea 派子代理，請在主對話處理".into());
@@ -103,7 +103,7 @@ impl App {
                 let (title, body_text) = {
                     let mut store = self.store.lock_recover();
                     let Some(i) = store.db.ideas.iter_mut().find(|i| i.id == id) else {
-                        return Err(format!("找不到 idea id「{}」，先用 ideas_list 確認", id));
+                        return Err(format!("找不到 idea id「{}」，先用 meowse_ideas_list 確認", id));
                     };
                     match action {
                         "skip" => i.status = "skipped".into(),
@@ -138,7 +138,7 @@ impl App {
     }
 
 
-    /// memory_* / card_* / document_create 工具（Phase2 自 agent_tool 抽出，arm 本體逐字搬移）
+    /// meowse_memory_* / meowse_card_* / meowse_document_create 工具（Phase2 自 agent_tool 抽出，arm 本體逐字搬移）
     pub(super) fn tool_memory_cards(self: &Arc<Self>, ctx: &ToolCtx) -> Result<Option<Value>, String> {
         if let Some(v) = self.tool_memory_cards_a(ctx)? { return Ok(Some(v)); }
         if let Some(v) = self.tool_memory_cards_b(ctx)? { return Ok(Some(v)); }
@@ -154,7 +154,7 @@ impl App {
         match ctx.tool {
             "memory_search" => tool_result({
                 let q = args["query"].as_str().unwrap_or("").trim();
-                if q.is_empty() { return Err("memory_search 需要 query".into()); }
+                if q.is_empty() { return Err("meowse_memory_search 需要 query".into()); }
                 let limit = args["limit"].as_u64().unwrap_or(20).min(100) as usize;
                 let store = self.store.lock_recover();
                 let (hits, truncated, total) = store.memory_search_limit(q, limit);
@@ -178,7 +178,7 @@ impl App {
             }),
             "memory_save" => tool_result({
                 let text = args["text"].as_str().unwrap_or("").trim();
-                if text.is_empty() { return Err("memory_save 需要 text".into()); }
+                if text.is_empty() { return Err("meowse_memory_save 需要 text".into()); }
                 let target = args["target"].as_str().unwrap_or("memory");
                 if !["memory", "daily"].contains(&target) {
                     return Err("target 只能是 memory（長期）或 daily（當日筆記）".into());
@@ -186,7 +186,7 @@ impl App {
                 let mut store = self.store.lock_recover();
                 let source = if chat_id.is_empty() { "對話".to_string() } else { format!("對話 {}", chat_id) };
                 let r = store.memory_save_claim(text, target, &source, &chat_id);
-                store.log_activity("memory", "agent 存入記憶（memory_save）");
+                store.log_activity("memory", "agent 存入記憶（meowse_memory_save）");
                 store.save();
                 Ok(r)
             }),
@@ -202,7 +202,7 @@ impl App {
         match ctx.tool {
             "memory_forget" => tool_result({
                 let q = args["query"].as_str().unwrap_or("").trim().to_string();
-                if q.is_empty() { return Err("memory_forget 需要 query（要忘記的關鍵字）".into()); }
+                if q.is_empty() { return Err("meowse_memory_forget 需要 query（要忘記的關鍵字）".into()); }
                 if background {
                     return Err("背景任務不能執行 forget（需要使用者確認），已拒絕".into());
                 }
@@ -320,7 +320,7 @@ impl App {
                 let claim_id = args["claimId"].as_str().unwrap_or("").trim().to_string();
                 let text = args["text"].as_str().unwrap_or("").trim().to_string();
                 if claim_id.is_empty() || text.is_empty() {
-                    return Err("memory_correct 需要 claimId 與 text（先 memory_explain 查 id）".into());
+                    return Err("meowse_memory_correct 需要 claimId 與 text（先 meowse_memory_explain 查 id）".into());
                 }
                 let mut store = self.store.lock_recover();
                 let source = if chat_id.is_empty() { "對話".to_string() }

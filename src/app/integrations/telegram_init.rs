@@ -492,7 +492,7 @@ impl App {
     pub(in crate::app) fn workflow_run_start(self: &Arc<Self>, workflow_id: &str, chat_id: &str) -> Result<String, String> {
         let mut store = crate::v12::load_workflows(&self.home);
         let def = store.defs.iter().find(|d| d.id == workflow_id).cloned()
-            .ok_or_else(|| format!("找不到 workflow「{}」（先 workflow_list 查）", workflow_id))?;
+            .ok_or_else(|| format!("找不到 workflow「{}」（先 meowse_workflow_list 查）", workflow_id))?;
         crate::v12::validate_workflow(&def)?;
         let run = crate::v12::WorkflowRun {
             id: util::new_id("wfrun"),
@@ -671,7 +671,7 @@ impl App {
         self.broadcast("*", json!({"type":"inbox"}));
         if !chat_id.is_empty() {
             let _ = self.wake_chat(&chat_id, &format!(
-                "[系統事件] Workflow「{}」已{}（run {}）。請用 workflow_status 查各步驟結果並彙整給使用者，不要假裝步驟內容。",
+                "[系統事件] Workflow「{}」已{}（run {}）。請用 meowse_workflow_status 查各步驟結果並彙整給使用者，不要假裝步驟內容。",
                 name, if status == "done" { "完成" } else { "失敗" }, run_id));
         }
     }

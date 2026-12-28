@@ -4,7 +4,7 @@ use crate::app::*;
 use super::{push_card_msg, tool_result, ToolCtx};
 
 impl App {
-    /// goal_* 工具（Phase2 自 agent_tool 抽出，arm 本體逐字搬移）
+    /// meowse_goal_* 工具（Phase2 自 agent_tool 抽出，arm 本體逐字搬移）
     pub(super) fn tool_goal(self: &Arc<Self>, ctx: &ToolCtx) -> Result<Option<Value>, String> {
         if let Some(v) = self.tool_goal_a(ctx)? { return Ok(Some(v)); }
         if let Some(v) = self.tool_goal_b(ctx)? { return Ok(Some(v)); }
@@ -20,7 +20,7 @@ impl App {
         match ctx.tool {
             "goal_create" => tool_result({
                 let title = args["title"].as_str().unwrap_or("").trim().to_string();
-                if title.is_empty() { return Err("goal_create 需要 title".into()); }
+                if title.is_empty() { return Err("meowse_goal_create 需要 title".into()); }
                 let mut store = self.store.lock_recover();
                 let new_id = util::new_id("goal");
                 validate_goal_parent(&store.db.goals, &new_id,
@@ -67,10 +67,10 @@ impl App {
         match ctx.tool {
             "goal_update" => tool_result({
                 let id = args["id"].as_str().unwrap_or("");
-                if id.is_empty() { return Err("goal_update 需要 id（先 goal_list）".into()); }
+                if id.is_empty() { return Err("meowse_goal_update 需要 id（先 meowse_goal_list）".into()); }
                 let mut store = self.store.lock_recover();
                 if !store.db.goals.iter().any(|g| g.id == id) {
-                    return Err(format!("找不到目標 id「{}」，先用 goal_list 確認", id));
+                    return Err(format!("找不到目標 id「{}」，先用 meowse_goal_list 確認", id));
                 }
                 if let Some(parent) = args["parentId"].as_str() {
                     validate_goal_parent(&store.db.goals, id, parent)?;
@@ -95,11 +95,11 @@ impl App {
                 let id = args["id"].as_str().unwrap_or("");
                 let text = args["text"].as_str().unwrap_or("").trim();
                 if id.is_empty() || text.is_empty() {
-                    return Err("goal_log 需要 id 與 text（先 goal_list）".into());
+                    return Err("meowse_goal_log 需要 id 與 text（先 meowse_goal_list）".into());
                 }
                 let mut store = self.store.lock_recover();
                 let Some(g) = store.db.goals.iter_mut().find(|g| g.id == id) else {
-                    return Err(format!("找不到目標 id「{}」，先用 goal_list 確認", id));
+                    return Err(format!("找不到目標 id「{}」，先用 meowse_goal_list 確認", id));
                 };
                 g.logs.push(json!({"ts":util::now_ms(),"text":text}));
                 let title = g.title.clone();
@@ -119,10 +119,10 @@ impl App {
         match ctx.tool {
             "goal_complete" => tool_result({
                 let id = args["id"].as_str().unwrap_or("");
-                if id.is_empty() { return Err("goal_complete 需要 id（先 goal_list）".into()); }
+                if id.is_empty() { return Err("meowse_goal_complete 需要 id（先 meowse_goal_list）".into()); }
                 let mut store = self.store.lock_recover();
                 let Some(g) = store.db.goals.iter_mut().find(|g| g.id == id) else {
-                    return Err(format!("找不到目標 id「{}」，先用 goal_list 確認", id));
+                    return Err(format!("找不到目標 id「{}」，先用 meowse_goal_list 確認", id));
                 };
                 g.status = "done".into();
                 g.logs.push(json!({"ts":util::now_ms(),"text":"完成（agent 標記）"}));
@@ -140,7 +140,7 @@ impl App {
     }
 
 
-    /// tracking_* / subagent_spawn 工具（Phase2 自 agent_tool 抽出，arm 本體逐字搬移）
+    /// meowse_tracking_* / meowse_subagent_spawn 工具（Phase2 自 agent_tool 抽出，arm 本體逐字搬移）
     pub(super) fn tool_tracking(self: &Arc<Self>, ctx: &ToolCtx) -> Result<Option<Value>, String> {
         if let Some(v) = self.tool_tracking_a(ctx)? { return Ok(Some(v)); }
         if let Some(v) = self.tool_tracking_b(ctx)? { return Ok(Some(v)); }
@@ -157,11 +157,11 @@ impl App {
         match ctx.tool {
             "tracking_create" => tool_result({
                 let title = args["title"].as_str().unwrap_or("").trim().to_string();
-                if title.is_empty() { return Err("tracking_create 需要 title".into()); }
+                if title.is_empty() { return Err("meowse_tracking_create 需要 title".into()); }
                 let mut store = self.store.lock_recover();
                 let goal_id = args["goalId"].as_str().unwrap_or("").to_string();
                 if !goal_id.is_empty() && !store.db.goals.iter().any(|g| g.id == goal_id) {
-                    return Err("goalId 指向的目標不存在（先 goal_list）".into());
+                    return Err("goalId 指向的目標不存在（先 meowse_goal_list）".into());
                 }
                 let due = parse_due_at(&args["dueAt"], store.db.config.timezone_offset_minutes)?;
                 let item = Tracking {
@@ -211,14 +211,14 @@ impl App {
         match ctx.tool {
             "tracking_update" => tool_result({
                 let id = args["id"].as_str().unwrap_or("");
-                if id.is_empty() { return Err("tracking_update 需要 id（先 tracking_list）".into()); }
+                if id.is_empty() { return Err("meowse_tracking_update 需要 id（先 meowse_tracking_list）".into()); }
                 let mut store = self.store.lock_recover();
                 let offset = store.db.config.timezone_offset_minutes;
                 let due = if args.get("dueAt").is_some() {
                     Some(parse_due_at(&args["dueAt"], offset)?)
                 } else { None };
                 let Some(t) = store.db.tracking.iter_mut().find(|t| t.id == id) else {
-                    return Err(format!("找不到追蹤 id「{}」，先用 tracking_list 確認", id));
+                    return Err(format!("找不到追蹤 id「{}」，先用 meowse_tracking_list 確認", id));
                 };
                 if let Some(v) = args["title"].as_str() { t.title = v.into(); }
                 if let Some(v) = args["detail"].as_str() { t.detail = v.into(); }
@@ -236,10 +236,10 @@ impl App {
             }),
             "tracking_complete" => tool_result({
                 let id = args["id"].as_str().unwrap_or("");
-                if id.is_empty() { return Err("tracking_complete 需要 id（先 tracking_list）".into()); }
+                if id.is_empty() { return Err("meowse_tracking_complete 需要 id（先 meowse_tracking_list）".into()); }
                 let mut store = self.store.lock_recover();
                 let Some(t) = store.db.tracking.iter_mut().find(|t| t.id == id) else {
-                    return Err(format!("找不到追蹤 id「{}」，先用 tracking_list 確認", id));
+                    return Err(format!("找不到追蹤 id「{}」，先用 meowse_tracking_list 確認", id));
                 };
                 t.status = "done".into();
                 t.completed_at = Some(util::now_ms());
@@ -268,7 +268,7 @@ impl App {
                     return Err("背景任務不能再派子代理（防遞迴），請直接完成子任務".into());
                 }
                 let task = args["task"].as_str().unwrap_or("").trim().to_string();
-                if task.is_empty() { return Err("subagent_spawn 需要 task".into()); }
+                if task.is_empty() { return Err("meowse_subagent_spawn 需要 task".into()); }
                 let context = args["context"].as_str().unwrap_or("").to_string();
                 let sid = self.spawn_subagent_ctx(task.clone(), chat_id.clone(), context)?;
                 let card = json!({"type":"subagent","id":sid,"task":task,"status":"running"});

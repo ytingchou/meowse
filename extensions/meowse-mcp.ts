@@ -1,12 +1,14 @@
 /**
- * Meowse extension version: 0.24.3
+ * Meowse extension version: 0.24.4
+ * Namespace: every Pi-facing tool is meowse_* (v0.24.4), avoiding
+ * collisions with other Pi extensions in the shared global tool table.
  * meowse-mcp.ts -- Pi extension: company-internal MCP tools via Meowse.
  *
  * Registers tools for the agent:
- *   - mcp_list: list enabled MCP servers and their tools (with permissions)
- *   - mcp_call: call one MCP tool through Meowse's local API
- *   - mcp_resources / mcp_resource_read: MCP resources (list/read)
- *   - mcp_prompts / mcp_prompt_get: MCP prompts (list/get)
+ *   - meowse_mcp_list: list enabled MCP servers and their tools (with permissions)
+ *   - meowse_mcp_call: call one MCP tool through Meowse's local API
+ *   - meowse_mcp_resources / meowse_mcp_resource_read: MCP resources (list/read)
+ *   - meowse_mcp_prompts / meowse_mcp_prompt_get: MCP prompts (list/get)
  *
  * Resources/prompts are read-only by default (allow); the user can set
  * ask/deny per operation via toolPermissions keys "resources/list",
@@ -202,7 +204,7 @@ function textResult(text: string, details: any = {}): any {
 // Phase5：自 default export 分組抽出，註冊順序不變
 function register_mcp_1(reg: any): void {
   reg({
-    name: "mcp_list",
+    name: "meowse_mcp_list",
     label: "列出公司內 MCP 工具",
     description:
       "列出已啟用的公司內 MCP server 與工具（含權限 allow/ask/deny、inputSchema、resources/prompts 支援）。用公司內系統前先呼叫確認，不要捏造工具名。",
@@ -219,10 +221,10 @@ function register_mcp_1(reg: any): void {
 function register_mcp_2(reg: any): void {
 
   reg({
-    name: "mcp_call",
+    name: "meowse_mcp_call",
     label: "呼叫公司內 MCP 工具",
     description:
-      "透過 Meowse 呼叫一個公司內 MCP 工具。寫入類工具預設需要使用者在 Meowse 核准（會跳需要你幫忙卡），被拒絕或 deny 時不要重試同一呼叫，先向使用者說明。arguments 依 mcp_list 的 inputSchema 填。",
+      "透過 Meowse 呼叫一個公司內 MCP 工具。寫入類工具預設需要使用者在 Meowse 核准（會跳需要你幫忙卡），被拒絕或 deny 時不要重試同一呼叫，先向使用者說明。arguments 依 meowse_mcp_list 的 inputSchema 填。",
     parameters: params({
       server: "string",
       tool: "string",
@@ -271,10 +273,10 @@ function register_mcp_2(reg: any): void {
 function register_mcp_3(reg: any): void {
 
   reg({
-    name: "mcp_resources",
+    name: "meowse_mcp_resources",
     label: "列出公司內 MCP resources",
     description:
-      "列出指定 MCP server 的 resources（uri/名稱/說明）與 resourceTemplates。server 不支援 resources 時會誠實回 unsupported，不要捏造 uri；先用 mcp_list 看 resourcesSupported。",
+      "列出指定 MCP server 的 resources（uri/名稱/說明）與 resourceTemplates。server 不支援 resources 時會誠實回 unsupported，不要捏造 uri；先用 meowse_mcp_list 看 resourcesSupported。",
     parameters: params({ server: "string" }),
     async execute(_id: string, p: any) {
       const data = await callMeowse("/api/mcp/resources", {
@@ -287,10 +289,10 @@ function register_mcp_3(reg: any): void {
   });
 
   reg({
-    name: "mcp_resource_read",
+    name: "meowse_mcp_resource_read",
     label: "讀取公司內 MCP resource",
     description:
-      "讀取指定 MCP server 的一個 resource（uri 來自 mcp_resources 清單）。唯讀預設 allow；使用者若設 ask 會跳核准卡、deny 直接擋，被拒絕不要重試。",
+      "讀取指定 MCP server 的一個 resource（uri 來自 meowse_mcp_resources 清單）。唯讀預設 allow；使用者若設 ask 會跳核准卡、deny 直接擋，被拒絕不要重試。",
     parameters: params({ server: "string", uri: "string" }),
     async execute(_id: string, p: any) {
       const data = await callMeowse("/api/mcp/resource-read", {
@@ -305,10 +307,10 @@ function register_mcp_3(reg: any): void {
   });
 
   reg({
-    name: "mcp_prompts",
+    name: "meowse_mcp_prompts",
     label: "列出公司內 MCP prompts",
     description:
-      "列出指定 MCP server 的 prompt 範本（名稱/說明/參數）。server 不支援 prompts 時會誠實回 unsupported；先用 mcp_list 看 promptsSupported。",
+      "列出指定 MCP server 的 prompt 範本（名稱/說明/參數）。server 不支援 prompts 時會誠實回 unsupported；先用 meowse_mcp_list 看 promptsSupported。",
     parameters: params({ server: "string" }),
     async execute(_id: string, p: any) {
       const data = await callMeowse("/api/mcp/prompts", {
@@ -323,10 +325,10 @@ function register_mcp_3(reg: any): void {
 function register_mcp_4(reg: any): void {
 
   reg({
-    name: "mcp_prompt_get",
+    name: "meowse_mcp_prompt_get",
     label: "取得公司內 MCP prompt",
     description:
-      "取得指定 MCP server 的 prompt 範本內容（name 來自 mcp_prompts，arguments 依其參數定義填）。唯讀預設 allow；ask 跳核准卡、deny 直接擋。",
+      "取得指定 MCP server 的 prompt 範本內容（name 來自 meowse_mcp_prompts，arguments 依其參數定義填）。唯讀預設 allow；ask 跳核准卡、deny 直接擋。",
     parameters: params({
       server: "string",
       prompt: "string",

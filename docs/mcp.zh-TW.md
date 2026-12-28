@@ -125,12 +125,12 @@ extension 會在 Pi session 註冊兩個工具，agent 需要時自行呼叫：
 
 | 工具 | 說明 |
 |---|---|
-| `mcp_list` | 列出已啟用 server 與其工具（名稱、說明、唯讀／可寫、目前權限）。背景 session 只列 `allowBackground: true` 的 server。 |
-| `mcp_call` | 呼叫指定 server 的工具（`server`、`tool`、`arguments`）。遵守上述權限模型：`ask` 跳核准卡、`deny` 與背景 `ask` 直接擋。 |
-| `mcp_resources` | 列出指定 server 的 resources 與 templates。server 不支援時誠實回 `unsupported`。 |
-| `mcp_resource_read` | 讀取一個 resource（`server`、`uri`）。唯讀預設 allow，可設 ask/deny。 |
-| `mcp_prompts` | 列出指定 server 的 prompt 範本。server 不支援時誠實回 `unsupported`。 |
-| `mcp_prompt_get` | 取得 prompt 範本內容（`server`、`prompt`、`arguments`）。唯讀預設 allow，可設 ask/deny。 |
+| `meowse_mcp_list` | 列出已啟用 server 與其工具（名稱、說明、唯讀／可寫、目前權限）。背景 session 只列 `allowBackground: true` 的 server。 |
+| `meowse_mcp_call` | 呼叫指定 server 的工具（`server`、`tool`、`arguments`）。遵守上述權限模型：`ask` 跳核准卡、`deny` 與背景 `ask` 直接擋。 |
+| `meowse_mcp_resources` | 列出指定 server 的 resources 與 templates。server 不支援時誠實回 `unsupported`。 |
+| `meowse_mcp_resource_read` | 讀取一個 resource（`server`、`uri`）。唯讀預設 allow，可設 ask/deny。 |
+| `meowse_mcp_prompts` | 列出指定 server 的 prompt 範本。server 不支援時誠實回 `unsupported`。 |
+| `meowse_mcp_prompt_get` | 取得 prompt 範本內容（`server`、`prompt`、`arguments`）。唯讀預設 allow，可設 ask/deny。 |
 
 `install-extension` 會把 extension 安裝到 `~/.pi/agent/extensions/`；裝好後重啟 Meowse（或開新對話）讓 Pi 載入。`meowse doctor` 會回報 extension 是否已安裝。
 

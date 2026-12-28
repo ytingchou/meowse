@@ -341,10 +341,10 @@ pub fn validate_card_v11(kind: &str, args: &Value) -> Result<Value, String> {
         "widget" => {
             let html = args["html"].as_str().unwrap_or("");
             if html.trim().is_empty() {
-                return Err("card_widget 需要 html（完整互動片段，sandbox iframe 渲染）".into());
+                return Err("meowse_card_widget 需要 html（完整互動片段，sandbox iframe 渲染）".into());
             }
             if html.chars().count() > 65_536 {
-                return Err("card_widget html 上限 64K 字元".into());
+                return Err("meowse_card_widget html 上限 64K 字元".into());
             }
             let height = args["height"].as_i64().unwrap_or(320).clamp(80, 1200);
             let state = if args["state"].is_object() {
@@ -365,7 +365,7 @@ pub fn validate_card_v11(kind: &str, args: &Value) -> Result<Value, String> {
             let mut sections = Vec::new();
             if let Some(list) = args["sections"].as_array() {
                 if list.len() > 20 {
-                    return Err("card_letter sections 上限 20 段".into());
+                    return Err("meowse_card_letter sections 上限 20 段".into());
                 }
                 for s in list {
                     let heading = s["heading"].as_str().unwrap_or("").trim();
@@ -377,10 +377,10 @@ pub fn validate_card_v11(kind: &str, args: &Value) -> Result<Value, String> {
                 }
             }
             if body.is_empty() && sections.is_empty() {
-                return Err("card_letter 需要 body 或 sections".into());
+                return Err("meowse_card_letter 需要 body 或 sections".into());
             }
             if body.chars().count() > 20_000 {
-                return Err("card_letter body 上限 20000 字元".into());
+                return Err("meowse_card_letter body 上限 20000 字元".into());
             }
             Ok(json!({
                 "type": "letter",
@@ -392,22 +392,22 @@ pub fn validate_card_v11(kind: &str, args: &Value) -> Result<Value, String> {
             }))
         }
         "map" => {
-            let lat = args["lat"].as_f64().ok_or("card_map 需要 lat（緯度 -90..90）")?;
-            let lon = args["lon"].as_f64().ok_or("card_map 需要 lon（經度 -180..180）")?;
+            let lat = args["lat"].as_f64().ok_or("meowse_card_map 需要 lat（緯度 -90..90）")?;
+            let lon = args["lon"].as_f64().ok_or("meowse_card_map 需要 lon（經度 -180..180）")?;
             if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
-                return Err("card_map lat/lon 超出範圍".into());
+                return Err("meowse_card_map lat/lon 超出範圍".into());
             }
             let zoom = args["zoom"].as_i64().unwrap_or(14).clamp(1, 18);
             let mut markers = Vec::new();
             if let Some(list) = args["markers"].as_array() {
                 if list.len() > 20 {
-                    return Err("card_map markers 上限 20 個".into());
+                    return Err("meowse_card_map markers 上限 20 個".into());
                 }
                 for m in list {
-                    let mlat = m["lat"].as_f64().ok_or("card_map marker 需要 lat")?;
-                    let mlon = m["lon"].as_f64().ok_or("card_map marker 需要 lon")?;
+                    let mlat = m["lat"].as_f64().ok_or("meowse_card_map marker 需要 lat")?;
+                    let mlon = m["lon"].as_f64().ok_or("meowse_card_map marker 需要 lon")?;
                     if !(-90.0..=90.0).contains(&mlat) || !(-180.0..=180.0).contains(&mlon) {
-                        return Err("card_map marker lat/lon 超出範圍".into());
+                        return Err("meowse_card_map marker lat/lon 超出範圍".into());
                     }
                     markers.push(json!({
                         "lat": mlat, "lon": mlon,

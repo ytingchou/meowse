@@ -134,7 +134,7 @@ pub(super) fn xml_escape(s: &str) -> String {
 
 
 // ============================================================
-// 文件產出：輸入模型（agent 工具 document_create 的 arguments）
+// 文件產出：輸入模型（agent 工具 meowse_document_create 的 arguments）
 // ============================================================
 
 /// 解析文件輸入：{format, title, sections:[{heading, paragraphs:[], bullets:[]}],
@@ -175,7 +175,7 @@ pub fn parse_doc_input(args: &Value) -> Result<DocInput, String> {
     }
     let title = args["title"].as_str().unwrap_or("").trim().to_string();
     if title.is_empty() {
-        return Err("document_create 需要 title".into());
+        return Err("meowse_document_create 需要 title".into());
     }
     let mut sections = Vec::new();
     if let Some(arr) = args["sections"].as_array() {

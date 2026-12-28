@@ -97,7 +97,7 @@ fn mcp_permission_gate(&self, permission: &str, server: &str, tool: &str, backgr
             .ok_or_else(|| McpError {
                 kind: "not_found".into(),
                 message: format!("server「{}」沒有工具「{}」", server, tool),
-                hint: "先用 mcp_list 確認工具名，不要捏造。".into(),
+                hint: "先用 meowse_mcp_list 確認工具名，不要捏造。".into(),
             })?;
         let tool_permission = tool_def["permission"].as_str().unwrap_or("ask").to_string();
         // v0.7 Permissions connector=Ask 真跳卡（即使工具本身 allow；最嚴格者勝）

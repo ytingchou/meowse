@@ -5,7 +5,7 @@ use super::*;
 
 impl App {
 
-    /// meowse_* / web_* 工具（Phase2 自 agent_tool 抽出，arm 本體逐字搬移）
+    /// meowse_* / meowse_web_* 工具（Phase2 自 agent_tool 抽出，arm 本體逐字搬移）
     pub(super) fn tool_meowse(self: &Arc<Self>, ctx: &ToolCtx) -> Result<Option<Value>, String> {
         if let Some(v) = self.tool_meowse_a(ctx)? { return Ok(Some(v)); }
         if let Some(v) = self.tool_meowse_b(ctx)? { return Ok(Some(v)); }
@@ -257,14 +257,14 @@ impl App {
         if let Some(v) = self.tool_space(tool, args, chat_id, background)? { return Ok(v); }
         match tool {
             other => Err(format!(
-                "未知工具「{}」：可用 schedule_*/memory_*/goal_*/tracking_*/subagent_spawn/feed_*/ideas_*/web_*/card_*/document_create/workflow_*/image_generate/podcast_create/desktop_screenshot/clipboard_get/clipboard_set/window_list/booking_track/goal_log_edit/db_create/db_list/db_schema/db_query/db_execute/space_create/space_data_define/space_records_list/space_records_query/space_records_create/space_records_update/space_records_delete/space_actions_list/space_actions_invoke",
+                "未知工具「{}」：可用 meowse_schedule_*/meowse_memory_*/meowse_goal_*/meowse_tracking_*/meowse_subagent_spawn/meowse_feed_*/meowse_ideas_*/meowse_web_*/meowse_card_*/meowse_document_create/meowse_workflow_*/meowse_image_generate/meowse_podcast_create/meowse_desktop_screenshot/meowse_clipboard_get/meowse_clipboard_set/meowse_window_list/meowse_booking_track/meowse_goal_log_edit/meowse_db_create/meowse_db_list/meowse_db_schema/meowse_db_query/meowse_db_execute/meowse_space_create/meowse_space_data_define/meowse_space_records_list/meowse_space_records_query/meowse_space_records_create/meowse_space_records_update/meowse_space_records_delete/meowse_space_actions_list/meowse_space_actions_invoke",
                 other
             )),
         }
     }
 
 
-    /// db_* 工具（v13）（Phase2 自 v13_agent_tool 抽出，arm 本體逐字搬移）
+    /// meowse_db_* 工具（v13）（Phase2 自 v13_agent_tool 抽出，arm 本體逐字搬移）
     pub(super) fn tool_db(
         self: &Arc<Self>, tool: &str, args: &Value, chat_id: &str, background: bool,
     ) -> Result<Option<Value>, String> {
@@ -297,7 +297,7 @@ impl App {
                 store.log_activity("database", &format!("agent 建立資料庫 {}", name));
                 store.save();
                 Ok(json!({"ok": true, "database": v,
-                    "message": format!("資料庫「{}」已建立於 workspace/databases/{}.db，用 db_query/db_execute 操作", name, name)}))
+                    "message": format!("資料庫「{}」已建立於 workspace/databases/{}.db，用 meowse_db_query/meowse_db_execute 操作", name, name)}))
             }),
             "db_list" => tool_result(Ok(json!({"ok": true,
                 "databases": crate::v13::list_databases(&self.home)?,
@@ -333,10 +333,10 @@ impl App {
                 let sql = args["sql"].as_str().unwrap_or("");
                 let params = args.get("params").cloned().unwrap_or(json!([]));
                 if crate::v13::is_readonly_sql(sql) {
-                    // 唯讀 SQL 不算寫入，直接跑並提示改用 db_query
+                    // 唯讀 SQL 不算寫入，直接跑並提示改用 meowse_db_query
                     let mut v = crate::v13::db_query(&self.home, name, sql, &params, 200)?;
                     v["ok"] = json!(true);
-                    v["message"] = json!("這是唯讀查詢，已直接執行；下次請用 db_query");
+                    v["message"] = json!("這是唯讀查詢，已直接執行；下次請用 meowse_db_query");
                     return Ok(Some(v));
                 }
                 if background {
@@ -371,7 +371,7 @@ impl App {
     }
 
 
-    /// space_* 工具（v13）（Phase2 自 v13_agent_tool 抽出，arm 本體逐字搬移）
+    /// meowse_space_* 工具（v13）（Phase2 自 v13_agent_tool 抽出，arm 本體逐字搬移）
     pub(super) fn tool_space(
         self: &Arc<Self>, tool: &str, args: &Value, chat_id: &str, background: bool,
     ) -> Result<Option<Value>, String> {
@@ -389,12 +389,12 @@ impl App {
             "space_create" => tool_result({
                 let name = args["name"].as_str().unwrap_or("");
                 if !crate::v13::valid_db_name(name) {
-                    return Err("space_create 需要 name（英數、-、_，作為檔名 workspace/spaces/<name>.html）".into());
+                    return Err("meowse_space_create 需要 name（英數、-、_，作為檔名 workspace/spaces/<name>.html）".into());
                 }
                 let rel = format!("workspace/spaces/{}.html", name);
                 let path = self.home.join(&rel);
                 if effects::path_exists(&(path)) {
-                    return Err(format!("space「{}」已存在，不覆寫（改用別的名字或 space_data_define 加資料層）", rel));
+                    return Err(format!("space「{}」已存在，不覆寫（改用別的名字或 meowse_space_data_define 加資料層）", rel));
                 }
                 let template = args["template"].as_str().unwrap_or("");
                 let (html, manifest) = if template == "expense" {
@@ -477,7 +477,7 @@ impl App {
             "space_records_update" => tool_result({
                 let rel = args["path"].as_str().unwrap_or("");
                 self.agent_space_gate(rel, true, background)?;
-                let id = args["id"].as_i64().ok_or("space_records_update 需要 id（整數）")?;
+                let id = args["id"].as_i64().ok_or("meowse_space_records_update 需要 id（整數）")?;
                 crate::v13::records_update(
                     &self.home, rel,
                     args["table"].as_str().unwrap_or(""),
@@ -488,7 +488,7 @@ impl App {
             "space_records_delete" => tool_result({
                 let rel = args["path"].as_str().unwrap_or("");
                 self.agent_space_gate(rel, true, background)?;
-                let id = args["id"].as_i64().ok_or("space_records_delete 需要 id（整數）")?;
+                let id = args["id"].as_i64().ok_or("meowse_space_records_delete 需要 id（整數）")?;
                 crate::v13::records_delete(
                     &self.home, rel,
                     args["table"].as_str().unwrap_or(""),
@@ -546,7 +546,7 @@ impl App {
     }
 
 
-    /// workflow_* 工具（v12）（Phase2 自 v12_agent_tool 抽出，arm 本體逐字搬移）
+    /// meowse_workflow_* 工具（v12）（Phase2 自 v12_agent_tool 抽出，arm 本體逐字搬移）
     pub(super) fn tool_workflow(
         self: &Arc<Self>, tool: &str, args: &Value, chat_id: &str, _background: bool,
     ) -> Result<Option<Value>, String> {
@@ -568,7 +568,7 @@ impl App {
             "workflow_run" => tool_result({
                 let id = args["id"].as_str().unwrap_or("");
                 if id.is_empty() {
-                    return Err("workflow_run 需要 id（先 workflow_list 查）".into());
+                    return Err("meowse_workflow_run 需要 id（先 meowse_workflow_list 查）".into());
                 }
                 let run_id = self.workflow_run_start(id, chat_id)?;
                 Ok(json!({"ok": true, "runId": run_id,
@@ -614,7 +614,7 @@ impl App {
                 }
                 let v = self.workflow_save(&body)?;
                 Ok(json!({"ok": true, "workflow": v["workflow"],
-                    "message": "workflow 已建立，用 workflow_run 執行"}))
+                    "message": "workflow 已建立，用 meowse_workflow_run 執行"}))
             })
     }
 
@@ -700,7 +700,7 @@ impl App {
             "clipboard_set" => tool_result({
                 let text = args["text"].as_str().unwrap_or("");
                 if text.is_empty() {
-                    return Err("clipboard_set 需要 text".into());
+                    return Err("meowse_clipboard_set 需要 text".into());
                 }
                 if background {
                     return Err("背景任務不能寫剪貼簿，已阻擋".into());
@@ -728,7 +728,7 @@ impl App {
     }
 
 
-    /// booking_track / goal_log_edit 工具（v12）（Phase2 自 v12_agent_tool 抽出，arm 本體逐字搬移）
+    /// meowse_booking_track / meowse_goal_log_edit 工具（v12）（Phase2 自 v12_agent_tool 抽出，arm 本體逐字搬移）
     pub(super) fn tool_booking_goal(
         self: &Arc<Self>, tool: &str, args: &Value, chat_id: &str, _background: bool,
     ) -> Result<Option<Value>, String> {
@@ -736,7 +736,7 @@ impl App {
             "booking_track" => tool_result({
                 let title = args["title"].as_str().unwrap_or("").trim().to_string();
                 if title.is_empty() {
-                    return Err("booking_track 需要 title（訂單名稱）".into());
+                    return Err("meowse_booking_track 需要 title（訂單名稱）".into());
                 }
                 let mut store = self.store.lock_recover();
                 let item = Tracking {
@@ -764,10 +764,10 @@ impl App {
             }),
             "goal_log_edit" => tool_result({
                 let goal_id = args["goalId"].as_str().unwrap_or("");
-                let index = args["index"].as_u64().ok_or("goal_log_edit 需要 index")? as usize;
+                let index = args["index"].as_u64().ok_or("meowse_goal_log_edit 需要 index")? as usize;
                 let mut store = self.store.lock_recover();
                 let goal = store.db.goals.iter_mut().find(|g| g.id == goal_id)
-                    .ok_or("找不到目標（先 goal_list 查）")?;
+                    .ok_or("找不到目標（先 meowse_goal_list 查）")?;
                 if index >= goal.logs.len() {
                     return Err("日誌索引超出範圍".into());
                 }
@@ -777,7 +777,7 @@ impl App {
                     goal.logs[index]["text"] = json!(text);
                     goal.logs[index]["editedAt"] = json!(util::now_ms());
                 } else {
-                    return Err("goal_log_edit 需要 text 或 delete=true".into());
+                    return Err("meowse_goal_log_edit 需要 text 或 delete=true".into());
                 }
                 store.save();
                 Ok(json!({"ok": true, "message": "目標日誌已更新"}))

@@ -45,11 +45,11 @@ pub fn create_database(home: &Path, name: &str, ddl: &[String]) -> Result<Value,
 }
 
 
-/// 唯讀查詢（db_query / UI 查詢框）：唯讀連線＋唯讀 SQL 雙重把關
+/// 唯讀查詢（meowse_db_query / UI 查詢框）：唯讀連線＋唯讀 SQL 雙重把關
 pub fn db_query(home: &Path, name: &str, sql: &str, params: &Value, max_rows: usize) -> Result<Value, String> {
     if !is_readonly_sql(sql) {
         return Err(format!(
-            "唯讀查詢只允許 SELECT / WITH…SELECT / EXPLAIN / PRAGMA（讀），收到「{}」。寫入請用 db_execute（會跳核准卡）。",
+            "唯讀查詢只允許 SELECT / WITH…SELECT / EXPLAIN / PRAGMA（讀），收到「{}」。寫入請用 meowse_db_execute（會跳核准卡）。",
             sql_first_keyword(sql)
         ));
     }
@@ -66,7 +66,7 @@ pub fn db_query(home: &Path, name: &str, sql: &str, params: &Value, max_rows: us
 pub fn db_execute(home: &Path, name: &str, sql: &str, params: &Value) -> Result<Value, String> {
     let path = db_path(home, name)?;
     if !effects::path_exists(&(path)) {
-        return Err(format!("資料庫「{}」不存在，先用 db_create 建立", name));
+        return Err(format!("資料庫「{}」不存在，先用 meowse_db_create 建立", name));
     }
     let conn = Conn::open(&path, false)?;
     let mut r = conn.run(sql, params, 200)?;
@@ -394,7 +394,7 @@ fn manifest_table<'a>(manifest: &'a Value, table: &str) -> Result<&'a Value, Str
     manifest["tables"]
         .as_array()
         .and_then(|ts| ts.iter().find(|t| t["name"].as_str() == Some(table)))
-        .ok_or_else(|| format!("space 未宣告資料表「{}」（先 space_data_define 建表）", table))
+        .ok_or_else(|| format!("space 未宣告資料表「{}」（先 meowse_space_data_define 建表）", table))
 }
 
 
@@ -500,7 +500,7 @@ fn coerce_value(col: &Value, v: &Value) -> Result<Value, String> {
 
 fn open_space_conn(home: &Path, rel: &str, readonly: bool) -> Result<(Value, Conn), String> {
     let manifest = load_manifest(home, rel)?
-        .ok_or_else(|| format!("space「{}」尚無資料層（先用 space_data_define 或 space_create 帶 manifest 建表）", rel))?;
+        .ok_or_else(|| format!("space「{}」尚無資料層（先用 meowse_space_data_define 或 meowse_space_create 帶 manifest 建表）", rel))?;
     let db = space_db_path(home, rel)?;
     let conn = Conn::open(&db, readonly)?;
     Ok((manifest, conn))

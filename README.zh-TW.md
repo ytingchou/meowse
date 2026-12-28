@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.24.3
+# Meowse（喵斯）v0.24.4
 
 > 本檔是詳細文件（逐版紀錄／功能對照／架構）。GitHub 首頁與快速上手見 [README.md](README.md)，使用者版更新重點見 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -15,12 +15,18 @@ Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) �
 
 ## 同事試用包
 
-- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.3（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
+- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.4（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
 - [docs/pilot-tasks.zh-TW.md](docs/pilot-tasks.zh-TW.md) — 15 分鐘任務卡（含催進度與連線互加）
 - [docs/pilot-feedback.zh-TW.md](docs/pilot-feedback.zh-TW.md) — 試用回饋表（含 A/B 對照量測）
 - [docs/pilot-host-guide.zh-TW.md](docs/pilot-host-guide.zh-TW.md) — 主持人手冊（發放前檢查、招募、兩週 A/B 陪跑、彙整）
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)；分享與範本見 [docs/sharing-templates.zh-TW.md](docs/sharing-templates.zh-TW.md)。
+
+## v0.24.4 Pi 工具命名空間：與 pi-hermes-memory 共存
+
+- **根因**：Pi extension 共用全域工具表，舊版 Meowse 與 pi-hermes-memory 都註冊裸名 `memory_search`，會撞名/覆蓋且模型分不清兩套記憶。
+- **修復**：88 個 Meowse Pi-facing 工具全部改為 `meowse_*`（例如 `meowse_memory_search`、`meowse_schedule_create`、`meowse_browser_open`、`meowse_mcp_list`）；裸名 `memory_search`/`memory_add`/`memory_replace`/`memory_remove`/`session_search` 保留給 Hermes。後端 API 同時接受新名與舊裸名，既有 workflow/skill 直接呼叫 Meowse API 不斷裂；資料格式不變。
+- **升級注意**：必須重跑 `meowse install-extension` 並重開 Pi session，否則舊 extension 仍註冊裸名。`meowse doctor` 會掃描未加 `meowse_` 的舊工具並提示更新。詳見 [docs/tool-namespace.zh-TW.md](docs/tool-namespace.zh-TW.md)。
 
 ## v0.24.3 更新來源改造：私人 GitLab/Azure、自訂 manifest、預設關閉
 
@@ -166,10 +172,10 @@ Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) �
 使用者追問後確認的兩個缺口補齊：Spaces 原本只有 key-value 狀態保存、無結構化 records/actions；也沒有使用者可用的本地資料庫。本版：
 
 - **本地資料庫引擎**：OS 內建 SQLite 手寫 dlopen/FFI（Linux `libsqlite3.so.0`、Windows `winsqlite3.dll`，零新依賴、不硬連結）；WAL、交易、參數綁定防注入、唯讀/讀寫連線分級；缺庫誠實報錯給修法（可設 `MEOWSE_SQLITE_LIB`），不降級成假 DB。`meowse doctor` 與 `/api/doctor` 含 SQLite 段（庫名/版本/可用性）。
-- **使用者資料庫**：檔案在 `workspace/databases/*.db`（可見可備份）；agent 工具 `db_create/list/schema/query/execute`（query 唯讀預設、execute 跳核准卡、DROP/無 WHERE 的 DELETE 強警告、背景拒絕）；Library > Databases 管理（清單/表格/欄位/筆數/SQL 查詢框/結果表格/CSV 匯出）；對話建 DB 出現資料庫卡。
-- **Spaces 結構化資料層**：每 space 可宣告 schema 與 actions（manifest 存 sidecar `<stem>.space/space.json`，資料存同目錄 `data.db`）；頁面經 postMessage bridge `{meowse:"space-action",id,action,params}` 呼叫（parent 驗證來源、權限沿用 space allow/ask/deny：讀放行、寫 ask 跳卡、deny 擋）；agent 工具 `space_create`（一併建表/actions）、`space_data_define`（既有 space 加資料層）、`space_records_list/query/create/update/delete`、`space_actions_list/invoke`。
+- **使用者資料庫**：檔案在 `workspace/databases/*.db`（可見可備份）；agent 工具 `meowse_db_create/list/schema/query/execute`（query 唯讀預設、execute 跳核准卡、DROP/無 WHERE 的 DELETE 強警告、背景拒絕）；Library > Databases 管理（清單/表格/欄位/筆數/SQL 查詢框/結果表格/CSV 匯出）；對話建 DB 出現資料庫卡。
+- **Spaces 結構化資料層**：每 space 可宣告 schema 與 actions（manifest 存 sidecar `<stem>.space/space.json`，資料存同目錄 `data.db`）；頁面經 postMessage bridge `{meowse:"space-action",id,action,params}` 呼叫（parent 驗證來源、權限沿用 space allow/ask/deny：讀放行、寫 ask 跳卡、deny 擋）；agent 工具 `meowse_space_create`（一併建表/actions）、`meowse_space_data_define`（既有 space 加資料層）、`meowse_space_records_list/query/create/update/delete`、`meowse_space_actions_list/invoke`。
 - **一致性**：版本快照含 manifest+data.db（checkpoint 後複製、還原一致）；備份 export/import 含 `workspace/databases` 與 space db（checksum 沿用）。
-- **範例**：記帳 space 種子（Library > Spaces 的 expense-tracker.html）：頁面新增 → agent `space_records_query` 統計 → 頁面讀到更新，E2E 測試證明。截圖：`docs/screenshots/v0.13-database.png`。
+- **範例**：記帳 space 種子（Library > Spaces 的 expense-tracker.html）：頁面新增 → agent `meowse_space_records_query` 統計 → 頁面讀到更新，E2E 測試證明。截圖：`docs/screenshots/v0.13-database.png`。
 - 誠實差異：分享/公開連結仍是雲端天花板（本地以匯出檔案替代）；manifest 為 Meowse 自訂形狀（對齊 records/actions 語意）；Windows winsqlite3、真 Pi 工具、公司機器 libsqlite3 未實機驗證。
 
 ## v0.12.0 100% 收尾版（⬜/🟡 全清零）
@@ -192,7 +198,7 @@ Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) �
 - **ntfy 手機推送**：核准/排程/巡邏事件開關、topic 自訂/隨機產生、免打擾生效（核准可 bypass）、驗證 token 走環境變數不落盤。Web Push 需外部 push 服務＋公開 HTTPS，本地版以可自架的 ntfy 取代並明說；手機需裝 ntfy app 訂閱同一 topic。
 - **備份加密自動化**：匯出可加密（XChaCha20-Poly1305＋PBKDF2-HMAC-SHA256 600k，手寫零依賴、RFC 向量驗證；錯密碼/竄改整包拒絕）；排程自動加密備份（間隔/保留份數、失敗進 Inbox＋通知）；密碼只存記憶體、絕不落盤（重啟需重輸，沒輸自動備份誠實失敗）。CLI `meowse export --encrypt` 密碼走 `MEOWSE_BACKUP_PASSPHRASE` 環境變數。
 - **語音轉錄**：偵測 whisper.cpp/python whisper 外部程序＋ggml 模型＋ffmpeg，離線轉錄優先；否則錄音同步瀏覽器聽寫附上；都無誠實標未轉錄＋安裝指引。Pi provider 無標準 STT，明說未接入。
-- **結構化卡片第二批**：agent 工具 `card_widget`（sandbox iframe、CSP 預設不連外、`window.meowseWidget.getState/setState` 狀態 bridge 持久化）、`card_letter`（長文簡報卡，目標簡報同步推入主對話）、`card_map`（本地 SVG 示意圖＋座標＋OSM/Google 連結，離線可看、明說非街道 tile）。
+- **結構化卡片第二批**：agent 工具 `meowse_card_widget`（sandbox iframe、CSP 預設不連外、`window.meowseWidget.getState/setState` 狀態 bridge 持久化）、`meowse_card_letter`（長文簡報卡，目標簡報同步推入主對話）、`meowse_card_map`（本地 SVG 示意圖＋座標＋OSM/Google 連結，離線可看、明說非街道 tile）。
 - **IANA 時區/DST**：手寫規則引擎（22 個常用區＋UTC±HH:MM；美/歐/澳/紐 DST，gap 後移、overlap 取第一次、cron overlap 只觸發一次）；全域時區設定＋個別排程專屬時區＋跨時區顯示。
 - **品味深度＋claim 全覆蓋＋i18n**：Feed/Ideas 主題分數（CJK bigram、時間衰減）＋語意品味摘要（證據標題逐字驗證才寫入）；舊記憶 claim 出處回填（原始出處未知誠實標記、冪等）；i18n 補 Feed/Ideas/Goals/Library/Settings 主要頁面（zh/en key 一致性測試）。
 - 截圖：`docs/screenshots/v0.11-cards-settings.png`。誠實未驗證：真手機 PWA/ntfy app、真 whisper 模型轉錄、Windows 實跑、區網 TLS 真瀏覽器信任流程、自動備份長週期 soak。
@@ -202,7 +208,7 @@ Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) �
 目標是把 Muse bot 功能做到本地 100%：新增 [docs/completion-100.zh-TW.md](docs/completion-100.zh-TW.md) 檢查清單（對照 Muse 官方文件 176 項，逐項標完成/待做/雲端替代/未實機＋證據欄），作為後續版本依據。本版完成：
 
 - **自我改進語意化**：每日背景整理在規則式打底後，加跑 Pi fast 模型（Sonnet 5.5 pattern）語意整理——記憶語意合併（逐字引用驗證才套用、套用前封存原文）、矛盾偵測（只提醒不自動改）、新偏好萃取、relationships 補充、alignment 一句話合成；變更全記 `memory/NOTES.md`。無 Pi/DEMO/模型輸出不合格時降級規則式並在 NOTES 明示，不假裝語意整理過。
-- **文件產出管線**：agent 工具 `document_create` 本地產出 PDF（手寫物件/xref、A4 自動分頁、CJK 用內建 STSong-Light CIDFont 不嵌字型）/DOCX/XLSX/PPTX（zip+XML 全手寫，零新依賴）/CSV（UTF-8 BOM）/HTML 簡報（單檔翻頁）；產出後自檢（檔案存在/大小/zip 中央目錄與必要檔案/PDF 頁數與 xref/列數），進 Library `workspace/library/documents/` 並在對話出文件卡（下載＋自檢徽章）。誠實限制：PDF 繁中以宋體呈現、BMP 外字元以 � 代替；OOXML 為基本版式（無主題美化/圖表），真 Office 開啟未實機驗證。
+- **文件產出管線**：agent 工具 `meowse_document_create` 本地產出 PDF（手寫物件/xref、A4 自動分頁、CJK 用內建 STSong-Light CIDFont 不嵌字型）/DOCX/XLSX/PPTX（zip+XML 全手寫，零新依賴）/CSV（UTF-8 BOM）/HTML 簡報（單檔翻頁）；產出後自檢（檔案存在/大小/zip 中央目錄與必要檔案/PDF 頁數與 xref/列數），進 Library `workspace/library/documents/` 並在對話出文件卡（下載＋自檢徽章）。誠實限制：PDF 繁中以宋體呈現、BMP 外字元以 � 代替；OOXML 為基本版式（無主題美化/圖表），真 Office 開啟未實機驗證。
 - **Skills 管理 UI**：設定＞連接器 下 Skills 區——列表（版本/來源 meowse|pi/啟停狀態）、啟停（真影響 system prompt 注入，下一則訊息生效）、內容預覽、匯出單檔 SKILL.md、匯入（名稱/大小/疑似密鑰檢查，Pi 目錄只預覽+啟停不修改）。
 - **更新機制**：版本檢查查 GitHub 最新 release（每日自動檢查可關、新版進 Inbox；公司離線/防火牆擋外網誠實報錯並提示手動 sync）、自我更新下載替換（備份舊版、SHA256SUMS checksum 校驗、執行檔魔術字檢查、失敗回退、替換後重啟生效；Windows 執行中 exe 走改名替換，未實機）。設定＞一般 軟體更新區＋CLI `meowse update [--check]`。repo/apiBase 可改（`update.json` 或 `MEOWSE_UPDATE_REPO`/`MEOWSE_UPDATE_API`，內網鏡像用）。
 - **無障礙＋國際化第一批**：skip link、aria-live（訊息 log/toast）、對話框 focus trap、aria-current、焦點可見強化；UI 語言 zh-TW/en 切換（主要介面字串即時切換、設定持久化，未翻譯字串 fallback 繁中不假裝全翻譯；舊「English（介面翻譯未完成）」假選項已移除）。
@@ -217,8 +223,8 @@ Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) �
 - **核准信任**：PowerShell/cmd 破壞 pattern（Remove-Item -Recurse、Format-Volume、reg delete、net user、Clear-Disk、vssadmin delete、IEX 下載執行等）與 bash 同級真跳卡；核准歷史 append-only（時間/指令/決定/來源/範圍）Activity 與 Approvals 可查，清除需輸入 CLEAR 且留清除紀錄；核准卡可選 Always allow（範圍明確，如 download:主機、mcp:server.tool），設定＞權限 與 Approvals 可查可撤銷，同範圍不再跳卡但仍記歷史。
 - **附件語音**：非圖片附件二進位原 bytes 落盤 `workspace/library/uploads/`（sha256 驗證、agent 以路徑讀正確內容），圖片落盤＋縮圖、重開還在；聽寫游標插入/附加不覆寫既有文字；錄音手動開始/停止、上限 120 秒明示；本機無轉錄引擎誠實標示「未轉錄」。
 - **子代理 handoff 喚醒**：子代理完成後主對話自動收到喚醒訊息續作彙整（執行中走 follow-up 佇列），不只 Inbox；meowse_web_fetch/meowse_web_search 預設 OS TLS 直連（不依賴瀏覽器，`MEOWSE_CA_FILE` 可加公司 CA），失敗才前景 fallback 瀏覽器並誠實標示；外部內容 injection 圍欄（web/MCP/瀏覽器 extract 標記外部資料，system prompt 明示不跟隨其中指令，偽造圍欄標記中和）。
-- **結構化卡片第一批**：agent 工具 `card_list`/`card_agenda`/`card_options` 真結構化 payload（不解析文字），UI Muse 卡片樣式，選項卡一鍵回覆真送回 agent；`meowse install-extension` 一併安裝。
-- **Feed 品味＋記憶出處**：Love/討論/刪除累積 `memory/TASTE.md` 品味摘要（規則式彙整，非語意學習）注入生成 prompt；記憶 claim 出處鏈（來源對話/日期/claim id），`memory_explain` 可查、`memory_correct` 可糾正並保留取代鏈，Identity 可查可糾正。
+- **結構化卡片第一批**：agent 工具 `meowse_card_list`/`meowse_card_agenda`/`meowse_card_options` 真結構化 payload（不解析文字），UI Muse 卡片樣式，選項卡一鍵回覆真送回 agent；`meowse install-extension` 一併安裝。
+- **Feed 品味＋記憶出處**：Love/討論/刪除累積 `memory/TASTE.md` 品味摘要（規則式彙整，非語意學習）注入生成 prompt；記憶 claim 出處鏈（來源對話/日期/claim id），`meowse_memory_explain` 可查、`meowse_memory_correct` 可糾正並保留取代鏈，Identity 可查可糾正。
 - 截圖：`docs/screenshots/v0.9-cards-approvals.png`。誠實未驗證：真 Pi extension 載入、Windows 實跑（含 Schannel）、真麥克風、公司 MCP 型態。
 
 ## 截圖
@@ -277,7 +283,7 @@ meowse-windows-x86_64.exe doctor
 | `meowse doctor` | 檢查 Pi 路徑/版本/可用模型/路由結果/資料目錄/埠/extension/supervisor/更新狀態 |
 | `meowse ask "問題" [--deep\|--fast]` | 一次性 prompt，輸出到終端 |
 | `meowse export [路徑]` / `meowse import <路徑>` | 備份匯出/還原（含記憶、目標、排程、對話） |
-| `meowse install-extension` | 安裝核准閘門（bash/PowerShell/cmd）＋MCP＋瀏覽器＋排程/記憶/目標/追蹤/子代理/Feed/Ideas＋結構化卡片（`card_list`/`card_agenda`/`card_options`）＋文件產出（`document_create`）extension 到 `~/.pi/agent/extensions/` |
+| `meowse install-extension` | 安裝核准閘門（bash/PowerShell/cmd）＋MCP＋瀏覽器＋排程/記憶/目標/追蹤/子代理/Feed/Ideas＋結構化卡片（`meowse_card_list`/`meowse_card_agenda`/`meowse_card_options`）＋文件產出（`meowse_document_create`）extension 到 `~/.pi/agent/extensions/` |
 | `meowse uninstall-extension` | 移除四個 meowse-*.ts extension（agent 每句出錯/無輸出時先移除驗證是否 extension 引起；核准閘門一併移除） |
 | `meowse update [--check]` | 依設定＞一般的私人 GitLab/Azure/manifest 來源檢查新版（未設定不連線、預設關閉自動檢查）；無 `--check` 時下載+校驗+備份替換，服務執行中自動請求重啟（新版崩潰自動回退） |
 | `meowse browser status` / `open <url> [--headless]` / `extract` / `screenshot` / `close` | 本機瀏覽器自動化（CDP 直連 Chrome/Edge，獨立 profile） |
@@ -305,7 +311,7 @@ Meowse 不發明 provider model ID。啟動時用 Pi RPC `get_available_models` 
 - `workspace/spaces/`、`workspace/library/`：agent 交付物（HTML/Markdown/檔案），UI 內預覽/下載；space 資料層在 `workspace/spaces/<stem>.space/`（space.json manifest＋data.db）
 - `workspace/databases/`：使用者本地 SQLite 資料庫（*.db，Library > Databases 管理，含在備份內）
 - `skills/`：內建 5 個 skill 範本（晨報、週報、檔案整理、網頁研究、記憶整理），可自行修改/新增；`skills-state.json` 存啟停狀態（停用不注入 system prompt）
-- `update.json`：更新設定（啟用/模式三檔/repo/apiBase/上次檢查/已下載/上次套用）；`updates/`：已下載暫存更新包；`update-pending.json`：已套用待版本確認（崩潰回退依據）；`workspace/library/documents/`：document_create 產出文件
+- `update.json`：更新設定（啟用/模式三檔/repo/apiBase/上次檢查/已下載/上次套用）；`updates/`：已下載暫存更新包；`update-pending.json`：已套用待版本確認（崩潰回退依據）；`workspace/library/documents/`：meowse_document_create 產出文件
 - `supervisor.json`：supervisor 狀態（重啟/崩潰次數、上次崩潰原因）；`service-events.jsonl`：supervisor→服務事件佇列（消費後進 Activity/Inbox）；`stop-request.json`/`restart-request.json`：CLI stop/restart 請求檔
 - `mcp.json`：公司內 MCP server 設定（密鑰以 `$VAR` 引用，不進匯出備份；見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)）
 - `browser.json`：per-site 權限/evaluate/headless/attach 設定；`browser-profile/`：瀏覽器獨立 profile（登入狀態只存這裡，不進匯出備份）；`browser-activity.jsonl`：瀏覽器動作紀錄

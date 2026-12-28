@@ -606,7 +606,7 @@ async function loadSpaceInfo(path,seq){
   if(!info||!info.hasData){
     setHtml(el,`<div class="lib-info-card"><h3>Space 資料</h3>
       <div class="muted">尚無結構化資料層${stateKeys!=null?` · bridge 狀態 ${stateKeys} 個鍵`:""}。
-      在對話中請喵斯用 space_data_define 加上資料表與 actions。</div></div>`);
+      在對話中請喵斯用 meowse_space_data_define 加上資料表與 actions。</div></div>`);
     return;
   }
   const tables=info.tables||[],actions=info.actions||[];

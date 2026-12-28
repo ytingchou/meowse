@@ -2,10 +2,9 @@
 //! extension 工具名契約。讀 extensions/*.ts 與 src 字串驗證兩端一致，
 //! 避免單邊改名/改欄位而另一邊默默壞掉。
 //!
-//! 誠實註記：並非所有工具都有 meowse_ 前綴（88 個中 11 個有）。
-//! 真正契約是 v0.16.3 教訓：註冊名不得撞 provider 保留/server tool 名；
-//! 會撞的（web 搜尋/抓頁等）必須加 meowse_ 前綴。本檔照實驗證此契約，
-//! 不假裝全工具已前綴化。
+//! v0.24.4 契約：88 個 Pi-facing 工具全部 meowse_ 前綴。除了
+//! v0.16.3 的 provider 保留名教訓，也避免與其他 Pi extension 的
+//! 全域裸名撞名/覆蓋（例如 pi-hermes-memory 的 memory_search）。
 use meowse::{pi, v162};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -51,7 +50,7 @@ fn extension_files() -> Vec<String> {
     names
 }
 
-// C1: 工具名唯一、snake_case、不撞保留名；web 類必須 meowse_ 前綴
+// C1: 工具名唯一、snake_case、不撞保留名；全部 meowse_ 命名空間
 #[test]
 fn c1_tool_names_unique_snake_and_not_reserved() {
     let mut all: Vec<String> = Vec::new();
@@ -80,12 +79,17 @@ fn c1_tool_names_unique_snake_and_not_reserved() {
             !v162::RESERVED_TOOL_NAMES.contains(&name.as_str()),
             "工具名 {name} 撞 provider 保留名（v0.16.3 每請求 400 教訓）"
         );
+        assert!(
+            name.starts_with("meowse_"),
+            "工具名 {name} 未加 meowse_ 命名空間，可能與其他 Pi extension 撞名"
+        );
     }
     // 會撞保留名的能力必須以 meowse_ 前綴註冊，且裸名不得出現
     for must in ["meowse_web_search", "meowse_web_fetch"] {
         assert!(all.iter().any(|n| n == must), "缺 {must}");
     }
-    for bare in ["web_search", "web_fetch"] {
+    for bare in ["web_search", "web_fetch", "memory_search", "memory_add",
+                 "memory_replace", "memory_remove", "session_search"] {
         assert!(!all.iter().any(|n| n == bare), "裸名 {bare} 不得註冊");
     }
 }
@@ -95,10 +99,25 @@ fn c1_tool_names_unique_snake_and_not_reserved() {
 fn c2_extension_tools_have_server_dispatch() {
     let app = read_app();
     let agent = read("extensions/meowse-agent-tools.ts");
+    // 後端入口 canonical_agent_tool 把新名前綴剝回舊 canonical；
+    // 原本就帶前綴的 canonical 工具保留全名。契約檢查 dispatch 字串
+    // 時套用同一規則，避免只因命名空間化就誤報。
+    const CANONICAL_PREFIXED: &[&str] = &[
+        "meowse_avatar_get", "meowse_avatar_set", "meowse_skill_reload",
+        "meowse_space_template_list", "meowse_space_template_create",
+        "meowse_space_customize", "meowse_space_share",
+        "meowse_network_list", "meowse_network_send",
+        "meowse_web_search", "meowse_web_fetch",
+    ];
     for name in v162::registered_tool_names(&agent) {
+        let dispatch = if CANONICAL_PREFIXED.contains(&name.as_str()) {
+            name.as_str()
+        } else {
+            name.strip_prefix("meowse_").unwrap_or(&name)
+        };
         assert!(
-            app.contains(&format!("\"{name}\"")),
-            "工具 {name} 在 extensions 註冊但 src/app 無 dispatch 字串"
+            app.contains(&format!("\"{dispatch}\"")),
+            "工具 {name}（dispatch {dispatch}）在 extensions 註冊但 src/app 無 dispatch 字串"
         );
     }
     // browser / mcp extension 不走 /api/agent/tools，契約是專屬端點存在於兩端
