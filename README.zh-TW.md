@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.24.5
+# Meowse（喵斯）v0.24.6
 
 > 本檔是詳細文件（逐版紀錄／功能對照／架構）。GitHub 首頁與快速上手見 [README.md](README.md)，使用者版更新重點見 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -15,12 +15,19 @@ Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) �
 
 ## 同事試用包
 
-- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.5（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
+- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.6（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
 - [docs/pilot-tasks.zh-TW.md](docs/pilot-tasks.zh-TW.md) — 15 分鐘任務卡（含催進度與連線互加）
 - [docs/pilot-feedback.zh-TW.md](docs/pilot-feedback.zh-TW.md) — 試用回饋表（含 A/B 對照量測）
 - [docs/pilot-host-guide.zh-TW.md](docs/pilot-host-guide.zh-TW.md) — 主持人手冊（發放前檢查、招募、兩週 A/B 陪跑、彙整）
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)；分享與範本見 [docs/sharing-templates.zh-TW.md](docs/sharing-templates.zh-TW.md)。
+
+## v0.24.6 Windows 命令列太長修復（cmd 8191 上限）
+
+- **根因**：舊版把整段 system prompt（記憶配額上限合計逾 20,000 字元）塞進 `--append-system-prompt <全文>` 命令列參數；Windows 上 pi.cmd 經 cmd.exe 啟動，cmd 命令列上限 8191 字元，超限 Pi 啟動即被擋下結束，寫 stdin 變 pipe closed（os error 232）。
+- **修復**：啟動前估算完整命令列長度（含 cmd 包裝），自設保守上限 7000 字元；超限改把 prompt 寫入 `pi-sessions/meowse-system-prompt-*.md` 暫存檔、命令列只傳路徑（Pi 的 --append-system-prompt 支援傳檔案路徑讀內容），內容完整不截斷、session 結束刪檔。啟動即結束會撈 stderr 尾巴白話報錯，inline 失敗自動降級檔案傳遞重試一次；pipe closed（232/BrokenPipe）優雅處理附可能原因與下一步。MCP stdio 啟動命令列同樣守門。詳見 [docs/cmd-line-limit.zh-TW.md](docs/cmd-line-limit.zh-TW.md)。
+- **檢查**：`tests/v246_cmd_line_limit.rs` 納入 fast 閘門（9k/40k 字元 prompt 改走檔案、真 spawn 逐字完整傳遞、早期退出重試上限、pipe closed 白話）。Windows 真機與公司 Pi 版本的檔案路徑支援待實機驗證。
+- **升級注意**：重跑 `meowse install-extension` 並重開 Pi session（extension 版本同步為 0.24.6，行為不變）。
 
 ## v0.24.5 Pi extension 衝突預防規則
 

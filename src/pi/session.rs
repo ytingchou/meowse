@@ -3,7 +3,7 @@ use crate::effects;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use crate::util;
 use crate::util::LockExt;
-use super::discover::pi_command;
+use super::discover::{is_batch, pi_command};
 
 /// JSONL framing：只以 LF(\n) 切分，U+2028/U+2029 是 JSON 字串內合法字元，不可切。
 /// 回傳 (完整紀錄, 剩餘未完成部分)
@@ -42,6 +42,12 @@ pending: Arc<Mutex<HashMap<String, Sender<Value>>>>,
 /// Option：kill 時取出所有權 wait 回收，避免 zombie（v0.8）。
 /// Arc 與 reader 執行緒共享：Pi 自行結束時 reader EOF 後 wait 回收。
 child: Arc<Mutex<Option<Child>>>,
+/// v0.24.6：stderr 尾巴（持續 drain 保留最後一段），pipe closed /
+/// 啟動即結束時撈出來給白話錯誤訊息，不讓使用者只看到 os error。
+stderr_tail: Arc<Mutex<String>>,
+/// v0.24.6：長 system prompt 改走檔案傳遞時的暫存檔（meowse 命名
+/// 空間、session 結束/kill 時刪除）；inline 傳遞時為 None。
+prompt_file: Option<PathBuf>,
 },
 Demo {
 waiters: HelpWaiters,
@@ -63,7 +69,7 @@ busy: Arc<AtomicBool>,
 
 
 /// Phase5：spawn_pi_env reader 迴圈抽出（closure 本體逐字搬移）
-fn pi_reader_loop(stdout: std::process::ChildStdout, pending2: Arc<Mutex<HashMap<String, Sender<Value>>>>, activity2: Arc<AtomicI64>, alive2: Arc<AtomicBool>, busy2: Arc<AtomicBool>, cb: EventCb, child_for_reader: Arc<Mutex<Option<Child>>>) {
+fn pi_reader_loop(stdout: std::process::ChildStdout, pending2: Arc<Mutex<HashMap<String, Sender<Value>>>>, activity2: Arc<AtomicI64>, alive2: Arc<AtomicBool>, busy2: Arc<AtomicBool>, cb: EventCb, child_for_reader: Arc<Mutex<Option<Child>>>, prompt_file: Option<PathBuf>) {
 let mut reader = BufReader::new(stdout);
 loop {
 let mut raw: Vec<u8> = Vec::new();
@@ -113,6 +119,161 @@ cb(json!({"type":"_session_closed"}));
 if let Some(mut c) = child_for_reader.lock_recover().take() {
 let _ = c.wait();
 }
+// v0.24.6：session 結束就刪 system prompt 暫存檔（含記憶內容，不留殘檔）
+if let Some(f) = &prompt_file {
+let _ = effects::delete_file(f);
+}
+}
+
+/// v0.24.6 Pi 啟動計畫：命令列只放短參數，長 system prompt 改走檔案。
+/// 根因：舊版把整段 system prompt（記憶配額上限合計逾 20,000 字元）
+/// 直接塞進 `--append-system-prompt <全文>` 命令列參數；Windows 上 pi
+/// 常是 pi.cmd shim 經 cmd.exe 啟動，cmd 命令列上限 8191 字元，超限
+/// cmd 直接擋下（"The command line is too long."）、Pi 啟動即結束，
+/// Meowse 寫 stdin 就遇到 pipe closed（os error 232）。
+/// 修法：先估算完整命令列長度（含 cmd /C 包裝），在保守上限
+/// effects::CMD_LINE_SAFE_LIMIT（7000）內維持 inline 傳遞（舊行為）；
+/// 超限改把 prompt 寫入 meowse 命名空間暫存檔，命令列只傳檔案路徑
+/// ——Pi 的 --append-system-prompt 接受「文字或既有檔案路徑，傳路徑
+/// 讀檔案內容」（Pi CLI 文件/args 說明 "Append text or file contents"）。
+/// 內容完整傳遞、不截斷；檔案在 session 結束/kill 時刪除。
+pub struct PiSpawnPlan {
+pub args: Vec<String>,
+/// Some = prompt 改走此暫存檔（呼叫端負責寫入與清理）
+pub prompt_file: Option<PathBuf>,
+/// 估算的完整命令列長度（字元，含 cmd 包裝，保守高估）
+pub cmd_line_len: usize,
+}
+
+/// 純函式（Linux 上可測 Windows .cmd 行為）：決定 inline 或檔案傳遞。
+/// force_file=true 用於「inline 啟動即失敗後降級重試一次」。
+pub fn plan_pi_spawn(
+pi_path: &str,
+session_dir: &Path,
+system_prompt: &str,
+prompt_file_candidate: &Path,
+force_file: bool,
+) -> PiSpawnPlan {
+let session_dir_s = session_dir.display().to_string();
+let batch = is_batch(Path::new(pi_path));
+let inline_args: Vec<String> = vec![
+"--mode".into(), "rpc".into(),
+"--append-system-prompt".into(), system_prompt.to_string(),
+"--session-dir".into(), session_dir_s.clone(),
+];
+let inline_refs: Vec<&str> = inline_args.iter().map(|a| a.as_str()).collect();
+let inline_len = effects::estimated_cmd_line_len(pi_path, &inline_refs, batch);
+if !force_file && inline_len <= effects::CMD_LINE_SAFE_LIMIT {
+return PiSpawnPlan { args: inline_args, prompt_file: None, cmd_line_len: inline_len };
+}
+let file_s = prompt_file_candidate.display().to_string();
+let file_args: Vec<String> = vec![
+"--mode".into(), "rpc".into(),
+"--append-system-prompt".into(), file_s,
+"--session-dir".into(), session_dir_s,
+];
+let file_refs: Vec<&str> = file_args.iter().map(|a| a.as_str()).collect();
+let file_len = effects::estimated_cmd_line_len(pi_path, &file_refs, batch);
+PiSpawnPlan {
+args: file_args,
+prompt_file: Some(prompt_file_candidate.to_path_buf()),
+cmd_line_len: file_len,
+}
+}
+
+/// 清掉陳舊的 meowse system prompt 暫存檔（程序崩潰殘留，含記憶內容）：
+/// 只刪 meowse-system-prompt-*.md 且修改時間超過 24 小時者，
+/// 不碰其他 session 正在用的檔案。失敗一律忽略（best effort）。
+fn sweep_stale_prompt_files(session_dir: &Path) {
+let Ok(entries) = effects::read_dir(session_dir) else { return };
+let cutoff = std::time::SystemTime::now() - Duration::from_secs(24 * 3600);
+for entry in entries.flatten() {
+let path = entry.path();
+let name = entry.file_name().to_string_lossy().to_string();
+if !(name.starts_with("meowse-system-prompt-") && name.ends_with(".md")) {
+continue;
+}
+let stale = effects::metadata(&path)
+.and_then(|m| m.modified())
+.map(|t| t < cutoff)
+.unwrap_or(false);
+if stale {
+let _ = effects::delete_file(&path);
+}
+}
+}
+
+/// 寫 system prompt 暫存檔：內容含記憶，Unix 收緊為 0600；
+/// Windows 靠資料目錄本身的 ACL（與 MEMORY.md 等同級保護）。
+fn write_prompt_file(path: &Path, system_prompt: &str) -> Result<(), String> {
+effects::write_bytes(path, system_prompt.as_bytes()).map_err(|e| {
+format!(
+"system prompt 太長需改走檔案傳遞，但暫存檔寫入失敗（{}）：{}。下一步：確認資料目錄可寫、磁碟空間足夠後重開對話；內容沒有被截斷送出。",
+path.display(), e
+)
+})?;
+#[cfg(unix)]
+{
+use std::os::unix::fs::PermissionsExt;
+let _ = effects::set_file_permissions(path, std::fs::Permissions::from_mode(0o600));
+}
+Ok(())
+}
+
+/// stderr 尾巴擷取：持續 drain（pipe 不塞滿假死 Pi），只保留最後一段。
+fn spawn_stderr_tail(mut stderr: std::process::ChildStderr) -> Arc<Mutex<String>> {
+let tail = Arc::new(Mutex::new(String::new()));
+let tail2 = tail.clone();
+effects::spawn_thread(move || {
+let mut buf = [0u8; 4096];
+loop {
+match stderr.read(&mut buf) {
+Ok(0) | Err(_) => break,
+Ok(n) => {
+let chunk = String::from_utf8_lossy(&buf[..n]).to_string();
+let mut t = tail2.lock_recover();
+t.push_str(&chunk);
+// 保留最後約 4000 字元（在字元邊界截尾）
+let count = t.chars().count();
+if count > 4000 {
+*t = t.chars().skip(count - 4000).collect();
+}
+}
+}
+}
+let t = tail2.lock_recover().clone();
+if !t.trim().is_empty() {
+effects::log!("[pi stderr] {}", t.trim().chars().take(2000).collect::<String>());
+}
+});
+tail
+}
+
+/// 等 stderr 尾巴有內容（子程序剛結束、drain 執行緒可能還沒讀完），
+/// 最多等約 500ms；已有內容或逾時就回目前尾巴。
+fn wait_stderr_tail(tail: &Arc<Mutex<String>>) -> String {
+for _ in 0..50 {
+let t = tail.lock_recover().clone();
+if !t.trim().is_empty() {
+return t;
+}
+effects::pause(Duration::from_millis(10));
+}
+tail.lock_recover().clone()
+}
+
+/// Pi 啟動即結束的白話錯誤：說明可能原因 + stderr 尾巴 + 下一步。
+fn pi_early_exit_error(pi_path: &str, status: &str, stderr_tail: &str, cmd_line_len: usize) -> String {
+let tail = stderr_tail.trim();
+let tail_part = if tail.is_empty() {
+"Pi 沒有留下錯誤輸出。".to_string()
+} else {
+format!("Pi 的錯誤輸出尾巴：{}", tail.chars().take(1000).collect::<String>())
+};
+format!(
+"Pi 啟動後立刻結束（{}，{}），訊息送不出去。可能原因：Pi 本身啟動失敗、設定或 extension 出錯，或 Windows 命令列太長被 cmd 擋下。本次命令列長度約 {} 字元（守門上限 {}）。{} 下一步：重開對話再送一次；若反覆發生，跑 meowse doctor 確認 Pi 路徑與版本，並把這段錯誤回報。",
+pi_path, status, cmd_line_len, effects::CMD_LINE_SAFE_LIMIT, tail_part
+)
 }
 
 impl Session {
@@ -134,11 +295,43 @@ system_prompt: &str,
 cb: EventCb,
 envs: &[(String, String)],
 ) -> Result<Session, String> {
+Self::spawn_pi_env_attempt(pi_path, home, system_prompt, cb, envs, false)
+}
+
+/// 啟動嘗試：inline 傳遞且啟動即失敗（疑似命令列太長被 cmd 擋下）時，
+/// 自動降級改走檔案傳遞重試一次（force_file），不無限迴圈；
+/// 已是檔案傳遞（命令列已短）仍失敗就直接白話報錯。
+fn spawn_pi_env_attempt(
+pi_path: &str,
+home: &Path,
+system_prompt: &str,
+cb: EventCb,
+envs: &[(String, String)],
+force_file: bool,
+) -> Result<Session, String> {
 let _ = effects::ensure_dir_all(home.join("workspace"));
 let _ = effects::ensure_dir_all(home.join("pi-sessions"));
 let session_dir = home.join("pi-sessions");
-let session_dir_s = session_dir.display().to_string();
-let mut cmd = pi_command(pi_path, &["--mode", "rpc", "--append-system-prompt", system_prompt, "--session-dir", &session_dir_s]);
+sweep_stale_prompt_files(&session_dir);
+let prompt_candidate = session_dir.join(format!(
+"meowse-system-prompt-{}-{}.md",
+effects::process_id(),
+util::new_id("sp")
+));
+let plan = plan_pi_spawn(pi_path, &session_dir, system_prompt, &prompt_candidate, force_file);
+if plan.cmd_line_len > effects::CMD_LINE_SAFE_LIMIT {
+// 連檔案路徑版都超限（路徑異常長）：明確報錯，不 spawn、不截斷
+return Err(format!(
+"Pi 啟動命令列太長（估算 {} 字元，守門上限 {}），已取消啟動以免被 Windows cmd 擋下。可能原因：Pi 路徑或資料目錄路徑異常長。下一步：把 Meowse 資料目錄或 Pi 移到較短路徑後重試。",
+plan.cmd_line_len,
+effects::CMD_LINE_SAFE_LIMIT
+));
+}
+if let Some(f) = &plan.prompt_file {
+write_prompt_file(f, system_prompt)?;
+}
+let arg_refs: Vec<&str> = plan.args.iter().map(|a| a.as_str()).collect();
+let mut cmd = pi_command(pi_path, &arg_refs);
 cmd.current_dir(home.join("workspace"))
 .stdin(Stdio::piped())
 .stdout(Stdio::piped())
@@ -147,23 +340,54 @@ for (k, v) in envs {
 cmd.env(k, v);
 }
 crate::v15::configure_child_tree_with_flags(&mut cmd, crate::v15::TreeMode::ProcessGroup, util::CREATE_NO_WINDOW);
-let mut child = effects::spawn_child(&mut cmd)
-.map_err(|e| format!("啟動 Pi 失敗（{}）：{}", pi_path, e))?;
+let mut child = match effects::spawn_child(&mut cmd) {
+Ok(c) => c,
+Err(e) => {
+if let Some(f) = &plan.prompt_file {
+let _ = effects::delete_file(f);
+}
+// spawn 本身因命令列太長失敗且還沒降級過：改走檔案重試一次
+let too_long = e.raw_os_error() == Some(206)
+|| e.to_string().to_ascii_lowercase().contains("too long");
+if too_long && plan.prompt_file.is_none() && !force_file {
+return Self::spawn_pi_env_attempt(pi_path, home, system_prompt, cb, envs, true);
+}
+return Err(format!("啟動 Pi 失敗（{}）：{}。下一步：跑 meowse doctor 確認 Pi 路徑與版本。", pi_path, e));
+}
+};
 let stdin = child.stdin.take().ok_or("無法取得 Pi stdin")?;
 let stdout = child.stdout.take().ok_or("無法取得 Pi stdout")?;
-if let Some(mut stderr) = child.stderr.take() {
-effects::spawn_thread(move || {
-let mut s = String::new();
-let _ = stderr.by_ref().take(64 * 1024).read_to_string(&mut s);
-// v0.21.2 soak：持續 drain 丟棄，pipe 不塞滿假死 Pi
-let mut sink = [0u8; 8192];
-loop {
-    match stderr.read(&mut sink) { Ok(0) | Err(_) => break, Ok(_) => {} }
+let stderr_tail = match child.stderr.take() {
+Some(se) => spawn_stderr_tail(se),
+None => Arc::new(Mutex::new(String::new())),
+};
+// 早期退出偵測：cmd 命令列太長 / Pi 設定錯誤都會在啟動瞬間結束。
+// 短暫輪詢（約 150ms）；還活著就照常進 RPC，結束了就撈 stderr
+// 白話報錯（或降級檔案傳遞重試一次），不要等寫 stdin 才爆 pipe。
+let mut early_status: Option<String> = None;
+for _ in 0..15 {
+match child.try_wait() {
+Ok(Some(st)) => {
+early_status = Some(format!("結束代碼 {}", st));
+break;
 }
-if!s.trim().is_empty() {
-effects::log!("[pi stderr] {}", s.trim().chars().take(2000).collect::<String>());
+Ok(None) => effects::pause(Duration::from_millis(10)),
+Err(_) => break,
 }
-});
+}
+if let Some(status) = early_status {
+let tail = wait_stderr_tail(&stderr_tail);
+if let Some(f) = &plan.prompt_file {
+let _ = effects::delete_file(f);
+}
+drop(stdin);
+drop(stdout);
+let _ = child.wait();
+// inline 傳遞失敗：疑似命令列問題，降級檔案傳遞重試一次（有上限）
+if plan.prompt_file.is_none() && !force_file {
+return Self::spawn_pi_env_attempt(pi_path, home, system_prompt, cb, envs, true);
+}
+return Err(pi_early_exit_error(pi_path, &status, &tail, plan.cmd_line_len));
 }
 let child = Arc::new(Mutex::new(Some(child)));
 let child_for_reader = child.clone();
@@ -176,12 +400,15 @@ let alive = Arc::new(AtomicBool::new(true));
 let alive2 = alive.clone();
 let busy = Arc::new(AtomicBool::new(false));
 let busy2 = busy.clone();
-effects::spawn_thread(move || pi_reader_loop(stdout, pending2, activity2, alive2, busy2, cb, child_for_reader));
+let prompt_file = plan.prompt_file.clone();
+effects::spawn_thread(move || pi_reader_loop(stdout, pending2, activity2, alive2, busy2, cb, child_for_reader, prompt_file));
 Ok(Session {
 backend: Backend::Pi {
 stdin: Mutex::new(stdin),
 pending,
 child,
+stderr_tail,
+prompt_file: plan.prompt_file,
 },
 is_demo: false,
 last_activity_ms,
@@ -256,12 +483,60 @@ self.model_skips.load(Ordering::SeqCst)
 
 fn write_line(&self, v: &Value) -> Result<(), String> {
 match &self.backend {
-Backend::Pi { stdin,..} => {
+Backend::Pi { stdin, .. } => {
+let result = {
 let mut w = stdin.lock_recover();
-writeln!(w, "{}", v.to_string()).map_err(|e| format!("寫入 Pi stdin 失敗：{}", e))?;
-w.flush().map_err(|e| e.to_string())
+writeln!(w, "{}", v.to_string()).and_then(|_| w.flush())
+};
+match result {
+Ok(()) => Ok(()),
+Err(e) => Err(self.pi_write_error(&e)),
+}
 }
 Backend::Demo {..} => Ok(()),
+}
+}
+
+/// v0.24.6：寫 Pi stdin 失敗的白話錯誤。pipe closed（Windows os
+/// error 232 / Unix BrokenPipe）代表 Pi 已結束：標記 session 死亡、
+/// 確認子程序狀態、撈 stderr 尾巴，說明可能原因與下一步；
+/// 不 panic、不假死等回應。其他寫入錯誤也附 stderr 尾巴。
+fn pi_write_error(&self, e: &std::io::Error) -> String {
+let broken = effects::is_broken_pipe(e);
+if broken {
+self.alive.store(false, Ordering::SeqCst);
+self.busy.store(false, Ordering::SeqCst);
+}
+let (status, tail) = match &self.backend {
+Backend::Pi { child, stderr_tail, .. } => {
+let status = {
+let mut guard = child.lock_recover();
+match guard.as_mut() {
+Some(c) => match c.try_wait() {
+Ok(Some(st)) => format!("Pi 已結束（{}）", st),
+Ok(None) => "Pi 程序還在，但已不讀訊息".to_string(),
+Err(_) => "Pi 狀態不明".to_string(),
+},
+None => "Pi 已結束".to_string(),
+}
+};
+(status, wait_stderr_tail(stderr_tail))
+}
+Backend::Demo { .. } => (String::new(), String::new()),
+};
+let tail = tail.trim();
+let tail_part = if tail.is_empty() {
+String::new()
+} else {
+format!(" Pi 的錯誤輸出尾巴：{}", tail.chars().take(1000).collect::<String>())
+};
+if broken {
+format!(
+"訊息送不出去：Pi 已結束、連線管線已關閉（{}；{}）。可能原因：Pi 啟動失敗（例如 Windows 命令列太長被 cmd 擋下、extension 或設定出錯）或 Pi 被關閉。{} 下一步：重開對話再送一次（新 session 會用短命令列啟動）；若反覆發生，跑 meowse doctor 並把這段錯誤回報。",
+e, status, tail_part
+)
+} else {
+format!("寫入 Pi stdin 失敗：{}（{}）。{} 下一步：重開對話再送一次。", e, status, tail_part)
 }
 }
 
@@ -275,7 +550,10 @@ let id = util::new_id("req");
 cmd["id"] = json!(id);
 let (tx, rx) = channel();
 pending.lock_recover().insert(id.clone(), tx);
-self.write_line(&cmd)?;
+if let Err(e) = self.write_line(&cmd) {
+pending.lock_recover().remove(&id);
+return Err(e);
+}
 match rx.recv_timeout(timeout) {
 Ok(v) => Ok(v),
 Err(_) => {
@@ -308,7 +586,13 @@ cmd["images"] = json!(images);
 if behavior == "steer" || behavior == "followUp" {
 cmd["streamingBehavior"] = json!(behavior);
 }
-let resp = self.request(cmd, Duration::from_secs(30))?;
+let resp = match self.request(cmd, Duration::from_secs(30)) {
+Ok(r) => r,
+Err(e) => {
+self.busy.store(false, Ordering::SeqCst);
+return Err(e);
+}
+};
 if resp.get("success").and_then(|s| s.as_bool()) == Some(false) {
 return Err(resp
 .get("error")
@@ -381,7 +665,10 @@ self.write_line(&resp)
 /// 程序最終仍被回收（reaper 阻塞 wait）。可重複呼叫（冪等）。
 pub fn kill(&self) {
 self.alive.store(false, Ordering::SeqCst);
-if let Backend::Pi { child, .. } = &self.backend {
+if let Backend::Pi { child, prompt_file, .. } = &self.backend {
+if let Some(f) = prompt_file {
+let _ = effects::delete_file(f);
+}
 let taken = child.lock_recover().take();
 if let Some(mut c) = taken {
 effects::spawn_thread(move || {

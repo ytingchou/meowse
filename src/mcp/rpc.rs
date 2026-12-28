@@ -181,9 +181,34 @@ impl StdioConn {
                 cfg.name
             )));
         }
-        let mut cmd = effects::command(expand_vars(&cfg.command)?);
-        for a in &cfg.args {
-            cmd.arg(expand_vars(a)?);
+        // v0.24.6 命令列守門：Windows 經 cmd 啟動 .cmd/.bat 時上限
+        // 8191 字元，超限子程序啟動即結束、寫 stdin 變 pipe closed。
+        // MCP 參數來自使用者設定，超限明確報錯並引導改走設定檔/env，
+        // 不靜默截斷、不硬 spawn。
+        let expanded_cmd = expand_vars(&cfg.command)?;
+        let expanded_args: Vec<String> = cfg
+            .args
+            .iter()
+            .map(|a| expand_vars(a))
+            .collect::<Result<_, _>>()?;
+        let batch = {
+            let lower = expanded_cmd.to_ascii_lowercase();
+            lower.ends_with(".cmd") || lower.ends_with(".bat")
+        };
+        let arg_refs: Vec<&str> = expanded_args.iter().map(|a| a.as_str()).collect();
+        let cmd_line_len =
+            effects::estimated_cmd_line_len(&expanded_cmd, &arg_refs, batch);
+        if cmd_line_len > effects::CMD_LINE_SAFE_LIMIT {
+            return Err(McpError::config(format!(
+                "server「{}」的啟動命令列太長（估算 {} 字元，守門上限 {}）：Windows 經 cmd 啟動時超過 8191 字元會被擋下、程序啟動即結束。請把長參數改放 server 自己的設定檔，或用 env 傳遞，不要塞在 args 裡。",
+                cfg.name,
+                cmd_line_len,
+                effects::CMD_LINE_SAFE_LIMIT
+            )));
+        }
+        let mut cmd = effects::command(&expanded_cmd);
+        for a in &expanded_args {
+            cmd.arg(a);
         }
         for (k, v) in &cfg.env {
             cmd.env(k, expand_vars(v)?);
@@ -272,16 +297,39 @@ impl StdioConn {
     }
 
     fn send(&self, v: &Value) -> Result<(), McpError> {
-        let mut w = self.stdin.lock_recover();
-        writeln!(w, "{}", v).map_err(|e| {
-            McpError::new(
-                "process_died",
-                format!("寫入 MCP server stdin 失敗：{}", e),
-                "server 程序可能已結束；重新測試連線會重啟它，並看 stderr 尾巴找原因。",
-            )
-        })?;
-        w.flush().map_err(|e| {
-            McpError::new("process_died", format!("MCP server stdin flush 失敗：{}", e), "重新測試連線。")
+        let result = {
+            let mut w = self.stdin.lock_recover();
+            writeln!(w, "{}", v).and_then(|_| w.flush())
+        };
+        result.map_err(|e| {
+            // v0.24.6：pipe closed（Windows os error 232 / BrokenPipe）
+            // = server 已結束；附 stderr 尾巴白話說明，不假死。
+            let tail = self.stderr_tail.lock_recover().clone();
+            let tail = tail.trim();
+            let tail_part = if tail.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " server 的錯誤輸出尾巴：{}",
+                    tail.chars().take(1000).collect::<String>()
+                )
+            };
+            if effects::is_broken_pipe(&e) {
+                McpError::new(
+                    "process_died",
+                    format!(
+                        "MCP server 已結束、連線管線已關閉（{}）。可能原因：server 啟動失敗（例如 Windows 命令列太長被 cmd 擋下）或被關閉。{}",
+                        e, tail_part
+                    ),
+                    "重新測試連線會重啟它；若反覆發生，檢查 command/args 與 server 設定。",
+                )
+            } else {
+                McpError::new(
+                    "process_died",
+                    format!("寫入 MCP server stdin 失敗：{}。{}", e, tail_part),
+                    "server 程序可能已結束；重新測試連線會重啟它。",
+                )
+            }
         })
     }
 

@@ -109,6 +109,40 @@ pub fn read_json<P: AsRef<Path>>(path: P) -> io::Result<serde_json::Value> {
 pub fn command<S: AsRef<OsStr>>(program: S) -> Command {
     Command::new(program)
 }
+/// v0.24.6：子程序命令列保守上限（字元）。Windows 經 cmd.exe 啟動
+/// .cmd/.bat shim 時，cmd 命令列上限 8191 字元，超過會在啟動瞬間被
+/// 擋下（"The command line is too long."），子程序直接結束、寫 stdin
+/// 變成 pipe closed（os error 232）。CreateProcess 本身上限約 32767，
+/// 但經 cmd 就先被 8191 卡住。Meowse 自設 7000 保守上限：長內容改走
+/// stdin/檔案傳遞，命令列只放短參數與路徑，超限明確報錯不截斷。
+pub const CMD_LINE_SAFE_LIMIT: usize = 7000;
+
+/// 估算子程序命令列長度（字元，保守高估：每參數加引號與空白、
+/// 內嵌引號/反斜線加倍、batch 包裝加 cmd.exe /D /S /C 額外開銷）。
+/// batch_wrap=true 表示經 cmd.exe /D /S /C "<prog>" "<args...>" 啟動。
+pub fn estimated_cmd_line_len(program: &str, args: &[&str], batch_wrap: bool) -> usize {
+    fn quoted_len(a: &str) -> usize {
+        a.chars().count() + 2 + a.chars().filter(|c| *c == '"' || *c == '\\').count()
+    }
+    let mut n = quoted_len(program);
+    for a in args {
+        n += 1 + quoted_len(a);
+    }
+    if batch_wrap {
+        // cmd.exe + " /D /S /C " + 最外層一對引號
+        n += "cmd.exe".len() + " /D /S /C ".len() + 2;
+    }
+    n
+}
+
+/// pipe 已關閉判定：Unix BrokenPipe、Windows ERROR_NO_DATA (232，
+/// "The pipe is being closed.") 與 ERROR_BROKEN_PIPE (109)。
+/// 子程序已結束時寫 stdin 會拿到這類錯誤，呼叫端應轉白話訊息、
+/// 撈 stderr 尾巴，不要 panic 或假死等回應。
+pub fn is_broken_pipe(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::BrokenPipe || matches!(e.raw_os_error(), Some(232) | Some(109))
+}
+
 pub fn spawn_child(cmd: &mut Command) -> io::Result<Child> {
     audit("spawn", &format!("{:?}", cmd.get_program()));
     cmd.spawn()

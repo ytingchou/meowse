@@ -251,6 +251,7 @@ GET 路徑不得經閘門新增 spawn——閘門只搬移既有呼叫點，不�
 | 發版前 | `python3 tools/canary_check.py --strict` + `docs/canary.zh-TW.md` 分階段清單 |
 | 任何文字檔 | `cargo test --test secret_scan`（密鑰零命中，連假值都不行） |
 | fx 閘門 / assets/js | `cargo test --test v240_fx_gate` |
+| Pi spawn / 命令列長度 / pipe closed | `cargo test --test v246_cmd_line_limit`（cmd 8191 守門 7000、長 prompt 走檔案、啟動即結束重試一次、pipe closed 白話；fast 閘門已含）。硬規則：長內容（system prompt 等）不得塞命令列參數，超限改 stdin/檔案，命令列只放短參數與路徑 |
 | extensions / 工具名 / pi.on 事件 / 全域註冊 | `cargo test --test v245_extension_conflict_rules`（衝突預防；fast 閘門已含）+ `cargo test --test v244_tool_namespace` |
 
 CI gate：`.github/workflows/verify.yml`（fmt/clippy/test/secret/boundaries

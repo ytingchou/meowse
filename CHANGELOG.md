@@ -2,7 +2,13 @@
 
 給使用者看的版本重點：這一版多了什麼、修好了什麼、升級要注意什麼。技術細節與逐版完整紀錄見 [README.zh-TW.md](README.zh-TW.md)。
 
-目前最新版：**v0.24.5**。
+目前最新版：**v0.24.6**。
+
+## v0.24.6 — 修復 Windows「command line is too long」：Pi 啟動即結束、pipe closed
+
+- 根因：Meowse 把整段 system prompt（記憶累積後可逾 20,000 字元）塞進 Pi 的命令列參數；Windows 上 pi.cmd 經 cmd.exe 啟動，cmd 命令列上限 8191 字元，超限 Pi 一啟動就被擋下結束，接著寫訊息就遇到 pipe closed（os error 232）。記憶越多越容易爆。
+- 修復：啟動前先估算命令列長度（保守上限 7000 字元）；太長就改把 system prompt 寫入暫存檔、命令列只傳檔案路徑，內容完整不截斷，session 結束自動刪檔。Pi 啟動即結束時會顯示白話錯誤（可能原因＋Pi 的錯誤輸出尾巴＋下一步），並自動改用檔案方式重試一次；pipe closed 不再只丟原始 os error。MCP server 啟動命令列同樣加守門。
+- 升級注意：重跑 `meowse install-extension` 並重開 Pi session（extension 版本同步為 0.24.6）。Windows 真機與公司 Pi 版本支援檔案路徑傳 prompt 仍待實機驗證；詳見 docs/cmd-line-limit.zh-TW.md。
 
 ## v0.24.5 — Pi extension 衝突預防規則：提前避免與其他 extension 撞名
 

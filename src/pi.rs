@@ -4,7 +4,7 @@ mod session;
 
 pub use self::discover::{cached_pi_version, find_pi, pi_version, spawn_preview, PiInfo};
 pub(crate) use self::discover::find_pi_fast;
-pub use self::session::{probe_models, split_records, EventCb, Session, SessionPool};
+pub use self::session::{plan_pi_spawn, probe_models, split_records, EventCb, PiSpawnPlan, Session, SessionPool};
 pub(crate) use self::session::HelpWaiters;
 
 #[cfg(test)]
