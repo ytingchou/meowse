@@ -18,11 +18,22 @@ function genMainHtml(g){
     <div class="set-nav">${[["genAvatar","頭像"],["genAppearance","外觀"],["genUsage","用量"],["genProactive","主動與通知"],["genAdvanced","進階"]]
       .map(([id,l])=>`<button class="chip" data-gennav="${id}">${l}</button>`).join("")}</div>
     <div class="card"><div class="row">${avatarHtml("sm","idle",cfg.avatar||{})}
-      <span class="grow"><strong>${esc(cfg.assistantName||"喵斯")}</strong><br>
-      <span class="muted small">Meowse 本地助理 · v${esc(status.version)}${status.demo?" · 示範模式":""}</span></span></div></div>
+      <span class="grow"><strong data-identity-name>${esc(cfg.assistantName||"喵斯")}</strong><br>
+      <span class="muted small">Meowse 本地助理 · v${esc(status.version)}${status.demo?" · 示範模式":""}</span></span></div>
+      <div class="field" style="margin-top:10px"><label for="cfgAssistantName">助理名字</label>
+        <input id="cfgAssistantName" data-identity-field="assistantName" maxlength="24"
+          value="${esc(cfg.assistantName||"喵斯")}"></div>
+      <div class="field"><label for="cfgAssistantEmoji">頭像 emoji</label>
+        <input id="cfgAssistantEmoji" data-identity-field="assistantEmoji" maxlength="4"
+          value="${esc(cfg.assistantEmoji||"🐱")}"></div>
+      <div class="field"><label for="cfgPersonality">個性（vibe）</label>
+        <input id="cfgPersonality" data-identity-field="personality" maxlength="200"
+          value="${esc(cfg.personality||"")}" placeholder="例如：直接實用、先給結論、繁體中文">
+        <span class="muted small">改完離開欄位就儲存，全介面馬上生效，不用重新整理、不用重啟；進行中的對話下一則訊息起用新名字與個性。</span></div>
+    </div>
     <h4 id="genAvatar">頭像</h4>
     <div class="card" style="text-align:center">
-      <span class="avatar" id="avPreview" style="width:96px;height:96px;margin:4px auto" data-avstate="idle">${cfg.avatar&&cfg.avatar.image?`<img src="${esc(cfg.avatar.image)}" alt="">`:avatarSvg(cfg.avatar||{})}</span>
+      <span class="avatar" id="avPreview" style="width:96px;height:96px;margin:4px auto" data-avstate="idle" data-avatar-live="1">${cfg.avatar&&cfg.avatar.image?`<img src="${esc(cfg.avatar.image)}" alt="">`:avatarSvg(cfg.avatar||{})}</span>
       <p class="muted small">也可以直接在對話裡說「把你的頭像戴上墨鏡」「換成粉紅色」。</p>
       <div class="row" style="justify-content:center;flex-wrap:wrap">
       ${[["orange","橘"],["gray","灰"],["black","黑"],["white","白"],["pink","粉"],["blue","藍"],["mint","薄荷"],["purple","紫"]].map(([v,l])=>
@@ -312,20 +323,32 @@ function bindGenNavAvatar(saveCfg){
       el.scrollIntoView({behavior:"smooth",block:"start"})}});
   $$("#setBody [data-common-pane]").forEach(b=>b.onclick=()=>{
     state.setPane=b.dataset.commonPane;renderSetNav();guard(renderSetPane())});
+  [["cfgAssistantName","assistantName","名字"],["cfgAssistantEmoji","assistantEmoji","頭像 emoji"],
+   ["cfgPersonality","personality","個性"]].forEach(([id,field,label])=>{
+    const el=$("#"+id);if(!el)return;
+    el.onchange=()=>guard((async()=>{
+      try{
+        const r=await put("/api/identity",{[field]:el.value.trim()});
+        applyIdentity(r);
+        toast(field==="assistantName"?`好，從現在起叫我「${r.assistantName}」，不用重新整理`
+          :`${label}已更新，馬上生效，不用重新整理`);
+      }catch(e){el.value=state.identity[field]||"";throw e}
+    })())});
   const avApply=async(spec)=>{const r=await post("/api/avatar/apply",{avatar:spec});
-    state.identity.avatar=r.avatar;renderHeaderAvatar();guard(renderSetPane())};
+    applyIdentity({...state.identity,avatar:r.avatar});guard(renderSetPane())};
   const avMerge=async(patch)=>{const cur={...(state.identity.avatar||{}),...patch};delete cur.image;await avApply(cur)};
   $$("#setBody [data-avcolor]").forEach(b=>b.onclick=()=>guard(avMerge({color:b.dataset.avcolor})));
   $$("#setBody [data-avacc]").forEach(b=>b.onclick=()=>guard(avMerge({accessory:b.dataset.avacc})));
   $$("#setBody [data-avexpr]").forEach(b=>b.onclick=()=>guard(avMerge({expression:b.dataset.avexpr})));
   $("#avReset").onclick=()=>guard((async()=>{const r=await post("/api/avatar/apply",{reset:true});
-    state.identity.avatar=r.avatar;renderHeaderAvatar();guard(renderSetPane())})());
+    applyIdentity({...state.identity,avatar:r.avatar});guard(renderSetPane())})());
   $("#avUpload").onchange=e=>{const f=e.target.files[0];if(!f)return;
     const rd=new FileReader();rd.onload=()=>guard(avApply({...(state.identity.avatar||{}),image:String(rd.result)}));
     rd.readAsDataURL(f)};
   $$("#setBody [data-theme]").forEach(b=>b.onclick=async()=>{
     state.config.theme=b.dataset.theme;applyTheme();
-    await put("/api/identity",{theme:b.dataset.theme});guard(renderSetPane())});
+    applyIdentity(await put("/api/identity",{theme:b.dataset.theme}));
+    guard(renderSetPane())});
   $$("#setBody [data-accent]").forEach(b=>b.onclick=async()=>{
     state.config.accent=b.dataset.accent;applyTheme();
     await put("/api/config",{accent:b.dataset.accent});guard(renderSetPane())});

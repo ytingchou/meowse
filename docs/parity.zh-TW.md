@@ -166,7 +166,7 @@ Top 10 之外但同樣明顯：語音只有瀏覽器 STT/TTS（無即時語音�
 | Muse 功能 | Meowse 現況 | v0.2 補齊方式 | 做不到的原因與替代方案 |
 |---|---|---|---|
 | 五分頁之 Library：spaces、文件、媒體、檔案分類瀏覽（Files／Media／System Files）、排序、格狀／清單、多選刪除 | 部分：「成果庫」單一檔案列表＋iframe 預覽 | Library 分頁：Spaces／文件／媒體／系統檔案四區；搜尋、排序、格狀／清單切換、多選刪除；系統檔案＝Meowse 資料目錄唯讀瀏覽（標示「這是喵斯自己的檔案」） | — |
-| Spaces：靜態頁＋互動 app（自帶資料庫、跨重啟保存）、側欄釘選、版本還原、刪除不可復原警告 | 部分：`workspace/spaces/` HTML/Markdown 預覽下載，無 app 資料層、無版本 | Space 約定：資料夾＋`space.json`（標題、圖示）；互動 app 以 localStorage／IndexedDB 存資料（或 Meowse 提供 per-space JSON key-value API）；每次 agent 修改存版本快照可還原；釘選到側欄 spaces 區 | 雲端託管 ☁️；本地 space 只在 Meowse 開著時可開，須明說 |
+| Spaces：靜態頁＋互動 app（自帶資料庫、跨重啟保存）、側欄釘選、版本還原、刪除不可復原警告 | 部分：`workspace/spaces/` HTML/Markdown 預覽下載，無 app 資料層、無版本 | Space 約定：資料夾＋`space.json`（標題、圖示）；互動 app 以 postMessage bridge 存資料（space-action 資料層／space-state key-value；沙箱 opaque origin 下 localStorage／IndexedDB 不可用，見 sandbox-same-origin-audit.zh-TW.md）；每次 agent 修改存版本快照可還原；釘選到側欄 spaces 區 | 雲端託管 ☁️；本地 space 只在 Meowse 開著時可開，須明說 |
 | 文件產出：PDF／Word／試算表／簡報／Markdown，進 Library 可下載 | 部分：檔案可下載，格式靠 agent／Pi 工具產出 | Library 依格式圖示與預覽（Markdown 渲染、圖片、PDF 內嵌、CSV 表格）；agent 產出約定放 `workspace/library/` 自動入庫 | Office 格式產生依賴 Pi 環境工具；無工具時誠實報錯不假裝 |
 | 文件編輯：Markdown 在檢視器直接編輯、簡報 inline 編輯 | 部分：記憶檔可編輯，Library 檔案唯讀 | Markdown 文件在 Library 內編輯儲存；其他格式唯讀＋「請喵斯修改」一鍵帶入對話 | 簡報 inline 編輯工程量大，v0.2 不做，替代如左 |
 | 釘選／重新命名／分享／下載選單 | 部分：僅預覽／下載 | 每項目選單：釘選、改名、下載、刪除（進回收桶）、在對話中討論 | — |

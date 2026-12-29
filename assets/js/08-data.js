@@ -265,7 +265,7 @@ async function renderStatusPanel(){
   const tabs=[["activity","活動"+(unread?`（${unread}）`:"")],["approvals","待核准"+(pend?`（${pend}）`:"")],["upcoming","即將到來"],["identity","身分"]];
   setHtml(panel,`
     <div class="sp-head">${avatarHtml("sm")}
-      <strong class="grow">${esc(state.identity.assistantName||"喵斯")}</strong>
+      <strong class="grow" data-identity-name>${esc(state.identity.assistantName||"喵斯")}</strong>
       <button class="icon-btn" id="spClose" aria-label="關閉面板">${icon("x",18)}</button></div>
     <div class="sp-tabs">${tabs.map(([v,l])=>
       `<button data-sptab="${v}" class="${state.spTab===v?"active":""}">${l}</button>`).join("")}</div>

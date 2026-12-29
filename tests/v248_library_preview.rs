@@ -24,6 +24,7 @@ fn tmp_home(tag: &str) -> PathBuf {
 }
 fn req(method: &str, path: &str, auth: Option<&str>, body: Value) -> Request {
     let mut headers = HashMap::new();
+    headers.insert("host".to_string(), "127.0.0.1:8765".to_string());
     if let Some(a) = auth {
         headers.insert(["x-meowse", "token"].join("-"), a.to_string());
     }
@@ -144,9 +145,15 @@ fn v248_html_preview_relative_resources_and_traversal() {
         "不可 allow-same-origin: {csp}"
     );
     assert!(csp.contains("object-src 'none'"), "CSP 應擋 object: {csp}");
+    // v0.24.9 connect-src 只放行受限連結目錄 path（同目錄靜態 fetch），
+    // 不是整個同源；細節見 tests/v249_library_preview_fetch.rs
     assert!(
-        csp.contains("connect-src 'none'"),
-        "library HTML 不可連 API/外網 fetch: {csp}"
+        csp.contains("connect-src http") && csp.contains("/api/spaces/preview/"),
+        "library HTML fetch 應限受限連結目錄: {csp}"
+    );
+    assert!(
+        !csp.contains("connect-src 'self'"),
+        "不可放行整個同源 fetch: {csp}"
     );
     // 相對圖片/CSS/JS：以頁面 URL 目錄解析（瀏覽器相對解析等價路徑）
     let dir = url.rsplit_once('/').unwrap().0.to_string();
@@ -221,7 +228,7 @@ fn v248_markdown_preview_shell_and_lazy_asset() {
         url.starts_with("/api/spaces/preview/"),
         "MD 開啟連結應走 preview: {url}"
     );
-    // 新分頁：渲染殼（懶載入本機 renderer，無 CDN），raw 走 ?raw=1
+    // 新分頁：自包含渲染殼（renderer+原文內嵌、零 fetch，無 CDN），raw 走 ?raw=1
     let r = call(&app, "GET", &url, None, json!({}));
     assert_eq!(r.status, 200, "{}", r.body);
     assert!(
@@ -230,9 +237,10 @@ fn v248_markdown_preview_shell_and_lazy_asset() {
         r.ct
     );
     assert!(
-        r.body.contains("/assets/library-preview.js"),
-        "應懶載入本機 renderer"
+        !r.body.contains("/assets/library-preview.js") && !r.body.contains("fetch("),
+        "v0.24.9 殼自包含：不可外部載入 renderer 或 fetch 原文"
     );
+    assert!(r.body.contains("libMdHtml"), "殼應內嵌 renderer");
     assert!(
         !r.body.contains("cdn") && !r.body.contains("src=\"http"),
         "不可引用外部 CDN: {}",

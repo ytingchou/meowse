@@ -1,4 +1,4 @@
-# Library HTML / Markdown 預覽（v0.24.8）
+# Library HTML / Markdown 預覽（v0.24.9）
 
 公司內部 wiki 匯出的 HTML、以及含 Mermaid 圖表的 Markdown，現在都能在
 Library 裡直接預覽，不必先下載或開外部程式。
@@ -14,8 +14,14 @@ Library 裡直接預覽，不必先下載或開外部程式。
   不進 URL）。頁面 URL 本身帶目錄路徑，所以相對路徑
   `<img src="images/x.png">`、相對 CSS/JS/字型/影音都能正確載入。
   回應帶 CSP `sandbox allow-scripts`（opaque origin）加資源收緊：
-  script/style 只准同目錄與 inline、`connect-src 'none'`（不能 fetch
-  Meowse API 或外網）、`object-src/frame-src/base-uri/form-action 'none'`。
+  script/style 只准同目錄與 inline、`object-src/frame-src/base-uri/
+  form-action 'none'`。`connect-src` 只放行自己這條受限連結目錄的
+  path 前綴（v0.24.9）：wiki 內 `fetch('data.json')` 這類相對靜態
+  資源可用（preview 範圍內回應帶 `Access-Control-Allow-Origin: *`
+  供 opaque origin 讀取），fetch Meowse API 或外網仍被 CSP 擋下、
+  API 回應不給 CORS 標頭且需主 token。帶自訂 header 的 fetch 需要
+  CORS preflight、目前不支援；同目錄其他 HTML/MD/文字檔 fetch
+  同樣被副檔名白名單拒絕。
 - **相對資源範圍**：受限連結只能讀入口檔所在目錄子樹內的靜態資源
   （圖片/CSS/JS/JSON/字型/影音/PDF 副檔名白名單）；同目錄其他
   HTML/Markdown/文字檔、父目錄、路徑穿越（`../`、編碼、反斜線）
@@ -52,16 +58,30 @@ Library 裡直接預覽，不必先下載或開外部程式。
     顯示「尚未支援離線渲染」加原始碼，不假裝渲染。
   安全比照 mermaid `securityLevel: strict` 方向：標籤文字一律
   escape、`click`/連結指令忽略、圖表內不產生可執行連結。
-- **新分頁開啟 Markdown**：同樣走 preview 連結，回渲染殼頁面
-  （CSP sandbox + 懶載入本機 renderer + 相對圖片），
-  `?raw=1` 可看原始 Markdown。
+- **新分頁開啟 Markdown**：同樣走 preview 連結，回**自包含**渲染
+  殼頁面（v0.24.9）：renderer 與 Markdown 原文由伺服器端內嵌、
+  零 fetch、零外部載入，相對圖片仍走受限連結目錄。`?raw=1`
+  直接導覽可看原始 Markdown。渲染失敗時顯示白話訊息與下一步
+  （回 Library 看原始碼、或加 `?raw=1`），不只丟 TypeError。
+- **為何不能 fetch（v0.24.8 bug）**：殼在 CSP `sandbox
+  allow-scripts` 下是 opaque origin（無 allow-same-origin），
+  `fetch('?raw=1')` 變跨源請求、回應無 CORS 標頭，被瀏覽器擋成
+  `TypeError: Failed to fetch`。修法不可加 allow-same-origin
+  （預覽內容會拿到 Meowse token/API/localStorage）；改內嵌內容
+  後 CSP 收緊為 `script-src 'unsafe-inline'`、`connect-src 'none'`，
+  原文以 JSON 字串跳脫 `</`、`<!--` 內嵌、不可突破 script 區塊。
+  Library 內預覽在主頁面同源渲染、renderer 懶載入，不受此影響。
 
 ## 檢查
 
-`tests/v248_library_preview.rs` 納入 fast 閘門：真 App API 驗證相對
-圖片/CSS/JS 載入、穿越與越界拒絕、CSP 沙箱斷言、外部圖片改寫、
-Markdown 殼與懶載入 asset、主頁面不內嵌 renderer；renderer 純邏輯
-以 node 真跑（Markdown 渲染、Mermaid flowchart/sequence、XSS
-escape、外部圖片 click-to-load、不支援圖型降級）；前端接線守衛
-（sandbox 空值、原始碼/編輯保留、Space bridge 不退化）。
+`tests/v248_library_preview.rs` 與 `tests/v249_library_preview_fetch.rs`
+納入 fast 閘門：真 App API 驗證相對圖片/CSS/JS 載入、穿越與越界
+拒絕、CSP 沙箱斷言、外部圖片改寫、Markdown 自包含殼（零 fetch、
+原文內嵌跳脫）與懶載入 asset、主頁面不內嵌 renderer；v249 另以
+node 真跑殼 boot（fetch 被呼叫即失敗）證明渲染不依賴 fetch，並驗
+HTML `connect-src` 只限受限連結目錄、ACAO 只給 preview 範圍、
+Space 相對靜態 fetch 可讀；renderer 純邏輯以 node 真跑（Markdown
+渲染、Mermaid flowchart/sequence、XSS escape、外部圖片
+click-to-load、不支援圖型降級）；前端接線守衛（sandbox 空值、
+原始碼/編輯保留、Space bridge 不退化）。
 真瀏覽器目視（wiki 匯出 HTML 實際版面、Windows 真機）待實機驗證。

@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.24.8
+# Meowse（喵斯）v0.24.11
 
 > 本檔是詳細文件（逐版紀錄／功能對照／架構）。GitHub 首頁與快速上手見 [README.md](README.md)，使用者版更新重點見 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -15,12 +15,35 @@ Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) �
 
 ## 同事試用包
 
-- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.8（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
+- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.11（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
 - [docs/pilot-tasks.zh-TW.md](docs/pilot-tasks.zh-TW.md) — 15 分鐘任務卡（含催進度與連線互加）
 - [docs/pilot-feedback.zh-TW.md](docs/pilot-feedback.zh-TW.md) — 試用回饋表（含 A/B 對照量測）
 - [docs/pilot-host-guide.zh-TW.md](docs/pilot-host-guide.zh-TW.md) — 主持人手冊（發放前檢查、招募、兩週 A/B 陪跑、彙整）
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)；分享與範本見 [docs/sharing-templates.zh-TW.md](docs/sharing-templates.zh-TW.md)。
+
+## v0.24.11 主對話選單簡化＋送出未確認卡修復＋Space sandbox 儲存降級（合併版）
+
+- **合併版**：一次包含 v0.24.9（Markdown fetch）、v0.24.10（改名即時生效）與本版三項，升級只需裝這一版。
+- **主對話 menu**：`chatMenuItems()` 純函式，主對話只回「重新命名」，不顯示釘選/設為主對話/封存/刪除，清單釘選圖示也不顯示在主對話；side chat 完整項目不變。檢查：`tests/main_chat_menu.rs`（node 真跑）納入 fast 閘門。
+- **pending-send 修復**：根因是樂觀訊息沒帶 `clientId`，`pendingSendState()` 當下判定認不出已在對話而誤跳「上次送出未確認」殘卡（Library 討論送出最容易中）。修法：樂觀訊息帶 `clientId:tmpId`；`clearPendingSend(clientMsgId)` 只清自己那筆（成功/HTTP 明確拒絕才清、斷線保留、切對話不誤清他人 pending）。檢查：`tests/v249_pending_send_resume.rs` 納入 fast 閘門。
+- **Space sandbox storage**：六範本共用 `meowse-storage-core`（probe＋try/catch）：bridge 持久化與獨立 localStorage 模式不變，sandbox 無 bridge 時記憶體模式＋白話提示，不再丟 SecurityError；allow-same-origin 維持關閉，全域稽核見 docs/sandbox-same-origin-audit.zh-TW.md。檢查：`tests/v2411_space_sandbox_storage.rs` 納入 fast 閘門。
+- **升級注意**：重跑 `meowse install-extension` 並重開 Pi session（extension 版本同步為 0.24.11，行為不變）。真瀏覽器目視與 Windows 真機待驗。
+
+## v0.24.10 改名/個性/頭像即時生效（免重新整理、免重啟）
+
+- **根因**：前端只在載入時抓一次身分、設定頁沒有改名欄位（狀態面板「改名字」只預填對話、agent 又沒有改名工具）；後端改身分不推 SSE（設定同步匯入推的 config 事件前端沒接）；Pi session 簽名不含名字/emoji/個性，進行中對話一直用舊 system prompt，只能重啟；IDENTITY.md 與 config 名字不一致；Bot 包沒排程時人設默默不套用。
+- **修法**：`broadcast_identity()` 單一推播入口（/api/identity、/api/config 身分欄位、avatar、agent avatar 直接套用、範本/同步匯入全走它）；前端 `applyIdentity()` 一次更新標題列/分頁標題/輸入框提示/歡迎語/狀態/設定/對話所有名字與頭像，SSE 接 identity+config 事件跨分頁同步；設定＞一般新增名字/emoji/個性欄位、狀態面板直接跳輸入框改名；`session_signature()` 納入身分+本地核准 env+時區，進行中對話下一則訊息自動以新 prompt 重啟 session 並重放上下文（正在跑的那輪不中斷）；IDENTITY.md 三行同步；無排程範本也套用人設。仍需重啟：bindAddr/系統匣/全域快捷鍵（介面已標示）；MCP 清單不在簽名內（工具經 meowse_mcp_list 即時查）。
+- **檢查**：`tests/v2410_identity_live.rs` 納入 fast 閘門（真 API+真 SSE 四路徑推播、IDENTITY.md 同步、簽名守衛、applyIdentity node 真跑、接線守衛）。真瀏覽器目視與 Windows 真機待驗，詳見 docs/identity-live.zh-TW.md。
+- **升級注意**：重跑 `meowse install-extension` 並重開 Pi session（extension 版本同步為 0.24.10，行為不變）。
+
+## v0.24.9 Markdown 預覽 fetch 修復（sandbox opaque origin）
+
+- **根因**：v0.24.8 新分頁 MD 殼在 CSP `sandbox allow-scripts`（opaque origin、無 allow-same-origin）下 `fetch(location.pathname+'?raw=1')` 抓原文、並外部載入 renderer；opaque origin fetch 為跨源請求且回應無 CORS 標頭，被擋成 `TypeError: Failed to fetch`。
+- **修法（不加 allow-same-origin）**：殼改自包含——伺服器端內嵌 renderer（同一份 `15-library-preview.js`）與 MD 原文（JSON 字串跳脫 `</`、`<!--`、U+2028/29，原文不可突破 script 區塊），零 fetch、零外部 script；CSP 收緊 `script-src 'unsafe-inline'`、`connect-src 'none'`。Library 內預覽維持懶載入 renderer（主頁面同源、無此問題），主頁面首載不變。渲染失敗白話訊息＋下一步（原始碼檢視／`?raw=1`）。
+- **HTML/Space 同類掃描**：Library 新分頁 HTML 的 CSP `connect-src` 改為只放行該受限連結目錄 path 前綴（http/https 同 Host、Host 不合法 fail closed 回 `'none'`），preview 範圍內靜態資源回應加 `Access-Control-Allow-Origin: *`，故 wiki 內 `fetch('data.json')` 可讀；fetch API/外網仍被 CSP 擋，API 不給 ACAO 且需主 token，同目錄 HTML/MD/txt 與穿越仍拒絕。Space 相對靜態 fetch 因 ACAO 同樣可讀（CSP 維持 sandbox allow-scripts）。自訂 header fetch 需 preflight、未支援（誠實降級）。
+- **檢查**：`tests/v249_library_preview_fetch.rs` 納入 fast 閘門（殼零 fetch/內嵌跳脫/CSP、node 真跑殼 boot 且 fetch 被呼叫即爆、HTML connect-src path 限定＋ACAO 範圍、Space 相對 fetch）。真瀏覽器目視與 Windows 真機待驗。
+- **升級注意**：重跑 `meowse install-extension` 並重開 Pi session（extension 版本同步為 0.24.9，行為不變）。
 
 ## v0.24.8 Library HTML/Markdown 預覽（沙箱渲染＋相對資源＋Mermaid）
 

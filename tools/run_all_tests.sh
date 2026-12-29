@@ -45,8 +45,8 @@ if [ "$LAYER" = "fast" ] || [ "$LAYER" = "full" ]; then
   else
     echo "WARN: rustfmt not installed; fmt check skipped locally (CI enforces it)"
   fi
-  step "secret_scan + v23_invariants + v245 extension conflict rules + v246 cmd line limit + v247 scroll follow + v248 library preview (fast gate)"
-  cargo test --offline --locked --test secret_scan --test v23_invariants --test v245_extension_conflict_rules --test v246_cmd_line_limit --test v247_scroll_follow --test v248_library_preview
+  step "secret_scan + v23_invariants + v245 extension conflict rules + v246 cmd line limit + v247 scroll follow + v248 library preview + v249 preview fetch + v249 pending send resume + v2410 identity live + v2411 space sandbox storage + main chat menu (fast gate)"
+  cargo test --offline --locked --test secret_scan --test v23_invariants --test v245_extension_conflict_rules --test v246_cmd_line_limit --test v247_scroll_follow --test v248_library_preview --test v249_library_preview_fetch --test v249_pending_send_resume --test v2410_identity_live --test v2411_space_sandbox_storage --test main_chat_menu
 fi
 
 if [ "$LAYER" = "e2e" ] || [ "$LAYER" = "full" ]; then

@@ -191,19 +191,21 @@ async function sendText(text,behaviorOverride){
   state.firstUnreadId="";
   /* v0.24.7 送出即恢復跟隨捲到最新（關閉時不捲、按鈕提示） */
   scrollFollowSend();
-  if(state.chat){state.chat.messages.push({id:tmpId,role:"user",
+  /* v0.24.9 樂觀訊息帶 clientId：renderMessages 當下 pending 判定
+     才認得這則已在對話，不誤跳「上次送出未確認」殘留在頂部 */
+  if(state.chat){state.chat.messages.push({id:tmpId,clientId:tmpId,role:"user",
     text:(behavior==="steer"?"↪ 插話：":behavior==="followUp"?"⏭ 排隊：":"")+text,steps:[],ts:Date.now(),reactions:[],
     replyQuote:body.replyQuote||""});renderMessages()}
   setRunning(true);paintStream();
   try{await post(`/api/chats/${state.chatId}/messages`,body);
-    try{store.remove("meowse-pending-send")}catch(e){}
+    clearPendingSend(tmpId);
     saveChatUi();}
   catch(e){
     /* v0.19.2 樂觀訊息失敗自動回滾：移除暫時泡泡、還原輸入/附件/引用，可直接重試。
        插話/排隊送出失敗時原本那輪還在跑，不可清掉處理中狀態與串流文字；
        伺服器有回應（HTTP 錯誤）代表確定沒接受，清掉 pending-send 避免
        之後跳「上次送出未確認」跟已回滾的輸入框互相矛盾（斷線才保留）。 */
-    if(e.status)try{store.remove("meowse-pending-send")}catch(_){}
+    if(e.status)clearPendingSend(tmpId);
     if(!wasRunning){clearStreamBubble();setRunning(false)}
     if(state.chat)state.chat.messages=state.chat.messages.filter(m=>m.id!==tmpId);
     renderMessages();if(wasRunning)paintStream();
@@ -362,7 +364,16 @@ function handleEvent(d){
     case "token-rotated":if(d.token){token=d.token;
       replaceUrl(null,"","/?"+["to","ken"].join("")+"="+encodeURIComponent(token));connectSSE();
       toast("連線已自動更新，不用做任何事")}break;
-    case "avatar":state.identity.avatar=d.avatar||{};renderHeaderAvatar();avatarPop();break;
+    case "identity":applyIdentity(d.identity);avatarPop();break;
+    case "config":guard((async()=>{
+      /* 設定同步匯入等整包變更：靜默重抓身分與設定即時套用，免重整 */
+      const [id,cfg]=await Promise.all([get("/api/identity").catch(()=>null),
+        get("/api/config").catch(()=>null)]);
+      if(cfg)state.config={...state.config,...cfg};
+      if(id)applyIdentity(id);
+      applyI18n();renderNav();
+    })());break;
+    case "avatar":applyIdentity({...state.identity,avatar:d.avatar||{}});avatarPop();break;
     case "reload":if(mine)guard(openChat(state.chatId));break;
     case "running":markListRunning(d.chatId,!!d.running);if(mine){setRunning(!!d.running);if(!d.running){clearStreamBubble();renderQueue(null)}}break;
   }

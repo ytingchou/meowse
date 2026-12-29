@@ -65,8 +65,14 @@ function call(action, params) {
   return new Promise((resolve, reject) => {
     const id = "req-" + (++seq);
     pending[id] = { resolve, reject };
-    parent.postMessage({ meowse: "space-action", id, action, params: params || {} }, "*");
-    setTimeout(() => { if (pending[id]) { delete pending[id]; reject(new Error("bridge 逾時")); } }, 15000);
+    try {
+      parent.postMessage({ meowse: "space-action", id, action, params: params || {} }, "*");
+    } catch (e) {
+      delete pending[id];
+      reject(new Error("無法連到 Meowse，請回 Meowse 的 Library 裡開啟這個 Space"));
+      return;
+    }
+    setTimeout(() => { if (pending[id]) { delete pending[id]; reject(new Error("無法連到 Meowse，請回 Meowse 的 Library 裡開啟這個 Space")); } }, 15000);
   });
 }
 addEventListener("message", (e) => {
@@ -93,7 +99,9 @@ async function refresh() {
     });
     document.getElementById("err").textContent = "";
   } catch (err) {
-    document.getElementById("err").textContent = "讀取失敗：" + err.message;
+    document.getElementById("err").textContent = parent === window
+      ? "目前是新分頁開啟，沒有 Meowse bridge，資料無法讀寫、變更不會保存。請回 Meowse 的 Library 裡開啟這個 Space。"
+      : "讀取失敗：" + err.message;
   }
 }
 document.getElementById("add").onclick = async () => {

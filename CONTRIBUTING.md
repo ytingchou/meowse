@@ -127,6 +127,26 @@ Pi 的工具/事件/command 是全域共用表，Meowse 不是唯一 extension
 cargo test --test secret_scan   # 必須零命中
 ```
 
+## Space/Library 沙箱（硬規則）
+
+Space、widget、Library HTML/Markdown 預覽都在沙箱 opaque origin
+執行（iframe `sandbox="allow-scripts"` 或 CSP `sandbox
+allow-scripts`），**永遠不加 `allow-same-origin`**——加了，wiki／
+第三方 HTML 就能讀 Meowse token、打 API、讀主頁面儲存。
+
+- 範本與內建 Space 程式碼不得裸用 localStorage、sessionStorage、
+  IndexedDB、`document.cookie`、BroadcastChannel、Cache Storage、
+  service worker、WebSocket、XHR/fetch Meowse API、`window.top`；
+  唯一例外是範本內 `meowse-storage-core` 標記區段的安全包裝
+  （探測＋try/catch＋記憶體 fallback）。
+- 持久化走 postMessage bridge：Space 用 `space-action`（資料層
+  actions）或 `space-state`（key-value），widget 用
+  `window.meowseWidget`。bridge 不可用（新分頁開啟等）時白話提示
+  資料不會保存＋下一步，不丟英文原始錯誤、不假裝已儲存。
+- 完整盤點與逐項處置見
+  [`docs/sandbox-same-origin-audit.zh-TW.md`](docs/sandbox-same-origin-audit.zh-TW.md)；
+  檢查是 `tests/v2411_space_sandbox_storage.rs`。
+
 ## 測試入口（改哪裡、跑哪條）
 
 | 改動 | 先跑 |
@@ -141,6 +161,7 @@ cargo test --test secret_scan   # 必須零命中
 | 結構複雜度 | `python3 tools/complexity.py`（目標 ≤ 23.42） |
 | 任何文字檔 | `cargo test --test secret_scan` |
 | extensions／工具名／全域註冊 | `cargo test --test v245_extension_conflict_rules` |
+| Space 範本／Library 沙箱／bridge | `cargo test --test v2411_space_sandbox_storage` |
 
 CI gate 在 `.github/workflows/verify.yml`（fmt/clippy/test/密鑰/
 邊界＋python 檢查）；workflow 檔需 repo 擁有者手動貼上才生效。

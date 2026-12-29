@@ -70,7 +70,8 @@ impl App {
                     store.save();
                     drop(store);
                     self.broadcast("*", json!({"type": "avatar", "avatar": merged}));
-                    Ok(json!({"ok": true, "avatar": merged, "message": "新頭像已套用"}))
+                    self.broadcast_identity();
+                    Ok(json!({"ok": true, "avatar": merged, "message": "新頭像已套用，介面已即時更新"}))
                 } else {
                     push_card(&mut store, &chat_id, "新頭像預覽",
                         json!({"type": "avatarPreview", "avatar": merged}));

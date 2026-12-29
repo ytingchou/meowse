@@ -517,8 +517,12 @@ fn spaces_library_versions_state_trash_and_open_link() {
     let url = v["url"].as_str().unwrap().to_string();
     let (status, _h, body) = http_raw(srv.port, "GET", &url, None, None, &[]);
     assert_eq!(status, 200, "ftoken 連結應可開：{}", body);
-    // v0.24.8 Markdown 開啟連結回渲染殼，?raw=1 回原文
-    assert!(body.contains("library-preview.js"), "MD 連結應回渲染殼：{}", body);
+    // v0.24.9 Markdown 開啟連結回自包含渲染殼（內嵌 renderer、零 fetch），?raw=1 回原文
+    assert!(
+        body.contains("libMdHtml") && !body.contains("fetch("),
+        "MD 連結應回自包含渲染殼：{}",
+        body
+    );
     let (status, _h, body) = http_raw(srv.port, "GET", &format!("{}?raw=1", url), None, None, &[]);
     assert_eq!(status, 200);
     assert_eq!(body, "# 第一版");

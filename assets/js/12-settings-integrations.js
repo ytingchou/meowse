@@ -335,7 +335,7 @@ function netHtml(net,conns,ruleLabel,examples,firstPeer,peerName){
       </div>
     </div>
     <div class="card" id="netInviteCard">
-      <div class="row">${avatarHtml("sm","idle")}<span class="grow"><strong>${esc(net.assistantName||"喵斯")}</strong>
+      <div class="row">${avatarHtml("sm","idle")}<span class="grow"><strong data-identity-name>${esc(net.assistantName||"喵斯")}</strong>
       <span class="muted small">你的助理</span></span></div>
       <div class="field"><label>你的名字（對方看到的）</label>
         <input id="netOwner" value="${esc(net.ownerName||"")}" placeholder="例如：Yuting"></div>

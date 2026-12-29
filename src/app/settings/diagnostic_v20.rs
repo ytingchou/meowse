@@ -218,11 +218,13 @@ fn settings_import_basic(cfg: &mut Config, secs: &Value, sections: Option<&[Stri
             "notifications", "models", "locale", "permissions"];
         let skipped: Vec<&str> = canonical.iter().copied()
             .filter(|name| !applied.iter().any(|a| a == name)).collect();
+        if applied.iter().any(|a| a == "identity") { store.sync_identity_file(); }
         store.log_activity("settings", &format!("匯入設定同步包（{}）",
             if applied.is_empty() { "未套用任何區段".to_string() } else { applied.join("、") }));
         store.save();
         drop(store);
         self.broadcast("*", json!({"type": "config"}));
+        self.broadcast_identity();
         Ok(json!({"ok": true, "appliedSections": applied, "skippedSections": skipped,
             "requestedSections": sections.map(|l| json!(l)).unwrap_or(json!(null)),
             "message": if applied.is_empty() {

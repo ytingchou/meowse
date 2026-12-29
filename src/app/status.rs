@@ -100,6 +100,15 @@ impl App {
         });
     }
 
+    /// 身分（名字/emoji/個性/頭像/主題）變更即時推播：所有分頁/裝置
+    /// 收到 identity 事件立刻重繪，不用手動重新整理。改身分的每條路徑
+    /// （/api/identity、/api/config、avatar、範本/同步匯入、agent 工具）
+    /// 都要呼叫這裡，不要各自組事件。
+    pub(super) fn broadcast_identity(&self) {
+        let identity = self.store.lock_recover().identity_json();
+        self.broadcast("*", json!({"type": "identity", "identity": identity}));
+    }
+
     pub(super) fn routing(&self) -> Value {
         let models = self.models.lock_recover().clone();
         let cfg = self.store.lock_recover().db.config.clone();

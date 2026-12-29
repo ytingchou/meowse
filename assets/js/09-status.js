@@ -385,8 +385,9 @@ async function renderIdentity(body,seq){
   const core=["MEMORY.md","SOUL.md","IDENTITY.md"];
   setHtml(body,`
     <div style="text-align:center;padding:8px 0">
-      <span class="avatar" style="width:64px;height:64px;margin:0 auto" data-avstate="idle">${avatarSpec().image?`<img src="${esc(avatarSpec().image)}" alt="">`:avatarSvg(avatarSpec())}</span>
-      <div style="font-weight:650;font-size:17px;margin-top:6px">${esc(state.identity.assistantName||"喵斯")}</div>
+      <span class="avatar" style="width:64px;height:64px;margin:0 auto" data-avstate="idle" data-avatar-live="1">${avatarSpec().image?`<img src="${esc(avatarSpec().image)}" alt="">`:avatarSvg(avatarSpec())}</span>
+      <div style="font-weight:650;font-size:17px;margin-top:6px" data-identity-name>${esc(state.identity.assistantName||"喵斯")}</div>
+      <div class="muted small" data-identity-personality>${esc(state.identity.personality||"")}</div>
       <div class="row" style="justify-content:center;margin-top:8px">
         <button class="btn" id="idRename">改名字</button>
         <button class="btn" id="idAvatar">換頭像</button>
@@ -407,7 +408,14 @@ async function renderIdentity(body,seq){
     <button class="btn" id="claimSearchBtn">查出處</button></div>
     <div id="claimResults"></div>
     <div id="memEditor"></div>`);
-  $("#idRename").onclick=()=>{switchView("chat");input.value="把你的名字改成 ";input.focus();closeStatusPanel()};
+  $("#idRename").onclick=()=>guard((async()=>{
+    const v=await promptDialog("改名字","助理的新名字（改完馬上生效，不用重新整理）",
+      state.identity.assistantName||"喵斯");
+    if(v===null||!v.trim())return;
+    const r=await put("/api/identity",{assistantName:v.trim()});
+    applyIdentity(r);toast(`好，從現在起叫我「${r.assistantName}」`);
+    guard(renderStatusPanel());
+  })());
   $("#idAvatar").onclick=()=>{switchView("chat");input.value="把你的頭像改成 ";input.focus();closeStatusPanel()};
   $("#idShare").onclick=async()=>{await writeClipboard(
     `${state.identity.assistantEmoji||"🐱"} ${state.identity.assistantName||"喵斯"}（Meowse 本地助理）`);toast("已複製頭像介紹")};

@@ -509,7 +509,7 @@ async function libDetailPreview(ctx){
       /* v0.24.8 HTML 沙箱預覽：不執行 script、相對資源走目錄範圍連結 */
       setHtml(box,`<iframe id="libHtmlFrame" class="lib-preview-frame" sandbox=""
         referrerpolicy="no-referrer" title="${esc(f.name)}"></iframe>
-        <div class="lib-preview-cap"><span class="grow">沙箱預覽（不執行 script）· 外部圖片不自動載入</span>
+        <div class="lib-preview-cap"><span class="grow">沙箱預覽（不執行 script）· 外部圖片不自動載入 · 需要互動請用「開啟」新分頁（仍沙箱隔離，頁面自己的儲存不會保存）</span>
         <button class="lib-copy-btn" id="libShowSource">原始碼</button>
         <button class="lib-copy-btn" id="libHtmlReload">重新載入</button></div>
         <div id="libEditBox"></div>`);

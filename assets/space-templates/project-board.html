@@ -161,20 +161,64 @@ dialog::backdrop{background:rgba(20,22,40,.45);backdrop-filter:blur(3px)}
 
 <script>
 "use strict";
-/* ---------- Meowse Space bridge + localStorage fallback ---------- */
+/* ---------- Meowse Space bridge + 沙箱安全儲存 ---------- */
 const $=s=>document.querySelector(s);
-const pending=new Map();let seq=0,mode="local",items=[],configItem=null;
+let mode="local",items=[],configItem=null;
 let config={title:"專案看板",subtitle:"把事情推過終點線 — 拖曳卡片，或用按鈕移欄。",accent:"#6d5cff"};
-window.addEventListener("message",e=>{const d=e.data;if(!d||d.meowse!=="space-action-result")return;const p=pending.get(d.id);if(!p)return;pending.delete(d.id);clearTimeout(p.timer);if(d.ok)p.resolve(d.result);else p.reject(new Error(d.error||"儲存沒成功，請再試一次；一直失敗的話，重新整理頁面"));});
-function bridge(action,params){return new Promise((resolve,reject)=>{const id="pb-"+(++seq)+"-"+Date.now();const wait=window.parent===window?400:2500;const timer=setTimeout(()=>{pending.delete(id);reject(new Error("儲存沒成功，請再試一次"));},wait);pending.set(id,{resolve,reject,timer});try{window.parent.postMessage({meowse:"space-action",id,action,params:params||{}},"*");}catch(err){clearTimeout(timer);pending.delete(id);reject(err);}});}
-const LS_KEY=location.pathname;
-function readLocal(){try{const raw=localStorage.getItem(LS_KEY);return raw?JSON.parse(raw):null;}catch(e){return null;}}
-function writeLocal(patch){try{const cur=readLocal()||{};localStorage.setItem(LS_KEY,JSON.stringify(Object.assign(cur,patch)));}catch(e){if(mode==="local")showError("本機儲存失敗："+e.message);}}
+/* meowse-storage-core-start */
+/* 沙箱安全儲存核心：Space 在 opaque origin（無 allow-same-origin）下
+   讀 localStorage 會直接 throw。唯一准碰 localStorage 的地方在這裡：
+   先探測、不可用就記憶體 fallback，永遠不把英文原始錯誤丟給使用者。
+   真正的持久化走 space-action bridge（資料存 Meowse 的 data.db）。 */
+const MEMORY_HINT="這個開啟方式無法保存資料：變更只留在這個分頁，重新整理就會消失。請回 Meowse 的 Library 裡開啟這個 Space，資料才會存進 Meowse。";
+function makeSafeLocal(key){
+  let ok=false,mem=null;
+  try{localStorage.setItem("__meowse_probe__","1");localStorage.removeItem("__meowse_probe__");ok=true;}catch(e){ok=false;}
+  function read(){
+    if(mem)return mem;
+    if(!ok)return null;
+    try{const raw=localStorage.getItem(key);return raw?JSON.parse(raw):null;}catch(e){ok=false;return null;}
+  }
+  function write(patch){
+    mem=Object.assign({},mem||read()||{},patch);
+    if(!ok)return false;
+    try{localStorage.setItem(key,JSON.stringify(mem));return true;}
+    catch(e){ok=false;return false;}
+  }
+  return{get ok(){return ok;},read,write};
+}
+function makeSpaceBridge(win,prefix){
+  const pending=new Map();let seq=0;
+  const plain=()=>new Error("儲存沒成功，請再試一次；一直失敗的話，回 Meowse 的 Library 裡重新開啟這個 Space");
+  win.addEventListener("message",e=>{
+    const d=e.data;if(!d||d.meowse!=="space-action-result")return;
+    const p=pending.get(d.id);if(!p)return;
+    pending.delete(d.id);clearTimeout(p.timer);
+    if(d.ok)p.resolve(d.result);
+    else if(d.error&&!/localStorage|allow-same-origin|Failed to read/i.test(d.error))p.reject(new Error(d.error));
+    else p.reject(plain());
+  });
+  return function(action,params,waitMs){
+    return new Promise((resolve,reject)=>{
+      const id=prefix+"-"+(++seq)+"-"+Date.now();
+      const wait=waitMs||(win.parent===win?400:2500);
+      const timer=setTimeout(()=>{pending.delete(id);reject(plain());},wait);
+      pending.set(id,{resolve,reject,timer});
+      try{win.parent.postMessage({meowse:"space-action",id,action,params:params||{}},"*");}
+      catch(err){clearTimeout(timer);pending.delete(id);reject(plain());}
+    });
+  };
+}
+/* meowse-storage-core-end */
+const bridge=makeSpaceBridge(window,"pb");
+const localStore=makeSafeLocal(location.pathname);
+function readLocal(){return localStore.read();}
+function writeLocal(patch){return localStore.write(patch);}
 function parseData(row){try{return row&&row.data?JSON.parse(row.data):{};}catch(e){return{};}}
 function uid(){return "id-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8);}
 async function storeAdd(fields){if(mode==="bridge"){const r=await bridge("add_item",fields);const id=(r&&(r.id||(r.row&&r.row.id)||(r.item&&r.item.id)))||uid();const row=Object.assign({id},fields);items.push(row);return row;}const row=Object.assign({id:uid()},fields);items.push(row);persistLocal();return row;}
-async function storeUpdate(id,fields){if(mode==="bridge")await bridge("update_item",Object.assign({id},fields));const it=items.find(x=>String(x.id)===String(id));if(it)Object.assign(it,fields);if(mode==="local")persistLocal();}
-async function storeDelete(id){if(mode==="bridge")await bridge("delete_item",{id});items=items.filter(x=>String(x.id)!==String(id));if(mode==="local")persistLocal();}
+async function storeUpdate(id,fields){if(mode==="bridge")await bridge("update_item",Object.assign({id},fields));const it=items.find(x=>String(x.id)===String(id));if(it)Object.assign(it,fields);if(mode!=="bridge")persistLocal();}
+async function storeDelete(id){if(mode==="bridge")await bridge("delete_item",{id});items=items.filter(x=>String(x.id)!==String(id));if(mode!=="bridge")persistLocal();}
 function persistLocal(){writeLocal({items,config,seeded:1});}
 function showError(msg){const b=$("#errorBanner");b.textContent=msg;b.classList.add("show");}
 function clearError(){$("#errorBanner").classList.remove("show");}
@@ -182,19 +226,20 @@ let toastTimer=null;
 function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove("show"),2600);}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function applyConfig(){document.title=config.title||"專案看板";$("#spaceTitle").textContent=config.title||"專案看板";$("#spaceSubtitle").textContent=config.subtitle||"";if(config.accent)document.documentElement.style.setProperty("--accent",config.accent);}
-async function saveConfig(){applyConfig();writeLocal({config,seeded:1});const data=JSON.stringify({title:config.title,subtitle:config.subtitle,accent:config.accent,seeded:1});try{if(configItem)await storeUpdate(configItem.id,{kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data});else configItem=await storeAdd({kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data});}catch(e){showError("設定已存在本機，但寫回 Space 失敗："+e.message);}}
+async function saveConfig(){applyConfig();writeLocal({config,seeded:1});const data=JSON.stringify({title:config.title,subtitle:config.subtitle,accent:config.accent,seeded:1});try{if(configItem)await storeUpdate(configItem.id,{kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data});else configItem=await storeAdd({kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data});}catch(e){showError(mode==="memory"?MEMORY_HINT:"設定已存在這台裝置的瀏覽器，但寫回 Space 失敗："+e.message);}}
 async function loadStore(seedFn){
   const local=readLocal();
   try{const r=await bridge("list_items",{});mode="bridge";items=(r&&r.rows)||[];}
-  catch(e){mode="local";items=(local&&local.items)||[];}
+  catch(e){mode=localStore.ok?"local":"memory";items=(local&&local.items)||[];}
   configItem=items.find(x=>x.kind==="config")||null;
   if(configItem){const d=parseData(configItem);if(d.title||d.subtitle||d.accent)config=Object.assign(config,d);}
   else if(local&&local.config)config=Object.assign(config,local.config);
   applyConfig();
   const hasData=items.some(x=>x.kind!=="config");
   const seededBefore=(local&&local.seeded)||(configItem&&parseData(configItem).seeded);
-  if(!hasData&&!seededBefore){const seeds=seedFn();for(const s of seeds){try{await storeAdd(s);}catch(e){showError("建立示範資料失敗："+e.message);break;}}writeLocal({seeded:1,config});if(mode==="local")persistLocal();else if(!configItem){try{configItem=await storeAdd({kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data:JSON.stringify(Object.assign({},config,{seeded:1}))});}catch(e){}}}
-  $("#modeHint").textContent=mode==="bridge"?"資料存在 Meowse 裡，可以請 Meowse 幫你整理，Meowse 也能幫你新增或修改卡片。":"目前以本機模式運作（離線可用），資料存在這台裝置的瀏覽器。";
+  if(!hasData&&!seededBefore){const seeds=seedFn();for(const s of seeds){try{await storeAdd(s);}catch(e){showError("建立示範資料失敗："+e.message);break;}}writeLocal({seeded:1,config});if(mode!=="bridge")persistLocal();else if(!configItem){try{configItem=await storeAdd({kind:"config",title:config.title,body:config.subtitle,status:"",tag:"",due:"",sort:0,data:JSON.stringify(Object.assign({},config,{seeded:1}))});}catch(e){}}}
+  $("#modeHint").textContent=mode==="bridge"?"資料存在 Meowse 裡，可以請 Meowse 幫你整理，Meowse 也能幫你新增或修改卡片。":mode==="local"?"目前以本機模式運作（離線可用），資料存在這台裝置的瀏覽器。":MEMORY_HINT;
+  if(mode==="memory")showError(MEMORY_HINT);
 }
 /* ---------- Demo data ---------- */
 function dstr(offset){const d=new Date();d.setDate(d.getDate()+offset);return d.toISOString().slice(0,10);}
@@ -301,7 +346,7 @@ function renderSwatches(){$("#swatches").innerHTML=SWATCHES.map(c=>'<button type
   document.querySelectorAll(".swatch").forEach(b=>b.addEventListener("click",()=>{pickedAccent=b.dataset.color;renderSwatches();}));
   $("#accentPicker").addEventListener("input",e=>{pickedAccent=e.target.value;document.querySelectorAll(".swatch").forEach(b=>b.classList.toggle("sel",b.dataset.color===pickedAccent));});}
 $("#settingsBtn").addEventListener("click",()=>{$("#sTitle").value=config.title;$("#sSubtitle").value=config.subtitle;pickedAccent=config.accent;renderSwatches();$("#settingsDialog").showModal();});
-$("#settingsForm").addEventListener("submit",async e=>{e.preventDefault();config={title:$("#sTitle").value.trim()||"專案看板",subtitle:$("#sSubtitle").value.trim(),accent:pickedAccent};await saveConfig();$("#settingsDialog").close();toast("設定已儲存");});
+$("#settingsForm").addEventListener("submit",async e=>{e.preventDefault();config={title:$("#sTitle").value.trim()||"專案看板",subtitle:$("#sSubtitle").value.trim(),accent:pickedAccent};await saveConfig();$("#settingsDialog").close();toast(mode==="memory"?"設定只留在這個分頁，重新整理會消失":"設定已儲存");});
 document.querySelectorAll("[data-close]").forEach(b=>b.addEventListener("click",()=>b.closest("dialog").close()));
 $("#clearDemoBtn").addEventListener("click",async()=>{
   const demos=items.filter(x=>x.kind!=="config"&&parseData(x).demo);

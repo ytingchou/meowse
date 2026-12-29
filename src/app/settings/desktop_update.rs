@@ -682,7 +682,10 @@ impl App {
         }
         let mut created_schedules: Vec<String> = Vec::new();
         let mut skipped_schedules: Vec<String> = Vec::new();
-        if let Some(schedules) = package["schedules"].as_array() {
+        // 人設套用不依賴 schedules 存在（舊版包沒排程就默默不改名）
+        {
+            let empty: Vec<Value> = Vec::new();
+            let schedules = package["schedules"].as_array().unwrap_or(&empty);
             let mut store = self.store.lock_recover();
             for s in schedules {
                 let title = s["name"].as_str().unwrap_or("").trim().to_string();
@@ -718,12 +721,14 @@ impl App {
                 if let Some(v) = p["feedPrompt"].as_str() { cfg.feed_prompt = v.into(); }
                 if let Some(v) = p["accent"].as_str() { if !v.is_empty() { cfg.accent = v.into(); } }
             }
+            if apply_persona { store.sync_identity_file(); }
             store.log_activity("bot-template", &format!(
                 "匯入 Bot 範本：技能 {}、排程 {}{}",
                 imported_skills.len(), created_schedules.len(),
                 if apply_persona { "、已套用人設" } else { "" }));
             store.save();
         }
+        if apply_persona { self.broadcast_identity(); }
         Ok(json!({"ok": true,
             "importedSkills": imported_skills, "skippedSkills": skipped_skills,
             "createdSchedules": created_schedules, "skippedSchedules": skipped_schedules,

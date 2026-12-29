@@ -183,8 +183,20 @@ impl App {
 
 
     pub(super) fn session_signature(&self) -> String {
-        let mem = self.store.lock_recover().memory_signature();
-        format!("{}|skills:{}", mem, self.skills_signature())
+        // 簽名涵蓋所有進 system prompt / spawn env 的設定：記憶檔、技能、
+        // 身分（名字/emoji/個性）、本地核准 env、時區。任一變更，進行中
+        // 對話下一則訊息自動以新 prompt 重啟 session（上下文重放保留
+        // 對話），不用重啟程式、不用開新對話。舊版簽名不含身分，改名
+        // 後舊 session 一直用舊名字，只能重啟才生效。
+        let (mem, identity) = {
+            let store = self.store.lock_recover();
+            let cfg = &store.db.config;
+            (store.memory_signature(), format!(
+                "{}|{}|{}|localApproval:{}|tz:{}:{}",
+                cfg.assistant_name, cfg.assistant_emoji, cfg.personality,
+                cfg.local_approval, cfg.timezone_name, cfg.timezone_offset_minutes))
+        };
+        format!("{}|skills:{}|identity:{}", mem, self.skills_signature(), identity)
     }
 
 }

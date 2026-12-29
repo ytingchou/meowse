@@ -256,7 +256,11 @@ GET 路徑不得經閘門新增 spawn——閘門只搬移既有呼叫點，不�
 | fx 閘門 / assets/js | `cargo test --test v240_fx_gate` |
 | Pi spawn / 命令列長度 / pipe closed | `cargo test --test v246_cmd_line_limit`（cmd 8191 守門 7000、長 prompt 走檔案、啟動即結束重試一次、pipe closed 白話；fast 閘門已含）。硬規則：長內容（system prompt 等）不得塞命令列參數，超限改 stdin/檔案，命令列只放短參數與路徑 |
 | 長對話捲動跟隨 / 回到底部按鈕 | `cargo test --test v247_scroll_follow`（狀態機 `makeScrollFollow` 抽出 node 真跑 9 情境、DOM 接線守衛、autoScrollFollow 設定持久化；fast 閘門已含）。硬規則：使用者上捲立即暫停跟隨不搶捲動、程式化捲動走 progScrollUntil 守衛不誤判、捲動副作用走 fx 閘門，詳見 docs/scroll-follow.zh-TW.md |
-| Library HTML/MD 預覽 / 相對資源 / Mermaid | `cargo test --test v248_library_preview`（目錄範圍受限連結、穿越拒絕、CSP 沙箱、外部圖片 click-to-load、renderer node 真跑、懶載入不進首載；fast 閘門已含）。硬規則：不可信 HTML 預覽必沙箱隔離（iframe `sandbox=""`、新分頁 CSP sandbox 且絕不 allow-same-origin+allow-scripts 同開）、相對資源只放行入口目錄子樹靜態資源、外部資源不自動載入，詳見 docs/library-html-preview.zh-TW.md |
+| Library HTML/MD 預覽 / 相對資源 / Mermaid | `cargo test --test v248_library_preview --test v249_library_preview_fetch`（目錄範圍受限連結、穿越拒絕、CSP 沙箱、外部圖片 click-to-load、renderer node 真跑、懶載入不進首載、MD 殼自包含零 fetch、HTML connect-src 限受限目錄 path；fast 閘門已含）。硬規則：不可信 HTML 預覽必沙箱隔離（iframe `sandbox=""`、新分頁 CSP sandbox 且絕不 allow-same-origin+allow-scripts 同開）、相對資源只放行入口目錄子樹靜態資源、外部資源不自動載入；opaque origin 下 fetch 必被 CORS 擋——殼/預覽內容需要的資料伺服器端內嵌或走受限連結靜態資源+ACAO，不可為修 fetch 加 allow-same-origin，詳見 docs/library-html-preview.zh-TW.md |
+| 改名/個性/頭像即時生效 | `cargo test --test v2410_identity_live`（改身分必推 SSE identity 事件、前端 applyIdentity 全介面重繪、session 簽名含身分+本地核准+時區使進行中對話下一則訊息自動刷新 prompt；fast 閘門已含）。硬規則：新增改身分路徑必須呼叫 `broadcast_identity()`，進 system prompt/spawn env 的設定必須進 `session_signature()`，詳見 docs/identity-live.zh-TW.md |
+| 主對話 ⋯ menu | `cargo test --test main_chat_menu`（主對話只留重新命名、不顯示釘選/封存/刪除，清單不顯示主對話釘選圖示，side chat 完整項目；fast 閘門已含）。硬規則：不適用項目直接不顯示，不要顯示了再 toast 擋 |
+| 送出未確認（pending-send） | `cargo test --test v249_pending_send_resume`（樂觀訊息必帶 clientId、clearPendingSend 只清自己那筆、斷線保留、切對話不誤清；fast 閘門已含）。硬規則：pending 判定必須認得樂觀訊息，Library 討論送出不得殘留未確認卡 |
+| Space 範本儲存 / sandbox | `cargo test --test v2411_space_sandbox_storage`（範本不得裸用 localStorage 等 same-origin API、共用 meowse-storage-core probe+try/catch、sandbox 無 bridge 記憶體降級+白話提示、bridge 跨 Space 隔離；fast 閘門已含）。硬規則：絕不為修儲存錯誤加 allow-same-origin，詳見 docs/sandbox-same-origin-audit.zh-TW.md |
 | extensions / 工具名 / pi.on 事件 / 全域註冊 | `cargo test --test v245_extension_conflict_rules`（衝突預防；fast 閘門已含）+ `cargo test --test v244_tool_namespace` |
 
 CI gate：`.github/workflows/verify.yml`（fmt/clippy/test/secret/boundaries

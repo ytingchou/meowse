@@ -111,13 +111,33 @@ async function loadMoreChats(){
   state.chats=state.chats.concat(r.items||[]);
   state.chatsTotal=r.total??state.chats.length;renderChatList();
 }
+/*chat-menu-start*/
+/* 對話 ⋯ menu：主對話固定在最上區、不封存、不刪除，只留重新命名；
+   不適用項目直接不顯示（不要顯示了再 toast 擋）。side chat 保留完整項目。 */
+function chatMenuItems(c){
+  const rename={label:"重新命名",icon:"file",fn:async()=>{
+    const t=await promptDialog("重新命名對話","新標題",c.title);
+    if(t&&t.trim()){await patch("/api/chats/"+c.id,{title:t.trim()});loadChats()}}};
+  if(c.isMain)return [rename];
+  return [
+    {label:c.pinned?"取消釘選":"釘選",icon:"pin",fn:async()=>{await patch("/api/chats/"+c.id,{pinned:!c.pinned});loadChats()}},
+    rename,
+    {label:"設為主對話",icon:"check",fn:async()=>{await patch("/api/chats/"+c.id,{isMain:true});loadChats()}},
+    {label:c.archived?"取消封存":"封存",icon:"library",fn:async()=>{await patch("/api/chats/"+c.id,{archived:!c.archived});loadChats()}},
+    "---",
+    {label:"刪除",icon:"trash",danger:true,fn:async()=>{
+      if(await confirmDialog("刪除對話？",`「${c.title}」將被刪除，無法復原。`,"刪除")){
+        await del("/api/chats/"+c.id);if(state.chatId===c.id)state.chatId=null;await loadChats();await ensureChat();}}},
+  ];
+}
+/*chat-menu-end*/
 function renderChatList(){
   const q=($("#chatTitleSearch").value||"").toLowerCase();
   const list=state.chats.filter(c=>!q||c.title.toLowerCase().includes(q));
   const main=list.filter(c=>c.isMain),side=list.filter(c=>!c.isMain&&!c.archived),arch=list.filter(c=>c.archived&&!c.isMain);
   const item=c=>`<div class="chat-item ${c.id===state.chatId?"active":""}" data-chat="${c.id}" role="button" tabindex="0">
     ${c.running?'<span class="dot running" title="處理中"></span>':""}
-    <span class="t">${c.pinned?icon("pin",12)+" ":""}${esc(c.title)}${c.hasDraft?' <span class="muted">· 草稿</span>':""}
+    <span class="t">${c.pinned&&!c.isMain?icon("pin",12)+" ":""}${esc(c.title)}${c.hasDraft?' <span class="muted">· 草稿</span>':""}
     ${c.updatedAt?`<span class="muted small" style="display:block">${fmtTime(c.updatedAt)}</span>`:""}</span>
     ${c.unread&&c.id!==state.chatId?`<span class="unread-dot" aria-label="未讀 ${c.unread}">${c.unread>99?"99+":c.unread}</span>`:""}
     <button class="menu-btn" data-cmenu="${c.id}" aria-label="對話選單">${icon("more",16)}</button></div>`;
@@ -137,17 +157,7 @@ function renderChatList(){
   });
   $$("#chatList [data-cmenu]").forEach(b=>b.onclick=e=>{
     e.stopPropagation();const c=state.chats.find(x=>x.id===b.dataset.cmenu);const r=b.getBoundingClientRect();
-    showMenu(r.left-140,r.bottom+4,[
-      {label:c.pinned?"取消釘選":"釘選",icon:"pin",fn:async()=>{await patch("/api/chats/"+c.id,{pinned:!c.pinned});loadChats()}},
-      {label:"重新命名",icon:"file",fn:async()=>{const t=await promptDialog("重新命名對話","新標題",c.title);if(t&&t.trim()){await patch("/api/chats/"+c.id,{title:t.trim()});loadChats()}}},
-      ...(c.isMain?[]:[{label:"設為主對話",icon:"check",fn:async()=>{await patch("/api/chats/"+c.id,{isMain:true});loadChats()}}]),
-      {label:c.archived?"取消封存":"封存",icon:"library",fn:async()=>{await patch("/api/chats/"+c.id,{archived:!c.archived});loadChats()}},
-      "---",
-      {label:"刪除",icon:"trash",danger:true,fn:async()=>{
-        if(c.isMain)return toast("主對話不能刪除，可以先封存其他對話","error");
-        if(await confirmDialog("刪除對話？",`「${c.title}」將被刪除，無法復原。`,"刪除")){
-          await del("/api/chats/"+c.id);if(state.chatId===c.id)state.chatId=null;await loadChats();await ensureChat();}}},
-    ]);
+    showMenu(r.left-140,r.bottom+4,chatMenuItems(c));
   });
 }
 fxOn($("#chatTitleSearch"),"input",renderChatList);

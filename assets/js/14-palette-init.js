@@ -209,10 +209,7 @@ async function loadStatus(){
   state.identity=state.status.identity||state.identity;
   const cfg=await get("/api/config").catch(()=>({}));
   state.config={...cfg,theme:state.identity.theme||cfg.theme};
-  applyTheme();
-  $("#assistantName").textContent=state.identity.assistantName||"喵斯";
-  renderHeaderAvatar();
-  setTitle(`${state.identity.assistantName||"喵斯"} · Meowse`);
+  applyIdentity(state.identity);
   const banner=$("#demoBanner");
   if(state.status.demo){
     banner.style.display="block";

@@ -76,7 +76,7 @@ function avatarSvg(spec){
 function avatarHtml(cls,avState,spec){
   const sp=spec||avatarSpec();
   const inner=sp.image?`<img src="${esc(sp.image)}" alt="">`:avatarSvg(sp);
-  return `<span class="avatar ${cls||""}" data-avstate="${avState||currentAvatarState()}">${inner}</span>`;
+  return `<span class="avatar ${cls||""}" data-avstate="${avState||currentAvatarState()}" data-avatar-live="1">${inner}</span>`;
 }
 function currentAvatarState(){
   const svc=state.status&&state.status.service;
@@ -99,6 +99,37 @@ function renderHeaderAvatar(){
   setHtml(el,sp.image?`<img src="${esc(sp.image)}" alt="">`:avatarSvg(sp));
   el.dataset.avstate=currentAvatarState();
 }
+/*identity-live-start*/
+/* 身分即時套用：改名/個性/頭像/主題後一次更新全介面（標題列名字、
+   分頁標題、輸入框提示、歡迎語、狀態/設定/對話裡所有名字與頭像、
+   設定欄位），不用重新整理頁面。所有改身分路徑（設定欄位、狀態面板、
+   SSE identity 事件、範本/同步匯入）都走這裡，不要各自更新一小塊。 */
+function applyIdentity(id){
+  if(!id)return;
+  state.identity={...state.identity,...id};
+  const name=state.identity.assistantName||"喵斯";
+  state.config={...state.config,assistantName:name,
+    assistantEmoji:state.identity.assistantEmoji,
+    personality:state.identity.personality,
+    avatar:state.identity.avatar,
+    theme:state.identity.theme||state.config.theme};
+  const head=$("#assistantName");if(head)head.textContent=name;
+  $$("[data-identity-name]").forEach(el=>el.textContent=name);
+  $$("[data-identity-personality]").forEach(el=>
+    el.textContent=state.identity.personality||"");
+  /* 設定欄位同步新值，但不搶正在打字的欄位 */
+  $$("[data-identity-field]").forEach(el=>{
+    if(el!==activeEl())el.value=state.identity[el.dataset.identityField]||""});
+  const inp=$("#input");
+  if(inp&&state.config.language!=="en")inp.placeholder=`傳訊息給${name}…`;
+  setTitle(`${name} · Meowse`);
+  renderHeaderAvatar();
+  const sp=avatarSpec();
+  const inner=sp.image?`<img src="${esc(sp.image)}" alt="">`:avatarSvg(sp);
+  $$("[data-avatar-live]").forEach(el=>setHtml(el,inner));
+  if(typeof applyTheme==="function")applyTheme();
+}
+/*identity-live-end*/
 const state={view:"chat",chats:[],chatId:null,chat:null,running:false,streamText:"",
   identity:{assistantName:"喵斯",assistantEmoji:"🐱",theme:"light",avatar:{}},config:{},status:null,replyTo:null,attachments:[],
   spTab:"activity",setPane:"general",setSeq:0,spSeq:0,libSection:"all",libSort:"mtime",libGrid:true,libSelect:false,libSelected:new Set(),

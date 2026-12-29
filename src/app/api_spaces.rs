@@ -520,15 +520,41 @@ const PREVIEW_RESOURCE_EXTS: &[&str] = &[
 /// Library（非 Space）HTML 的 CSP：sandbox 取得 opaque origin（腳本
 /// 拿不到 Meowse API/token/localStorage），資源只准同目錄相對路徑
 /// 與 data/blob；外部圖片經改寫 click-to-load 後才以 https 載入。
-const LIB_HTML_CSP: &str = "sandbox allow-scripts; default-src 'none'; \
-    script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
-    img-src 'self' data: blob: https: http:; media-src 'self' data: blob:; \
-    font-src 'self' data:; connect-src 'none'; frame-src 'none'; \
-    object-src 'none'; base-uri 'none'; form-action 'none'";
+/// v0.24.9 connect-src 只放行自己這條受限連結目錄的 path 前綴
+/// （wiki 內 fetch 相對 data.json 可用），不是整個同源：fetch
+/// Meowse API/外網仍被 CSP 擋，preview 回應的 ACAO 也只給範圍內
+/// 靜態資源。Host 不合法/缺席時 fail closed 回 connect-src 'none'。
+fn lib_html_csp(host: Option<&str>, ft: &str, norm: &str) -> String {
+    let host_ok = host
+        .map(|h| {
+            !h.is_empty()
+                && h.len() <= 255
+                && h.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".-_:[]".contains(c))
+        })
+        .unwrap_or(false);
+    let connect = if host_ok {
+        let dir = norm.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        let path = crate::http::url_encode(&format!("/api/spaces/preview/{ft}/{dir}/"));
+        let host = host.unwrap_or("");
+        format!("http://{host}{path} https://{host}{path}")
+    } else {
+        "'none'".to_string()
+    };
+    format!(
+        "sandbox allow-scripts; default-src 'none'; \
+         script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
+         img-src 'self' data: blob: https: http:; media-src 'self' data: blob:; \
+         font-src 'self' data:; connect-src {connect}; frame-src 'none'; \
+         object-src 'none'; base-uri 'none'; form-action 'none'"
+    )
+}
+/// v0.24.9 MD 殼自包含（原文+renderer 內嵌、零 fetch），connect 全擋、
+/// script 只准 inline；相對圖片仍走 img-src 'self' 的受限連結目錄。
 const LIB_MD_CSP: &str = "sandbox allow-scripts; default-src 'none'; \
-    script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; \
-    img-src 'self' data: blob: https: http:; connect-src 'self'; \
-    object-src 'none'; base-uri 'none'; form-action 'none'";
+    script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
+    img-src 'self' data: blob: https: http:; connect-src 'none'; \
+    frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 fn preview_normalize(rel: &str) -> Option<String> {
     let rel = rel.replace('\\', "/");
@@ -638,11 +664,22 @@ fn lib_html_external_guard(html: &str) -> String {
     out
 }
 
-fn lib_md_shell(title: &str) -> String {
+/// v0.24.9 自包含 MD 殼：sandbox opaque origin 下 fetch 原文必被
+/// CORS 擋（TypeError: Failed to fetch），外部 script 也不可靠；
+/// 改伺服器端內嵌 renderer 與原文（JSON 字串跳脫 </ 與 <!--，
+/// 原文不可突破 script 區塊），殼零 fetch、零外部載入。
+fn lib_md_shell(title: &str, source: &str) -> String {
     let title = title
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
+    let embedded = serde_json::to_string(source)
+        .unwrap_or_else(|_| "\"\"".to_string())
+        .replace("<!--", "<\\!--")
+        .replace("</", "<\\/")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029");
+    let renderer = include_str!("../../assets/js/15-library-preview.js");
     format!(
         "<!DOCTYPE html><html lang=\"zh-Hant\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
@@ -652,13 +689,14 @@ fn lib_md_shell(title: &str) -> String {
          table{{border-collapse:collapse}}th,td{{border:1px solid #8886;padding:6px 10px}}\
          .lib-mermaid{{max-width:100%;height:auto}}</style></head><body>\
          <div id=\"doc\">載入中…</div>\
-         <script src=\"/assets/library-preview.js\"></script>\
+         <script>{renderer}</script>\
          <script>function loadExternalImage(b){{var i=document.createElement('img');\
          i.alt=b.textContent;i.src=b.dataset.extimg;i.style.maxWidth='100%';b.replaceWith(i)}}\
-         fetch(location.pathname+'?raw=1').then(function(r){{return r.text()}})\
-         .then(function(t){{var base=location.pathname.slice(0,location.pathname.lastIndexOf('/')+1);\
-         document.getElementById('doc').innerHTML=libMdHtml(t,base)}})\
-         .catch(function(e){{document.getElementById('doc').textContent='載入失敗：'+e}});</script>\
+         try{{var base=location.pathname.slice(0,location.pathname.lastIndexOf('/')+1);\
+         document.getElementById('doc').innerHTML=libMdHtml({embedded},base)}}\
+         catch(e){{document.getElementById('doc').textContent=\
+         'Markdown 預覽失敗。請回 Library 用「原始碼」檢視，或在網址後加 ?raw=1 看原文。'\
+         +'（'+(e&&e.message?e.message:e)+'）'}}</script>\
          </body></html>"
     )
 }
@@ -723,12 +761,16 @@ impl App {
             .unwrap_or("")
             .to_lowercase();
         let raw = ctx.req.query.get("raw").map(|v| v == "1").unwrap_or(false);
+        // v0.24.9 ACAO 只給已通過 preview 範圍檢查的回應：opaque
+        // origin 頁面 fetch 同目錄靜態資源才讀得到；Meowse API 回應
+        // 不給 ACAO、且需主 token，預覽內容打不到也讀不到 API。
         let mut headers = vec![
             ("Accept-Ranges".to_string(), "bytes".to_string()),
             ("X-Content-Type-Options".to_string(), "nosniff".to_string()),
             ("Referrer-Policy".to_string(), "no-referrer".to_string()),
+            ("Access-Control-Allow-Origin".to_string(), "*".to_string()),
         ];
-        // Markdown 入口：新分頁渲染殼（raw=1 回原文供殼與原始碼檢視）
+        // Markdown 入口：新分頁自包含渲染殼（raw=1 直接導覽看原文）
         if matches!(ext.as_str(), "md" | "markdown") && !raw {
             headers.push(("Content-Security-Policy".into(), LIB_MD_CSP.into()));
             let title = p
@@ -736,10 +778,12 @@ impl App {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string();
+            let source =
+                String::from_utf8_lossy(&effects::read_bytes(&p).unwrap_or_default()).to_string();
             return Response::Bytes {
                 status: 200,
                 content_type: "text/html; charset=utf-8".into(),
-                body: lib_md_shell(&title).into_bytes(),
+                body: lib_md_shell(&title, &source).into_bytes(),
                 extra_headers: headers,
             };
         }
@@ -753,7 +797,10 @@ impl App {
                     "sandbox allow-scripts".into(),
                 ));
             } else {
-                headers.push(("Content-Security-Policy".into(), LIB_HTML_CSP.into()));
+                headers.push((
+                    "Content-Security-Policy".into(),
+                    lib_html_csp(ctx.req.header("host"), ft, &norm),
+                ));
                 let text = String::from_utf8_lossy(&data).to_string();
                 data = lib_html_external_guard(&text).into_bytes();
             }

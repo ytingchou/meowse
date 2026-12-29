@@ -614,7 +614,13 @@ impl App {
                     } else { Ok(()) }
                 });
                 match r {
-                    Ok(()) => { store.save(); ok(store.identity_json()) }
+                    Ok(()) => {
+                        store.save();
+                        let identity = store.identity_json();
+                        drop(store);
+                        self.broadcast_identity();
+                        ok(identity)
+                    }
                     Err(e) => err(&e),
                 }
             }),
@@ -627,6 +633,7 @@ impl App {
                         store.save();
                         drop(store);
                         self.broadcast("*", json!({"type": "avatar", "avatar": avatar}));
+                        self.broadcast_identity();
                         ok(json!({"ok": true, "avatar": avatar}))
                     }
                     Err(e) => err(&e),

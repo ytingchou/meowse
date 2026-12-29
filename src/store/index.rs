@@ -46,7 +46,38 @@ impl Store {
             }
             self.db.config.theme = t.to_string();
         }
+        self.sync_identity_file();
         Ok(())
+    }
+
+    /// 把 config 的名字/emoji/個性同步回 IDENTITY.md 對應三行（只換
+    /// `- 名字：`/`- 頭像：`/`- 個性：` 開頭的行，其餘使用者內容不動；
+    /// 檔案不存在或沒有這些行就不建立/不硬塞）。system prompt 同時注入
+    /// config 與 IDENTITY.md，兩處不一致會讓助理自稱舊名字。
+    pub(crate) fn sync_identity_file(&self) {
+        let path = self.home.join("IDENTITY.md");
+        let Ok(content) = crate::effects::read_string(&path) else { return };
+        let cfg = &self.db.config;
+        let mut changed = false;
+        let lines: Vec<String> = content.lines().map(|line| {
+            let trimmed = line.trim_start();
+            let replacement = if trimmed.starts_with("- 名字：") || trimmed.starts_with("- 名字:") {
+                Some(format!("- 名字：{}", cfg.assistant_name))
+            } else if trimmed.starts_with("- 頭像：") || trimmed.starts_with("- 頭像:") {
+                Some(format!("- 頭像：{}", cfg.assistant_emoji))
+            } else if trimmed.starts_with("- 個性：") || trimmed.starts_with("- 個性:") {
+                Some(format!("- 個性：{}", cfg.personality))
+            } else { None };
+            match replacement {
+                Some(r) if r != line => { changed = true; r }
+                _ => line.to_string(),
+            }
+        }).collect();
+        if changed {
+            let mut out = lines.join("\n");
+            if content.ends_with('\n') { out.push('\n'); }
+            let _ = crate::effects::write_bytes(&path, out.as_bytes());
+        }
     }
 
 

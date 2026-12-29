@@ -682,6 +682,11 @@ impl App {
             );
             store.save();
         }
+        // 身分欄位（onboarding/設定同步走這條）變更即時推播，免重整
+        if ["assistantName", "assistantEmoji", "personality", "theme"]
+            .iter().any(|k| body.get(k).is_some()) {
+            self.broadcast_identity();
+        }
         // piPath 可能變了，重新偵測
         let pi_path = self.store.lock_recover().db.config.pi_path.clone();
         *self.pi_info.lock_recover() = pi::find_pi(&pi_path);

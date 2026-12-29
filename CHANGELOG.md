@@ -2,7 +2,27 @@
 
 給使用者看的版本重點：這一版多了什麼、修好了什麼、升級要注意什麼。技術細節與逐版完整紀錄見 [README.zh-TW.md](README.zh-TW.md)。
 
-目前最新版：**v0.24.8**。
+目前最新版：**v0.24.11**。
+
+## v0.24.11 — 主對話選單簡化、送出未確認卡修復、Space sandbox 儲存降級（合併版）
+
+- 本版是合併版：一次包含 v0.24.9（Markdown 預覽 fetch 修復）、v0.24.10（改名/個性/頭像即時生效）與本版三項修復，升級只需裝這一版，不必逐版裝。v0.24.9／v0.24.10 的內容見下方各自條目。
+- 主對話 ⋯ 選單只留「重新命名」：主對話固定在最上區、本來就不能釘選/封存/刪除，舊版卻把這些項目全顯示、點刪除才跳錯誤提示；現在不適用項目直接不顯示，清單也不再在主對話旁顯示釘選圖示。其他對話（side chat）選單不變，釘選/重新命名/設為主對話/封存/刪除都在。
+- 修復從成果庫（Library）按「討論」送出後，畫面頂部殘留「上次送出未確認」卡：送出當下樂觀訊息沒帶 clientId，pending-send 判定認不出這則已在對話裡，誤判成未確認；現在樂觀訊息帶 clientId、送出成功/伺服器明確拒絕時只清自己那筆 pending（斷線才保留、切換對話不誤清別人的），真的斷線未確認時卡片照常出現。
+- 修復 Space 範本在 sandbox 新分頁跳英文 SecurityError（localStorage 被擋）：六個內建範本改共用安全儲存核心——在成果庫內照舊經 bridge 持久化、獨立開啟照舊用 localStorage、在 sandbox 又沒有 bridge 時自動切記憶體模式並顯示白話提示（資料不會保存、請回成果庫開啟），不再丟原始英文錯誤。沒有放寬 sandbox（仍不開 allow-same-origin），詳見 docs/sandbox-same-origin-audit.zh-TW.md。
+- 升級注意：重跑 `meowse install-extension` 並重開 Pi session（extension 版本同步為 0.24.11，行為不變）。真瀏覽器目視與 Windows 真機待實機驗證。
+
+## v0.24.10 — 改名/個性/頭像即時生效（免重新整理、免重啟）
+
+- 修復「更換名字還要手動重新整理頁面＋重啟」：設定＞一般新增名字/emoji/個性（vibe）欄位，狀態面板「改名字」直接跳輸入框；改完全介面（標題列、分頁標題、歡迎語、狀態/設定/對話頭像與名字）馬上更新，其他分頁也同步，不用重新整理。進行中的對話下一則訊息起自動用新名字與個性（session 自動刷新並保留上下文），不用重啟、不用開新對話；正在回覆的那一輪不中斷。
+- 頭像（顏色/配件/表情/上傳圖/還原）與主題同樣即時反映全介面；套用 Bot 範本、匯入設定同步包改了人設也即時生效（舊版範本包沒排程時人設會默默沒套用，一併修好）。IDENTITY.md 的名字/頭像/個性三行會跟著同步，助理不再自稱舊名字。
+- 仍需重啟的只有區網綁定位址、系統匣與全域快捷鍵（介面有標示）。升級注意：重跑 `meowse install-extension` 並重開 Pi session（extension 版本同步為 0.24.10，行為不變）。真瀏覽器目視與 Windows 真機待實機驗證。詳見 docs/identity-live.zh-TW.md。
+
+## v0.24.9 — 修復 Markdown 預覽 TypeError: Failed to fetch（sandbox opaque origin）
+
+- 根因：v0.24.8 新分頁 Markdown 渲染殼在 CSP `sandbox allow-scripts`（opaque origin、無 allow-same-origin）下用 fetch 抓 `?raw=1` 原文；opaque origin 的 fetch 是跨源請求、伺服器沒給 CORS 標頭，瀏覽器直接擋成 `TypeError: Failed to fetch`。修法不是加 allow-same-origin（那會讓預覽內容拿到 Meowse token/API），而是殼改自包含：renderer 與 Markdown 原文由伺服器端內嵌、零 fetch、零外部載入，CSP 收緊為 `connect-src 'none'`、script 只准 inline；渲染失敗給白話訊息與下一步（回 Library 看原始碼、或網址加 `?raw=1`），不再只丟 TypeError。
+- HTML 預覽同類問題一併掃：新分頁 wiki HTML 內 `fetch('data.json')` 這類相對靜態資源現在可用——CSP `connect-src` 只放行自己這條受限連結目錄的 path 前綴（不是整個同源），preview 範圍內靜態資源回應加 CORS 標頭供 opaque origin 讀取；fetch Meowse API/外網仍被 CSP 擋、API 回應不給 CORS 且需主 token。Space 相對靜態 fetch 同樣可讀。帶自訂 header 的 fetch（需 CORS preflight）與同目錄 HTML/MD/文字檔 fetch 仍不支援，誠實降級。
+- 升級注意：重跑 `meowse install-extension` 並重開 Pi session（extension 版本同步為 0.24.9，行為不變）。真瀏覽器目視（wiki 匯出 HTML、Windows 真機）待實機驗證。
 
 ## v0.24.8 — Library HTML/Markdown 預覽：沙箱渲染、相對圖片、Mermaid
 

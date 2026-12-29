@@ -17,7 +17,7 @@ function homeHtml(){
       <span class="muted small">${esc(c.snippet||"")}</span></span>
       <button class="btn" data-today-chat="${esc(c.id)}">繼續</button></div>`).join("");
   return `<div style="padding:24px 4px 4px">
-    <div style="font-size:26px;font-weight:650">${esc(ov?ov.greeting:"你好")}，我是${esc(name)}</div>
+    <div style="font-size:26px;font-weight:650">${esc(ov?ov.greeting:"你好")}，我是<span data-identity-name>${esc(name)}</span></div>
     <h2 style="margin:6px 0 4px;font-size:19px">今天要做什麼</h2>
     <p class="muted" style="margin:0 0 12px">${esc(td.summary||"有什麼我可以幫忙的？")}</p>
     <div>${chips.map((c,i)=>`<button class="chip" data-today-chip="${i}">${esc(c.label)}</button>`).join("")}
@@ -63,11 +63,32 @@ async function loadToday(){
     setHtml(box,errorCard(e.message));bindRetry(box,loadToday);return}
   setHtml(box,homeHtml());bindHome(box);
 }
+/*pending-send-start*/
+/* v0.24.9 pending 送出判定（純邏輯，可抽出真跑）：訊息已在對話
+   （樂觀訊息或伺服器訊息 clientId 命中）=confirmed，不可跳
+   「上次送出未確認」；不在場=unconfirmed（真斷線照跳）；
+   pending 屬別對話=none。清除只清自己的鍵，並行送出不互刪。 */
+function pendingSendState(pending,chatId,messages){
+  if(!pending||pending.chatId!==chatId)return "none";
+  return (messages||[]).some(m=>m.clientId===pending.clientMsgId)
+    ?"confirmed":"unconfirmed";
+}
+function readPendingSend(){
+  try{return JSON.parse(store.get("meowse-pending-send")||"null")}catch(e){return null}
+}
+function clearPendingSend(clientMsgId){
+  const p=readPendingSend();
+  if(p&&p.clientMsgId===clientMsgId)
+    try{store.remove("meowse-pending-send")}catch(e){}
+}
+/*pending-send-end*/
 function resumeInfo(){
   if(!state.chat||state.resumeDismissed.has(state.chatId))return null;
-  let pending=null;try{pending=JSON.parse(store.get("meowse-pending-send")||"null")}catch(e){}
-  if(pending&&pending.chatId===state.chatId
-     &&!state.chat.messages.some(m=>m.clientId===pending.clientMsgId))
+  const pending=readPendingSend();
+  const pendingState=pendingSendState(pending,state.chatId,state.chat.messages);
+  /* 已送達的 stale pending 自癒清除，避免之後訊息分頁外又誤跳 */
+  if(pendingState==="confirmed")clearPendingSend(pending.clientMsgId);
+  if(pendingState==="unconfirmed")
     return {kind:"pending",title:"上次送出未確認",
       desc:`「${pending.text.slice(0,60)}」可能沒送達。按「繼續」會重送一次，不會重複執行，已送達也不會重複。`};
   if(state.chat.turnState==="interrupted")
@@ -91,10 +112,10 @@ function bindResume(){
     const kind=b.dataset.resume;state.resumeDismissed.add(state.chatId);
     if(kind==="draft"){renderMessages(true);input.focus();return}
     if(kind==="pending"){
-      let pending=null;try{pending=JSON.parse(store.get("meowse-pending-send")||"null")}catch(e){}
-      if(pending){await post(`/api/chats/${state.chatId}/messages`,
+      const pending=readPendingSend();
+      if(pending&&pending.chatId===state.chatId){await post(`/api/chats/${state.chatId}/messages`,
         {text:pending.text,mode:"auto",behavior:"prompt",clientMsgId:pending.clientMsgId,tabId:state.tabId});
-        try{store.remove("meowse-pending-send")}catch(e){}
+        clearPendingSend(pending.clientMsgId);
         toast("已確認送達（不會重複執行）");await openChat(state.chatId);return}
     }
     renderMessages(true);
@@ -102,7 +123,9 @@ function bindResume(){
   })()));
   $$("#msgWrap [data-resume-skip]").forEach(b=>b.onclick=()=>{
     state.resumeDismissed.add(state.chatId);
-    try{store.remove("meowse-pending-send")}catch(e){}
+    /* 只清屬於目前對話的 pending，別對話的未確認送出不可被略過誤刪 */
+    const pending=readPendingSend();
+    if(pending&&pending.chatId===state.chatId)clearPendingSend(pending.clientMsgId);
     renderMessages(true)});
 }
 /* v0.22 對話情境 chip：依時間/星期/最近對話推薦下一步（後端 overview 產生） */
@@ -276,10 +299,10 @@ function bindMsgActions(root){
     if(panel){panel.hidden=false;panel.scrollIntoView({behavior:"smooth",block:"nearest"})}});
   $$("#msgWrap [data-avatarapply]").forEach(b=>b.onclick=()=>guard((async()=>{
     const r=await post("/api/avatar/apply",{avatar:JSON.parse(b.dataset.avatarapply)});
-    state.identity.avatar=r.avatar;renderHeaderAvatar();avatarPop();toast("新頭像已套用")})()));
+    applyIdentity({...state.identity,avatar:r.avatar});avatarPop();toast("新頭像已套用")})()));
   $$("#msgWrap [data-avatarreset]").forEach(b=>b.onclick=()=>guard((async()=>{
     const r=await post("/api/avatar/apply",{reset:true});
-    state.identity.avatar=r.avatar;renderHeaderAvatar();toast("已還原預設頭像")})()));
+    applyIdentity({...state.identity,avatar:r.avatar});toast("已還原預設頭像")})()));
   $$("#msgWrap [data-netsend]").forEach(b=>b.onclick=()=>guard((async()=>{
     const d=JSON.parse(b.dataset.netsend);
     await post("/api/network/send",{...d,approved:true});

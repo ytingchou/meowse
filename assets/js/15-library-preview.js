@@ -1,5 +1,6 @@
-/* v0.24.8 Library Markdown + Mermaid 離線渲染器（懶載入 asset，
-   不進主頁面 INDEX_HTML 首載；由 /assets/library-preview.js 供應）。
+/* v0.24.9 Library Markdown + Mermaid 離線渲染器（懶載入 asset，
+   不進主頁面 INDEX_HTML 首載；Library 內預覽懶載入、新分頁 MD 殼
+   伺服器端內嵌同一份，sandbox opaque origin 下零 fetch）。
    為何不用官方 mermaid 函式庫：完整版 minified 約 2.5MB、gzip 約
    800KB，且 AGENTS 硬規則不新增外部依賴、公司內網連不到 CDN；
    改自製精簡子集渲染器（flowchart/graph、sequenceDiagram、stateDiagram

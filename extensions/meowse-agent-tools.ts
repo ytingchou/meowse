@@ -1,5 +1,5 @@
 /**
- * Meowse extension version: 0.24.8
+ * Meowse extension version: 0.24.11
  * meowse-agent-tools.ts -- Pi extension: schedule + memory tools via Meowse.
  *
  * Tools: meowse_schedule_create/list/update/delete/run_now, meowse_memory_search/save/forget,
@@ -350,7 +350,7 @@ function register_agent_tools_4(reg: any, regTool: any): void {
     "需要使用者決策時出結構化選項卡（question + options [{label, value?}] 或字串陣列，1-8 個）。使用者一鍵選擇後回覆會以新訊息送回你；不要假裝已選、不要在文字裡列選項假裝卡片。",
     { question: "string", options: "array" });
   regTool("meowse_card_widget", "出互動 widget 卡",
-    "在對話出互動 HTML widget（sandbox iframe，狀態持久化）。html 完整片段（可含 style/script，上限 64K）；widget 內用 window.meowseWidget.getState()/setState(obj)/onState(cb)。sandbox 不連外。計算機/小遊戲/互動圖表/表單用這個。",
+    "在對話出互動 HTML widget（sandbox iframe，狀態持久化）。html 完整片段（可含 style/script，上限 64K）；widget 內用 window.meowseWidget.getState()/setState(obj)/onState(cb)。sandbox 不連外、opaque origin：禁用 localStorage/sessionStorage/IndexedDB/cookie/fetch，狀態只能用 meowseWidget。計算機/小遊戲/互動圖表/表單用這個。",
     { title: "string?", html: "string", height: "number?", state: "object?" });
   regTool("meowse_card_letter", "出 Letter 簡報卡",
     "在對話出 Letter 長文簡報卡（標題/副標/日期 + Markdown body 或 sections [{heading, body}]）。週報/回顧/正式簡報用這個，不要貼一長串文字。",
@@ -443,7 +443,7 @@ function register_agent_tools_6(reg: any, regTool: any): void {
     "寫入 SQL（INSERT/UPDATE/DELETE/CREATE/ALTER/DROP）。會跳核准卡、使用者核准才執行；DROP 與無 WHERE 的 DELETE/UPDATE 有強警告；背景任務直接拒絕。被拒絕不要重試。params 用參數綁定。",
     { name: "string", sql: "string", params: "array?" });
   regTool("meowse_space_create", "建立 Space",
-    "建立 Space 頁面（workspace/spaces/<name>.html），可帶 manifest 建資料層（tables+actions，存專屬 data.db）。template=expense 為記帳範例。html 選填（頁面用 postMessage space-action 呼叫 actions）。建立後出現 Space 卡。",
+    "建立 Space 頁面（workspace/spaces/<name>.html），可帶 manifest 建資料層（tables+actions，存專屬 data.db）。template=expense 為記帳範例。html 選填（頁面用 postMessage space-action 呼叫 actions）。Space 在沙箱 opaque origin 執行（無 allow-same-origin）：html 禁用 localStorage/sessionStorage/IndexedDB/document.cookie/BroadcastChannel/service worker/WebSocket，也不能 fetch Meowse API；持久化只能走 space-action bridge（或 space-state get/set），bridge 不可用時要白話提示資料不會保存、請回 Library 開啟。建立後出現 Space 卡。",
     { name: "string", title: "string?", html: "string?", template: "string?", manifest: "object?" });
   regTool("meowse_space_data_define", "定義 Space 資料層",
     "為既有 space 加/更新資料層：manifest={tables:[{name,columns:[{name,type,required,primaryKey}]}],actions:[{name,kind(insert/update/delete/query),table,sql?,params:[{name,type,required}]}]}。建表冪等、補缺欄不刪資料。",
