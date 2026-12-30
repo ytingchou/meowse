@@ -27,8 +27,8 @@ if command -v cargo >/dev/null 2>&1; then
   else
     echo "WARN: rustfmt component not installed; fmt check skipped locally (CI enforces it)"
   fi
-  step "secret_scan + v23_invariants + v245 extension conflict rules + v246 cmd line limit + v247 scroll follow + v248 library preview + v249 preview fetch + v249 pending send resume + v2410 identity live + v2411 space sandbox storage + v2412 network + main chat menu + vault autounlock"
-  cargo test --offline --locked --test secret_scan --test v23_invariants --test v245_extension_conflict_rules --test v246_cmd_line_limit --test v247_scroll_follow --test v248_library_preview --test v249_library_preview_fetch --test v249_pending_send_resume --test v2410_identity_live --test v2411_space_sandbox_storage --test v2412_network --test main_chat_menu --test vault_autounlock
+  step "secret_scan + v23_invariants + v245 extension conflict rules + v246 cmd line limit + v247 scroll follow + v248 library preview + v249 preview fetch + v249 pending send resume + v2410 identity live + v2411 space sandbox storage + v2412 network + main chat menu + vault autounlock + v2414 proactive reminders"
+  cargo test --offline --locked --test secret_scan --test v23_invariants --test v245_extension_conflict_rules --test v246_cmd_line_limit --test v247_scroll_follow --test v248_library_preview --test v249_library_preview_fetch --test v249_pending_send_resume --test v2410_identity_live --test v2411_space_sandbox_storage --test v2412_network --test main_chat_menu --test vault_autounlock --test v2414_proactive_reminders
   if [ "${1:-}" = "--full" ]; then
     if cargo clippy --version >/dev/null 2>&1; then
       step "clippy -D warnings"

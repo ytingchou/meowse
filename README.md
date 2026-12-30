@@ -2,7 +2,7 @@
 
 **企業內網 AI 助理：跑在你自己電腦上的個人助理，對話與檔案預設只存你的電腦、模型可換、好用的範本可以分享給同事。**
 
-Meowse 是單一執行檔（Linux + Windows、免安裝），把串流對話、記憶、目標、排程、子代理、成果庫與核准卡搬到你自己的電腦上跑。模型用你 Pi 裡已有的設定。名字 = Muse + meow。目前版本：**v0.24.13**，更新重點見 [CHANGELOG.md](CHANGELOG.md)，詳細文件見 [README.zh-TW.md](README.zh-TW.md)。
+Meowse 是單一執行檔（Linux + Windows、免安裝），把串流對話、記憶、目標、排程、子代理、成果庫與核准卡搬到你自己的電腦上跑。模型用你 Pi 裡已有的設定。名字 = Muse + meow。目前版本：**v0.24.14**，更新重點見 [CHANGELOG.md](CHANGELOG.md)，詳細文件見 [README.zh-TW.md](README.zh-TW.md)。
 
 - **本地優先、對話與檔案預設只存你的電腦**：對話、記憶、檔案與資料庫預設只存本機資料目錄；主 server 預設綁 `0.0.0.0`（同一區網連得到，靠隨機 token 保護、HTTP 明文），不想區網可達可在設定＞一般＞區網存取改綁 `127.0.0.1`（或 `--bind 127.0.0.1`／`MEOWSE_BIND=127.0.0.1`）只限本機。其他對外連線只有你自己設定開啟的項目（Pi 模型 provider、公司內 MCP、你開啟的瀏覽器頁面等，完整清單見下方常見問題）。公司內網、離線環境也能用。
 - **模型可換**：Meowse 不綁模型供應商，讀你 Pi 既有設定（例如公司 LiteLLM）的模型清單做 deep/fast 路由；換 provider 或模型不用換助理，記憶與排程都在。
@@ -15,7 +15,7 @@ Meowse 是單一執行檔（Linux + Windows、免安裝），把串流對話、�
 
 | 文件 | 給誰 | 內容 |
 |---|---|---|
-| [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) | 試用同事 | 一頁安裝說明（v0.24.13）：取得、第一次啟動、連線互加、舊版資料自動 migration、常見卡點白話排解 |
+| [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) | 試用同事 | 一頁安裝說明（v0.24.14）：取得、第一次啟動、連線互加、舊版資料自動 migration、常見卡點白話排解 |
 | [docs/pilot-tasks.zh-TW.md](docs/pilot-tasks.zh-TW.md) | 試用同事 | 15 分鐘任務卡：對話＋催進度、範本、排程、分享與連線互加傳話 |
 | [docs/pilot-feedback.zh-TW.md](docs/pilot-feedback.zh-TW.md) | 試用同事 | 試用回饋表：可用性評分、任務卡結果與 A/B 對照量測 |
 | [docs/pilot-host-guide.zh-TW.md](docs/pilot-host-guide.zh-TW.md) | 主持人 | 發放前檢查、招募話術、兩週 A/B 陪跑流程與回饋彙整 |
@@ -61,7 +61,7 @@ Feed：依你的需求在背景寫的短帖，新帖靜靜出現、不打擾聊�
 - **對話**：SSE 串流、多泡泡分段、處理中仍可切換對話/插話（steer）/排隊（follow-up）、side chats、全文搜尋、附件與圖片、反應與引用回覆。
 - **結果優先**：工具步驟摺疊成「已完成 N 個步驟」；只有真正需要你決策/核准時才跳「🙋 需要你幫忙」卡（本地權限預設放行不頻繁跳卡，設定＞權限可開回「本地危險指令核准」；背景 ask/deny 仍直接擋；分享給別人的助理一律先問）。
 - **記憶與目標**：SOUL/USER/MEMORY/AGENTS + 每日筆記 + people/groups，注入 system prompt；Goals、追蹤、每日自我整理。
-- **排程與主動**：晨報/巡視/週報範本、cron 與一次性排程、錯過補跑、Feed/Ideas、精巧通知（分級、合併去重、免打擾、逐類開關）。
+- **排程與主動**：晨報/巡視/週報範本、cron 與一次性排程、錯過補跑、Feed/Ideas、精巧通知（分級、合併去重、免打擾、逐類開關）。主動提醒對話（v0.24.14）：依本機聊天/記憶/追蹤/排程提醒到期、未結案與承諾事項，附一鍵選項（現在處理/稍後再提醒/結案/不要再提醒這類），每日上限與冷卻防打擾、沉默不當同意，見 [docs/proactive-reminders.zh-TW.md](docs/proactive-reminders.zh-TW.md)。
 - **子代理與編排**：背景子代理平行執行、workflow 多步驟引擎、完成喚醒主對話彙整。
 - **成果庫與資料**：Spaces（結構化 records/actions）、本地 SQLite 資料庫、文件產出（PDF/DOCX/XLSX/PPTX/CSV/HTML）、版本與回收桶。
 - **公司內 MCP**：stdio + streamable HTTP(S)、OAuth/mTLS、allow/ask/deny 權限；刻意不做外部雲端 connectors。
@@ -213,7 +213,7 @@ Meowse 有單例鎖，同資料目錄只跑一個；第二個實例會提示既�
 ## 文件索引
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) — 貢獻指南：開發環境、架構地圖、加功能路徑、副作用閘門、測試入口、PR 流程
-- [CHANGELOG.md](CHANGELOG.md) — 使用者版更新紀錄（v0.16 → v0.24.13 重點與升級注意）
+- [CHANGELOG.md](CHANGELOG.md) — 使用者版更新紀錄（v0.16 → v0.24.14 重點與升級注意）
 - [README.zh-TW.md](README.zh-TW.md) — 詳細文件：逐版功能紀錄、功能對照表、架構、資料目錄、誠實未驗證清單
 - [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 同事試用一頁安裝說明（另有[任務卡](docs/pilot-tasks.zh-TW.md)、[回饋表](docs/pilot-feedback.zh-TW.md)、[主持人手冊](docs/pilot-host-guide.zh-TW.md)）
 - [docs/parity.zh-TW.md](docs/parity.zh-TW.md) — 與 Muse 功能對照盤點

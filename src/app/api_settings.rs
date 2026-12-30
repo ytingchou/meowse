@@ -26,6 +26,10 @@ impl App {
                     "feedPrompt": cfg.feed_prompt, "accent": cfg.accent, "language": cfg.language,
                     "proactiveEnabled": cfg.proactive_enabled, "proactiveFrequency": cfg.proactive_frequency,
                     "proactiveTopics": cfg.proactive_topics, "quietHours": cfg.quiet_hours,
+                    "reminderEnabled": cfg.reminder_enabled, "reminderDailyCap": cfg.reminder_daily_cap,
+                    "reminderCategoryCap": cfg.reminder_category_cap,
+                    "reminderCooldownHours": cfg.reminder_cooldown_hours,
+                    "reminderCategories": cfg.reminder_categories,
                     "notifications": cfg.notifications, "tabOrder": cfg.tab_order,
                     "permissionNotifications": cfg.permission_notifications, "localApproval": cfg.local_approval,
                     "notifyCategories": cfg.notify_categories, "advancedFeatures": cfg.advanced_features,
@@ -400,6 +404,9 @@ impl App {
                 }
                 let mut found = false;
                 let mut already = false;
+                let mut reminder_id = String::new();
+                let mut choice: Option<crate::store::ReminderChoice> = None;
+                let mut choice_err = String::new();
                 {
                     let mut store = self.store.lock_recover();
                     if let Some(chat) = store.db.chats.iter_mut().find(|c| c.id == chat_id) {
@@ -410,6 +417,9 @@ impl App {
                         {
                             found = true;
                             if !card["answered"].is_null() { already = true; }
+                            if let Some(rid) = card["reminderId"].as_str() {
+                                reminder_id = rid.to_string();
+                            }
                             card["answered"] = json!(value);
                             card["answeredAt"] = json!(util::now_ms());
                         }
@@ -422,11 +432,48 @@ impl App {
                             chat.updated_at = util::now_ms();
                         }
                     }
+                    // v0.24.14 主動提醒選項：先實際改提醒狀態（結案/延後/
+                    // 關閉該類），確認訊息 deterministic 附上，不靠 agent
+                    if found && !already && !reminder_id.is_empty() {
+                        match store.apply_reminder_choice(
+                            &reminder_id, &value, util::now_ms()) {
+                            Ok(c) => {
+                                if let Some(chat) = store.db.chats.iter_mut()
+                                    .find(|c| c.id == chat_id) {
+                                    chat.messages.push(Msg {
+                                        id: util::new_id("msg"),
+                                        role: "assistant".into(),
+                                        text: c.confirm_text.clone(),
+                                        ts: util::now_ms(),
+                                        ..Default::default()
+                                    });
+                                    chat.updated_at = util::now_ms();
+                                }
+                                choice = Some(c);
+                            }
+                            Err(e) => choice_err = e,
+                        }
+                    }
                     store.save();
                 }
                 if !found { return Some( err("找不到選項卡（可能已被刪除）")); }
                 if already { return Some( err("這張選項卡已回答過")); }
+                if !choice_err.is_empty() { return Some( err(&choice_err)); }
                 self.broadcast(&chat_id, json!({"type":"reload","chatId":chat_id}));
+                // 提醒選項只有「好，現在處理」才喚醒 agent；其餘狀態已改完，
+                // 不自動執行、不打擾（沉默/延後/結案都到此為止）
+                if let Some(c) = choice {
+                    return Some(match c.wake_prompt {
+                        Some(prompt) => match self.wake_chat(&chat_id, &prompt) {
+                            Ok(how) => ok(json!({"ok":true,"value":value,
+                                "action":c.action,"routed":how})),
+                            Err(e) => err(&format!(
+                                "已記錄選擇，但喚醒 agent 失敗：{}（可直接在對話裡說要處理）", e)),
+                        },
+                        None => ok(json!({"ok":true,"value":value,
+                            "action":c.action,"routed":"reminder-state"})),
+                    });
+                }
                 match self.wake_chat(&chat_id, &format!(
                     "[選項卡回覆] 使用者選擇：{}\n請依此選擇繼續，不要再問同一題。", value)) {
                     Ok(how) => ok(json!({"ok":true,"value":value,"routed":how})),
@@ -645,6 +692,26 @@ impl App {
                 if let Some(v) = body["proactiveEnabled"].as_bool() { cfg.proactive_enabled = v; }
                 if let Some(v) = body["proactiveFrequency"].as_str() { cfg.proactive_frequency = v.into(); }
                 if let Some(v) = body["proactiveTopics"].as_str() { cfg.proactive_topics = v.into(); }
+                // v0.24.14 主動提醒：開關/每日上限（0–20）/冷卻小時（1–720）/逐類開關
+                if let Some(v) = body["reminderEnabled"].as_bool() { cfg.reminder_enabled = v; }
+                if let Some(v) = body["reminderDailyCap"].as_i64() {
+                    cfg.reminder_daily_cap = v.clamp(0, 20);
+                }
+                if let Some(v) = body["reminderCategoryCap"].as_i64() {
+                    cfg.reminder_category_cap = v.clamp(0, 20);
+                }
+                if let Some(v) = body["reminderCooldownHours"].as_i64() {
+                    cfg.reminder_cooldown_hours = v.clamp(1, 720);
+                }
+                if let Some(obj) = body["reminderCategories"].as_object() {
+                    for (k, v) in obj.iter().filter(|(k, _)| {
+                        ["due", "open", "commitment"].contains(&k.as_str())
+                    }) {
+                        if let Some(b) = v.as_bool() {
+                            cfg.reminder_categories.insert(k.clone(), b);
+                        }
+                    }
+                }
                 if let Some(v) = body["quietHours"].as_str() { cfg.quiet_hours = v.into(); }
                 if let Some(v) = body["notifications"].as_bool() { cfg.notifications = v; }
                 if let Some(v) = body["permissionNotifications"].as_bool() { cfg.permission_notifications = v; }

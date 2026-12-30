@@ -33,6 +33,16 @@ pub struct Config {
     pub proactive_enabled: bool,
     pub proactive_frequency: String, // daily | twice-daily | weekly | off
     pub proactive_topics: String,
+    /// v0.24.14 主動提醒對話（到期/未結案/承諾三類，附一鍵選項）：
+    /// 總開關（另受 proactive_enabled/frequency 與免打擾約束）、
+    /// 每日上限、同一事項冷卻小時、逐類開關（缺鍵 = 開）。
+    /// 舊 data.json 缺欄位時由 Default 補齊（開、每日 3、冷卻 24h）。
+    pub reminder_enabled: bool,
+    pub reminder_daily_cap: i64,
+    /// 每類每日上限；0 = 自動（每日上限一半向上取整）
+    pub reminder_category_cap: i64,
+    pub reminder_cooldown_hours: i64,
+    pub reminder_categories: std::collections::BTreeMap<String, bool>,
     pub quiet_hours: String, // 如 22:00-08:00
     pub notifications: bool,
     /// v0.14 權限變更通知（Always allow 建立/撤銷、逐項權限變更）可關；
@@ -99,6 +109,11 @@ impl Default for Config {
             proactive_enabled: true,
             proactive_frequency: "medium".into(),
             proactive_topics: String::new(),
+            reminder_enabled: true,
+            reminder_daily_cap: 3,
+            reminder_category_cap: 0,
+            reminder_cooldown_hours: 24,
+            reminder_categories: std::collections::BTreeMap::new(),
             quiet_hours: "22:00-08:00".into(),
             notifications: true,
             permission_notifications: true,
@@ -298,6 +313,35 @@ pub struct InboxItem {
 }
 
 
+/// v0.24.14 主動提醒狀態（持久化；重開延續、舊資料缺欄位補空）。
+/// status: sent（已送未選，沉默不自動執行）| handling（選了現在處理）
+/// | deferred（稍後再提醒，defer_until 到期才可再送）| closed（結案）
+/// | muted（不要再提醒這類，同步關閉該類開關）。
+/// key = 來源去重鍵（如 tracking:<id>、chat:<chatId>:<msgId>），
+/// 同一事項冷卻期內不重複追問靠它 + last_sent_at 判定。
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Reminder {
+    pub id: String,
+    pub key: String,
+    pub category: String, // due | open | commitment
+    pub title: String,
+    pub body: String,
+    pub source_label: String,
+    pub source_ref: String,
+    pub status: String,
+    pub sensitive: bool,
+    pub chat_id: String,
+    pub card_id: String,
+    pub created_at: i64,
+    pub last_sent_at: i64,
+    pub defer_until: i64,
+    pub chosen_option: String,
+    pub chosen_at: i64,
+    pub send_count: i64,
+}
+
+
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Subagent {
@@ -345,6 +389,10 @@ pub struct Db {
     /// v0.7 主動頻率上限涵蓋 feed/ideas/extract：每日逐分類計數
     pub proactive_day: String,
     pub proactive_counts: std::collections::BTreeMap<String, i64>,
+    /// v0.24.14 主動提醒：狀態清單 + 上次掃描時間（scheduler 節流，
+    /// 每小時最多掃一次；手動「現在檢查」不受節流但受上限/冷卻約束）
+    pub reminders: Vec<Reminder>,
+    pub reminder_last_scan_at: i64,
     /// v0.9 核准歷史 append-only [{id,ts,title,command,decision,source,scope,chatId}]
     /// Activity 可查、不可隨手清（清除需確認且留紀錄）；forget 命中時遮罩文字
     pub approval_history: Vec<Value>,
@@ -693,6 +741,8 @@ fn apply_op_b(db: &mut Db, op: &Value) -> bool {
                 "proactiveCounts" => {
                     apply_field!(proactive_counts, std::collections::BTreeMap<String, i64>)
                 }
+                "reminders" => apply_field!(reminders, Vec<Reminder>),
+                "reminderLastScanAt" => apply_field!(reminder_last_scan_at, i64),
                 "approvalHistory" => apply_field!(approval_history, Vec<Value>),
                 "alwaysAllow" => apply_field!(always_allow, Vec<Value>),
                 "claims" => apply_field!(claims, Vec<Value>),

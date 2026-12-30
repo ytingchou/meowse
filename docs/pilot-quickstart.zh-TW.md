@@ -1,4 +1,4 @@
-# Meowse 同事試用：一頁安裝說明（v0.24.13）
+# Meowse 同事試用：一頁安裝說明（v0.24.14）
 
 給第一次用的同事：不用安裝、不用管理員權限、資料只存在你自己的電腦。
 
@@ -13,7 +13,7 @@
 2. **clone**：`git clone` 專案後用 `dist/meowse-windows-x86_64.exe`（不用自己 build）。
 
 把 exe 放到你喜歡的資料夾（例如桌面 `Meowse` 資料夾）。
-拿到後先確認版本：在 exe 資料夾開 PowerShell 跑 `.\meowse-windows-x86_64.exe --version`，應顯示 `meowse 0.24.13`；不是的話跟主持人換一份，不要用舊版試。
+拿到後先確認版本：在 exe 資料夾開 PowerShell 跑 `.\meowse-windows-x86_64.exe --version`，應顯示 `meowse 0.24.14`；不是的話跟主持人換一份，不要用舊版試。
 
 ## 第一次啟動（約 3 分鐘）
 

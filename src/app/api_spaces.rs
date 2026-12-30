@@ -412,10 +412,34 @@ impl App {
                     ok(json!({"ok":true,"matches":store.forget_scan(&q)}))
                 }
             }),
+            ("GET", ["api", "reminders"]) => Some({
+                // v0.24.14 主動提醒狀態（設定頁顯示/查核用，只讀）
+                ok(self.store.lock_recover().reminders_json())
+            }),
+            ("POST", ["api", "reminders", "run"]) => Some({
+                // v0.24.14 使用者按「現在檢查」：跳過免打擾/掃描節流，
+                // 開關/每日上限/冷卻/逐類開關照樣生效；提醒進主對話附選項卡
+                let (run, chat_ids) = {
+                    let mut store = self.store.lock_recover();
+                    let run = store.generate_reminders(util::now_ms(), true);
+                    let chat_ids: Vec<String> = run.sent.iter().map(|r| r.chat_id.clone()).collect();
+                    store.save();
+                    (run, chat_ids)
+                };
+                for chat_id in &chat_ids {
+                    self.broadcast(chat_id, json!({"type":"reload","chatId":chat_id}));
+                }
+                ok(json!({"ok":true,
+                    "sent": run.sent.iter()
+                        .map(|r| serde_json::to_value(r).unwrap_or(json!({})))
+                        .collect::<Vec<_>>(),
+                    "reason": run.reason}))
+            }),
             ("POST", ["api", "proactive", "disable-all"]) => Some({
-                // 一鍵全關：主動開關關閉 + 主動類排程全部停用
+                // 一鍵全關：主動開關關閉 + 主動類排程全部停用 + 主動提醒關閉
                 let mut store = self.store.lock_recover();
                 store.db.config.proactive_enabled = false;
+                store.db.config.reminder_enabled = false;
                 let mut n = 0usize;
                 for s in store.db.schedules.iter_mut() {
                     if is_proactive_category(&schedule_category(s)) && s.enabled {

@@ -53,7 +53,7 @@
 | `src/app/integrations.rs` + `integrations/` | 媒體/workflow/Telegram/Library 匯入 |
 | `src/app/space.rs` / `status.rs` / `memory.rs` / `backup.rs` / `web.rs` | Space 資料層 / 狀態彙總 / 記憶 / 備份還原 / web_search·fetch 與 citations |
 | `src/effects.rs` | **副作用閘門**（見下） |
-| `src/store.rs` + `store/` | 本地資料模型、journal、index、持久化（`store/diff.rs` 增量 diff/訊息級 journal op、`store/memindex.rs` 記憶 TF-IDF 索引，v0.24.1；`store/migrate.rs` 資料版本偵測/自動 migration/備份回滾/降版唯讀保護，v0.24.2，見 docs/data-migration.zh-TW.md） |
+| `src/store.rs` + `store/` | 本地資料模型、journal、index、持久化（`store/diff.rs` 增量 diff/訊息級 journal op、`store/memindex.rs` 記憶 TF-IDF 索引，v0.24.1；`store/migrate.rs` 資料版本偵測/自動 migration/備份回滾/降版唯讀保護，v0.24.2，見 docs/data-migration.zh-TW.md；`store/reminders.rs` 主動提醒對話三類來源/上限冷卻/選項狀態，v0.24.14，見 docs/proactive-reminders.zh-TW.md） |
 | `src/pi.rs` + `pi/` | Pi Coding Agent 程序發現與 session RPC |
 | `src/mcp.rs` + `mcp/` | MCP client（stdio/HTTP/TLS） |
 | `src/browser.rs` + `browser/` | 本機瀏覽器 CDP 自動化 |
@@ -263,6 +263,7 @@ GET 路徑不得經閘門新增 spawn——閘門只搬移既有呼叫點，不�
 | Space 範本儲存 / sandbox | `cargo test --test v2411_space_sandbox_storage`（範本不得裸用 localStorage 等 same-origin API、共用 meowse-storage-core probe+try/catch、sandbox 無 bridge 記憶體降級+白話提示、bridge 跨 Space 隔離；fast 閘門已含）。硬規則：絕不為修儲存錯誤加 allow-same-origin，詳見 docs/sandbox-same-origin-audit.zh-TW.md |
 | Network 連線/自動處理/自主協作/Azure PR 委派 | `cargo test --test v2412_network`（同 port HTTP 自動位址、一鍵邀請整段貼上、診斷分類、presence 退避重連、自動等級與敏感攔截、協作輪次/成本/喊停、假 Azure 雙分支委派、跨助理場景；fast 閘門已含）。硬規則：助理連線走主 port http、不用 https/另開 port；approve 與敏感事項永遠先問本人；PAT 只存引用。詳見 docs/cross-assistant-scenarios.zh-TW.md |
 | vault 自動解鎖 / 記住這台裝置 | `cargo test --test vault_autounlock`（首次解鎖詢問、狀態檔不含主密碼、改主密碼刷新條目、啟動失敗白話、設定頁狀態/啟用/停用；fast 閘門已含）。硬規則：狀態檔不得含主密碼、主密碼只交 OS keychain/DPAPI 保管、分享先問與 token 保護不變，詳見 docs/vault-autounlock.zh-TW.md |
+| 主動提醒對話 / 一鍵選項 | `cargo test --test v2414_proactive_reminders`（三類來源 deterministic 產生、選項點選狀態變化、每日/每類上限、冷卻不重複、沉默不自動執行、關閉/免打擾不提醒、重開持久化、敏感開頭中性；fast 閘門已含）。硬規則：只用本機聊天/記憶/追蹤/排程、規則萃取不假裝 LLM 理解、提醒不自動執行敏感動作（只有「好，現在處理」喚醒 agent 且先問邊界不變）、沉默不當同意不升級催促，詳見 docs/proactive-reminders.zh-TW.md |
 | extensions / 工具名 / pi.on 事件 / 全域註冊 | `cargo test --test v245_extension_conflict_rules`（衝突預防；fast 閘門已含）+ `cargo test --test v244_tool_namespace` |
 
 CI gate：`.github/workflows/verify.yml`（fmt/clippy/test/secret/boundaries

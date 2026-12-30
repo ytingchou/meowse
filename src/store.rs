@@ -42,5 +42,10 @@ pub use self::memindex::*;
 mod proactive;
 pub use self::proactive::*;
 
+mod reminders;
+pub use self::reminders::{
+    reminder_options, ReminderCandidate, ReminderChoice, ReminderRun, REMINDER_CATEGORIES,
+};
+
 #[cfg(test)]
 mod tests;

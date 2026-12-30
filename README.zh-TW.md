@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.24.13
+# Meowse（喵斯）v0.24.14
 
 > 本檔是詳細文件（逐版紀錄／功能對照／架構）。GitHub 首頁與快速上手見 [README.md](README.md)，使用者版更新重點見 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -15,12 +15,19 @@ Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) �
 
 ## 同事試用包
 
-- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.13（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
+- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.14（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
 - [docs/pilot-tasks.zh-TW.md](docs/pilot-tasks.zh-TW.md) — 15 分鐘任務卡（含催進度與連線互加）
 - [docs/pilot-feedback.zh-TW.md](docs/pilot-feedback.zh-TW.md) — 試用回饋表（含 A/B 對照量測）
 - [docs/pilot-host-guide.zh-TW.md](docs/pilot-host-guide.zh-TW.md) — 主持人手冊（發放前檢查、招募、兩週 A/B 陪跑、彙整）
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)；分享與範本見 [docs/sharing-templates.zh-TW.md](docs/sharing-templates.zh-TW.md)。
+
+## v0.24.14 主動提醒對話＋一鍵選項
+
+- **三類來源 deterministic 產生**（`src/store/reminders.rs`，不外傳、不假裝 LLM 理解）：到期（追蹤逾期/24h 內到期、一次性排程 24h 內執行）、未結案（目標 7 天無進度、無期限追蹤放 7 天）、承諾/追蹤（聊天與 `MEMORY.md`/`memory/` 規則萃取「提醒我/不要忘記/- [ ] 待辦/我會提醒」句式，聊天需沉澱 4h、60 天內）。提醒進主對話附既有 options 選項卡＋Inbox，說明為什麼提醒與來源；敏感內容（健康/財務關鍵字）開頭中性、Inbox 標題不洩漏細節。
+- **選項真的改狀態**：現在處理才喚醒 agent（prompt 明示分享/對外/不可逆先問）；稍後再提醒延後 1 天；結案關提醒且到期追蹤同步標完成（目標不擅自標完成）；不要再提醒這類關閉該類開關。沉默不當同意：逾時不自動執行、不升級催促，冷卻後最多同措辭再提醒一次（舊卡停用）。
+- **防打擾與設定**：每日上限預設 3、每類上限可設定（預設自動為其半）、冷卻預設 24h、免打擾時段不自動送、scheduler 每小時最多掃一次、匣暫停主動/主動總開關/一鍵全關都擋。設定＞一般新增主動提醒卡（開關/上限/冷卻/逐類/現在檢查一次，`GET /api/reminders`、`POST /api/reminders/run`）。狀態持久化（`Db.reminders` journal field）、舊資料補預設。詳見 docs/proactive-reminders.zh-TW.md。
+- 檢查：`tests/v2414_proactive_reminders.rs`（9 測）納入 fast 閘門。升級注意：重跑 `meowse install-extension` 並重開 Pi session（extension 版本同步為 0.24.14）。Windows 真機、真 Pi 喚醒續作、手機觸控待驗。
 
 ## v0.24.13 vault 自動解鎖詢問修復（合併 v0.24.12 Network 強化）
 

@@ -129,6 +129,7 @@ ALLOWED_EDGES = {
     "store/model": {"effects", "util", "v09", "v11"},  # Phase3 子模組
     "store/ops": {"effects", "util", "v09", "v11"},  # Phase3 子模組
     "store/proactive": {"effects", "util", "v09", "v11"},  # Phase3 子模組
+    "store/reminders": {"effects", "util", "v09", "v11"},  # v0.24.14 主動提醒
     "store/tests": {"effects", "util", "v09", "v11"},  # Phase3 子模組
     "mcp/config": {"effects", "util", "v12", "v15"},  # Phase3 子模組
     "mcp/http_transport": {"effects", "util", "v12", "v15"},  # Phase3 子模組

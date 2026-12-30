@@ -393,6 +393,8 @@ pub(super) fn compute_diff(
     field!("lastQuietReviewAt", &db.last_quiet_review_at);
     field!("proactiveDay", &db.proactive_day);
     field!("proactiveCounts", &db.proactive_counts);
+    field!("reminders", &db.reminders);
+    field!("reminderLastScanAt", &db.reminder_last_scan_at);
     field!("approvalHistory", &db.approval_history);
     field!("alwaysAllow", &db.always_allow);
     field!("claims", &db.claims);

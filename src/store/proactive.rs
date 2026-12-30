@@ -194,7 +194,8 @@ impl Store {
                 s.run_history.first().and_then(|h| h["status"].as_str()).unwrap_or("")));
         }
         let unread: Vec<&str> = self.db.inbox.iter()
-            .filter(|i| !i.read && i.source != "patrol" && i.source != "proactive-seed")
+            .filter(|i| !i.read && i.source != "patrol" && i.source != "proactive-seed"
+                && i.source != "reminder")
             .map(|i| i.id.as_str()).collect();
         parts.push(format!("unread:{}", unread.join(",")));
         for t in &self.db.tracking {

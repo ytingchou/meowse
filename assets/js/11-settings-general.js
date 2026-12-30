@@ -86,6 +86,29 @@ function genUsageHtml(cfg,status,usage){
         `<option value="${v}" ${cfg.proactiveFrequency===v?"selected":""}>${l}</option>`).join("")}</select></div>
     <div class="field"><label>主動主題（選填）</label>
       <input id="cfgTopics" value="${esc(cfg.proactiveTopics||"")}" placeholder="例如：目標逾期、重要新聞"></div>
+    <div class="card" style="margin:6px 0">
+      <strong>主動提醒對話</strong>
+      <p class="muted small" style="margin:4px 0">依本機聊天、記憶、追蹤與排程主動提醒到期、未結案與承諾事項，附一鍵選項（現在處理／稍後再提醒／結案／不要再提醒這類）。只提醒、不自動執行；不回覆不會被當同意，也不會升級催促。免打擾時段不送。</p>
+      <div class="set-row" style="border:0;padding:4px 0"><span class="grow"><label>主動提醒</label></span>
+        <label class="switch"><input type="checkbox" id="cfgReminder" ${cfg.reminderEnabled!==false?"checked":""} aria-label="主動提醒"><i></i></label></div>
+      <div class="set-row" style="border:0;padding:4px 0"><span class="grow"><label>每日上限</label></span>
+        <select id="cfgReminderCap" aria-label="主動提醒每日上限">${[1,2,3,5,10].map(v=>
+          `<option value="${v}" ${(cfg.reminderDailyCap??3)===v?"selected":""}>每日最多 ${v} 則</option>`).join("")}</select></div>
+      <div class="set-row" style="border:0;padding:4px 0"><span class="grow"><label>每類上限</label><br>
+        <span class="muted small">避免單一類別洗版；自動 = 每日上限的一半</span></span>
+        <select id="cfgReminderCatCap" aria-label="主動提醒每類上限">${[[0,"自動"],[1,"每類最多 1 則"],[2,"每類最多 2 則"],[3,"每類最多 3 則"],[5,"每類最多 5 則"]].map(([v,l])=>
+          `<option value="${v}" ${(cfg.reminderCategoryCap??0)===v?"selected":""}>${l}</option>`).join("")}</select></div>
+      <div class="set-row" style="border:0;padding:4px 0"><span class="grow"><label>同一事項冷卻</label><br>
+        <span class="muted small">冷卻期內不重複追問同一件事</span></span>
+        <select id="cfgReminderCooldown" aria-label="主動提醒冷卻">${[[4,"4 小時"],[12,"12 小時"],[24,"1 天"],[72,"3 天"],[168,"7 天"]].map(([v,l])=>
+          `<option value="${v}" ${(cfg.reminderCooldownHours??24)===v?"selected":""}>${l}</option>`).join("")}</select></div>
+      ${[["due","到期事項（追蹤期限、一次性排程）"],["open","未結案事項（久未更新的目標/追蹤）"],["commitment","承諾/追蹤事項（聊天與記憶裡提到的事）"]].map(([k,label])=>`
+      <div class="set-row" style="border:0;padding:4px 0"><span class="grow"><label>${label}</label></span>
+        <label class="switch"><input type="checkbox" data-remindercat="${k}"
+          ${(cfg.reminderCategories||{})[k]!==false?"checked":""} aria-label="${label}"><i></i></label></div>`).join("")}
+      <div class="row" style="margin-top:6px"><button class="btn" id="reminderRunNow">現在檢查一次</button>
+        <span class="muted small">立刻掃描本機資料，有需要提醒的會進主對話</span></div>
+    </div>
     <div class="field"><label>免打擾時段</label>
       <input id="cfgQuiet" value="${esc(cfg.quietHours||"")}" placeholder="22:00-08:00"></div>
     <div class="set-row"><span class="grow"><label>瀏覽器通知</label><br>
@@ -450,10 +473,26 @@ function bindGenProactiveEngine(saveCfg){
   $("#cfgNotify").onchange=e=>guard(saveCfg({notifications:e.target.checked}));
   $$("[data-notifycat]").forEach(el=>el.onchange=e=>
     guard(saveCfg({notifyCategories:{[el.dataset.notifycat]:e.target.checked}})));
+  const remEl=$("#cfgReminder");
+  if(remEl)remEl.onchange=e=>guard(saveCfg({reminderEnabled:e.target.checked}));
+  const remCapEl=$("#cfgReminderCap");
+  if(remCapEl)remCapEl.onchange=e=>guard(saveCfg({reminderDailyCap:+e.target.value}));
+  const remCatCapEl=$("#cfgReminderCatCap");
+  if(remCatCapEl)remCatCapEl.onchange=e=>guard(saveCfg({reminderCategoryCap:+e.target.value}));
+  const remCdEl=$("#cfgReminderCooldown");
+  if(remCdEl)remCdEl.onchange=e=>guard(saveCfg({reminderCooldownHours:+e.target.value}));
+  $$("[data-remindercat]").forEach(el=>el.onchange=e=>
+    guard(saveCfg({reminderCategories:{[el.dataset.remindercat]:e.target.checked}})));
+  const remRunEl=$("#reminderRunNow");
+  if(remRunEl)remRunEl.onclick=()=>guard((async()=>{
+    const r=await post("/api/reminders/run",{});
+    toast(r.sent&&r.sent.length?`已送出 ${r.sent.length} 則提醒到主對話`:(r.reason||"目前沒有需要提醒的事"));
+  })());
   $("#proactiveOffAll").onclick=async()=>{
-    if(!await confirmDialog("一鍵全關主動功能？","主動開關將關閉，巡邏/Feed/Ideas/記憶萃取排程全部停用。","全關"))return;
+    if(!await confirmDialog("一鍵全關主動功能？","主動開關與主動提醒將關閉，巡邏/Feed/Ideas/記憶萃取排程全部停用。","全關"))return;
     const r=await post("/api/proactive/disable-all",{});
-    state.config.proactiveEnabled=false;toast(`已全關（停用 ${r.disabled} 個排程）`);guard(renderSetPane())};
+    state.config.proactiveEnabled=false;state.config.reminderEnabled=false;
+    toast(`已全關（停用 ${r.disabled} 個排程）`);guard(renderSetPane())};
   $("#notifyPerm").onclick=async()=>{
     if(!notifySupported())return toast("此瀏覽器不支援通知","error");
     const p=await requestNotifyPermission();toast("通知權限："+p)};

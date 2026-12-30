@@ -95,6 +95,25 @@ impl App {
             // 使用者自己的排程與 hook 不受影響。
             let proactive_paused = desktop::load_settings(&self.home).proactive_paused;
             self.scheduler_quiet_review(now, proactive_paused);
+            // v0.24.14 主動提醒對話：每小時最多掃一次（store 內節流），
+            // 匣暫停主動/免打擾/上限/冷卻都在 generate_reminders 把關；
+            // 只送提醒＋選項卡，不自動執行任何動作
+            if !proactive_paused {
+                let chat_ids: Vec<String> = {
+                    let mut store = self.store.lock_recover();
+                    let run = store.generate_reminders(now, false);
+                    if !run.sent.is_empty() {
+                        store.save();
+                    }
+                    run.sent.iter().map(|r| r.chat_id.clone()).collect()
+                };
+                for chat_id in &chat_ids {
+                    self.broadcast(chat_id, json!({"type":"reload","chatId":chat_id}));
+                }
+                if !chat_ids.is_empty() {
+                    self.publish_status();
+                }
+            }
             // v0.10 每日版本檢查（可關；離線誠實記 lastError 不吵使用者，
             // 有新版才進 Inbox 一次/版）
             self.maybe_daily_update_check(now);
