@@ -44,12 +44,13 @@ impl App {
                 }
             })),
         });
-        // OS keychain 自動解鎖（選配；失敗安靜跳過，手動解鎖仍可）
-        if crate::v12::vault_exists(&self.home) && self.vault.lock_recover().is_none() {
-            if let Some(pass) = crate::v12::keychain_load_passphrase(&self.home) {
-                if let Ok(data) = crate::v12::vault_unlock(&self.home, &pass) {
-                    *self.vault.lock_recover() = Some((pass, data));
-                }
+        // OS keychain 自動解鎖（使用者同意一次後，更新/重開免重輸）。
+        // 失敗不再安靜吞掉：原因寫進 vault-autounlock.json，
+        // 設定＞資料與解鎖畫面會白話顯示＋修復下一步。
+        if self.vault.lock_recover().is_none() {
+            let (_outcome, unlocked) = crate::v12::try_auto_unlock(&self.home);
+            if let Some(pair) = unlocked {
+                *self.vault.lock_recover() = Some(pair);
             }
         }
         // v0.21：啟動遷移舊明文 Network 密鑰（keychain 自動解鎖成功才

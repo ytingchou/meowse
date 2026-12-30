@@ -261,6 +261,8 @@ GET 路徑不得經閘門新增 spawn——閘門只搬移既有呼叫點，不�
 | 主對話 ⋯ menu | `cargo test --test main_chat_menu`（主對話只留重新命名、不顯示釘選/封存/刪除，清單不顯示主對話釘選圖示，side chat 完整項目；fast 閘門已含）。硬規則：不適用項目直接不顯示，不要顯示了再 toast 擋 |
 | 送出未確認（pending-send） | `cargo test --test v249_pending_send_resume`（樂觀訊息必帶 clientId、clearPendingSend 只清自己那筆、斷線保留、切對話不誤清；fast 閘門已含）。硬規則：pending 判定必須認得樂觀訊息，Library 討論送出不得殘留未確認卡 |
 | Space 範本儲存 / sandbox | `cargo test --test v2411_space_sandbox_storage`（範本不得裸用 localStorage 等 same-origin API、共用 meowse-storage-core probe+try/catch、sandbox 無 bridge 記憶體降級+白話提示、bridge 跨 Space 隔離；fast 閘門已含）。硬規則：絕不為修儲存錯誤加 allow-same-origin，詳見 docs/sandbox-same-origin-audit.zh-TW.md |
+| Network 連線/自動處理/自主協作/Azure PR 委派 | `cargo test --test v2412_network`（同 port HTTP 自動位址、一鍵邀請整段貼上、診斷分類、presence 退避重連、自動等級與敏感攔截、協作輪次/成本/喊停、假 Azure 雙分支委派、跨助理場景；fast 閘門已含）。硬規則：助理連線走主 port http、不用 https/另開 port；approve 與敏感事項永遠先問本人；PAT 只存引用。詳見 docs/cross-assistant-scenarios.zh-TW.md |
+| vault 自動解鎖 / 記住這台裝置 | `cargo test --test vault_autounlock`（首次解鎖詢問、狀態檔不含主密碼、改主密碼刷新條目、啟動失敗白話、設定頁狀態/啟用/停用；fast 閘門已含）。硬規則：狀態檔不得含主密碼、主密碼只交 OS keychain/DPAPI 保管、分享先問與 token 保護不變，詳見 docs/vault-autounlock.zh-TW.md |
 | extensions / 工具名 / pi.on 事件 / 全域註冊 | `cargo test --test v245_extension_conflict_rules`（衝突預防；fast 閘門已含）+ `cargo test --test v244_tool_namespace` |
 
 CI gate：`.github/workflows/verify.yml`（fmt/clippy/test/secret/boundaries

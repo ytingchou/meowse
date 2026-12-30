@@ -25,6 +25,7 @@ pub(crate) use crate::util::{self, LockExt, RwLockExt};
 mod agent_tools;
 mod api;
 mod api_chats;
+mod api_network_ext;
 mod api_plan;
 mod api_settings;
 mod api_spaces;
@@ -51,6 +52,7 @@ pub use self::schedule::{
     validate_hook_expr,
     validate_schedule, validate_schedule_zone, ParsedHook,
 };
+pub use self::network::presence::network_backoff_ms;
 pub use self::space::{slugify, space_bridge_op, validate_space_state_path};
 pub use self::web::{
     attach_citations, extract_relations, html_to_text, http_fetch,
@@ -189,6 +191,11 @@ pub struct App {
     last_headline_key: Mutex<String>,
     /// v0.16 搜尋索引預熱中（首次搜尋進度提示）
     search_warming: std::sync::atomic::AtomicBool,
+    /// v0.24.12 主 server 實際綁定位址+port（邀請位址自動偵測用）
+    serve_addr: Mutex<Option<(String, u16)>>,
+    /// v0.24.12 連線狀態探測結果（connId -> presence，記憶體即可）
+    network_presence: Mutex<HashMap<String, Value>>,
+    presence_loop_started: std::sync::atomic::AtomicBool,
 }
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -262,6 +269,9 @@ impl App {
             started_at: util::now_ms(),
             last_headline_key: Mutex::new(String::new()),
             search_warming: std::sync::atomic::AtomicBool::new(true),
+            serve_addr: Mutex::new(None),
+            network_presence: Mutex::new(HashMap::new()),
+            presence_loop_started: std::sync::atomic::AtomicBool::new(false),
         });
         // v0.14 消費 supervisor 事件（崩潰重啟/熔斷/更新回退）進
         // Activity/Inbox + 通知；確認待確認更新（新版版本吻合才算成功）

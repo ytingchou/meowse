@@ -8,6 +8,10 @@ use super::*;
 mod secrets;
 mod invite;
 mod deliver;
+pub(super) mod presence;
+pub(super) mod auto;
+pub(super) mod collab;
+pub(super) mod pr_review;
 
 impl App {
     pub(super) fn authorized(&self, req: &Request) -> bool {

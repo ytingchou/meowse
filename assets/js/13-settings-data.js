@@ -283,7 +283,8 @@ function vaultSectionHtml(d){
   return `
     <h4>${t("vault")}</h4>
     <div class="card">
-      <p class="muted small">主密碼加密庫（XChaCha20-Poly1305）。MCP/ntfy/Telegram/媒體密鑰存這裡，設定檔只寫 vault:名稱引用；條目值不會以明文顯示。作業系統鑰匙圈（OS keychain）：${esc(d.keychainBackend||"")}。</p>
+      <p class="muted small">主密碼加密庫（XChaCha20-Poly1305）。MCP/ntfy/Telegram/媒體密鑰存這裡，設定檔只寫 vault:名稱引用；條目值不會以明文顯示。</p>
+      ${vaultAutoUnlockHtml(d)}
       ${!d.exists?`
         <div class="field"><label>${t("masterPass")}（至少 8 字元，遺失無法還原）</label>
           <input id="vaultPass" type="password" autocomplete="new-password"></div>
@@ -294,7 +295,6 @@ function vaultSectionHtml(d){
         <button class="btn primary" id="vaultUnlock">${t("unlock")}</button>`
       :`
         <div class="row"><span class="pill ok">已解鎖</span><span class="grow"></span>
-          <button class="btn" id="vaultKeychain">啟用作業系統鑰匙圈自動解鎖</button>
           <button class="btn" id="vaultLock">鎖定</button></div>
         ${(d.entries||[]).length?d.entries.map(e=>`
           <div class="list-row"><span class="grow"><strong>${esc(e.name)}</strong>
@@ -320,20 +320,75 @@ function vaultSectionHtml(d){
     </div>`;
 }
 /*P5*/
+/* 自動解鎖狀態列：已啟用/未啟用/上次失敗原因/不可用原因都明講，
+   不讓使用者猜為什麼每次重開都要輸主密碼。 */
+function vaultAutoUnlockHtml(d){
+  const au=d.autoUnlock||{};
+  if(!d.exists)return `<p class="muted small">建立憑證庫後會詢問是否「記住這台裝置自動解鎖」：同意一次，之後更新/重開 Meowse 免重輸主密碼（主密碼由作業系統保管、綁這台裝置的 OS 帳號）。</p>`;
+  let status;
+  if(!au.available)status=`自動解鎖不可用：${esc(au.unavailableReason||au.backend||"")}`;
+  else if(au.enabled&&au.needsRepair)status=`⚠ 自動解鎖已啟用，但上次自動解鎖失敗：${esc(au.lastReason||"原因不明")}`;
+  else if(au.enabled)status=`✓ 自動解鎖已啟用（${esc(au.backend||"OS keychain")}，綁這台裝置的 OS 帳號）：更新或重開 Meowse 免重輸主密碼。`;
+  else status=`自動解鎖未啟用：每次更新或重開 Meowse 都要重輸主密碼（解鎖狀態只存記憶體）。啟用後主密碼由 ${esc(au.backend||"OS keychain")} 保管、綁這台裝置的 OS 帳號，之後免重輸。`;
+  const btns=[];
+  if(au.available&&d.unlocked&&!au.enabled)
+    btns.push(`<button class="btn primary" id="vaultKeychainEnable">記住這台裝置自動解鎖</button>`);
+  if(au.available&&d.unlocked&&au.enabled&&au.needsRepair)
+    btns.push(`<button class="btn primary" id="vaultKeychainEnable">重新啟用自動解鎖（修復）</button>`);
+  if(au.enabled)
+    btns.push(`<button class="btn" id="vaultKeychainDisable">停用自動解鎖</button>`);
+  if(au.available&&!d.unlocked&&!au.enabled)
+    btns.push(`<span class="muted small">輸入主密碼解鎖後即可啟用。</span>`);
+  return `<div class="card" style="margin:8px 0"><p class="small" style="margin:0">${status}</p>${
+    btns.length?`<div class="row" style="margin-top:8px">${btns.join("")}</div>`:""}</div>`;
+}
+/*P5*/
+/* 首次建立/解鎖成功後主動詢問一次（預設建議啟用、需同意；
+   選取消記 declined，之後不再主動問，設定頁仍可啟用）。
+   已啟用但上次失敗時改問是否重新啟用修復。 */
+async function maybePromptVaultAutoUnlock(au){
+  if(!au||(!au.shouldPrompt&&!(au.needsRepair&&!au.declined)))return;
+  const repair=!au.shouldPrompt;
+  const yes=await confirmDialog(
+    repair?"重新啟用自動解鎖？":"記住這台裝置，之後自動解鎖？",
+    (repair?`上次自動解鎖失敗：${au.lastReason||"原因不明"}\n\n`:"")+
+    `啟用後，主密碼會由作業系統保管（${au.backend||"OS keychain"}，綁這台裝置目前的 OS 帳號），之後更新或重開 Meowse 都不用再輸入主密碼。\n\n`+
+    `代價：能登入這個 OS 帳號的人，也能讓 Meowse 解鎖憑證庫（條目權限「先問我」仍會跳核准卡）。共用電腦請選取消。\n\n`+
+    `選「取消」之後不再主動詢問，隨時可在設定＞資料啟用。`,
+    repair?"重新啟用":"啟用自動解鎖");
+  try{
+    const r=await post("/api/v12/vault/keychain",yes?{enable:true}:{decline:true});
+    toast(r.message);
+  }catch(e){toast(e.message,"error")}
+}
+/*P5*/
 function bindVaultSection(){
   const create=$("#vaultCreate");
   if(create)create.onclick=async()=>{
     try{const r=await post("/api/v12/vault/create",{passphrase:$("#vaultPass").value});
-      toast(r.message);guard(renderSetPane())}catch(e){toast(e.message,"error")}};
+      toast(r.message);guard(renderSetPane());
+      await maybePromptVaultAutoUnlock(r.autoUnlock);guard(renderSetPane())}
+    catch(e){toast(e.message,"error")}};
   const unlock=$("#vaultUnlock");
   if(unlock)unlock.onclick=async()=>{
     try{const r=await post("/api/v12/vault/unlock",{passphrase:$("#vaultPass").value});
-      toast(r.message);guard(renderSetPane())}catch(e){toast(e.message,"error")}};
+      toast(r.message);guard(renderSetPane());
+      await maybePromptVaultAutoUnlock(r.autoUnlock);guard(renderSetPane())}
+    catch(e){toast(e.message,"error")}};
   const lock=$("#vaultLock");
   if(lock)lock.onclick=async()=>{await post("/api/v12/vault/lock",{});guard(renderSetPane())};
-  const kc=$("#vaultKeychain");
-  if(kc)kc.onclick=async()=>{
-    try{const r=await post("/api/v12/vault/keychain",{enable:true});toast(r.message)}
+  const kcOn=$("#vaultKeychainEnable");
+  if(kcOn)kcOn.onclick=async()=>{
+    try{const r=await post("/api/v12/vault/keychain",{enable:true});
+      toast(r.message);guard(renderSetPane())}
+    catch(e){toast(e.message,"error")}};
+  const kcOff=$("#vaultKeychainDisable");
+  if(kcOff)kcOff.onclick=async()=>{
+    if(!await confirmDialog("停用自動解鎖？",
+      "停用後會清除作業系統保管的主密碼，之後每次更新或重開 Meowse 都要手動輸入主密碼。隨時可在這裡再啟用。",
+      "停用"))return;
+    try{const r=await post("/api/v12/vault/keychain",{enable:false});
+      toast(r.message);guard(renderSetPane())}
     catch(e){toast(e.message,"error")}};
   const add=$("#vaultAdd");
   if(add)add.onclick=async()=>{
@@ -376,8 +431,9 @@ function showLockScreen(){
   appendTo(docBody(),div);
   $("#lockUnlock").onclick=async()=>{
     try{
-      await post("/api/v12/security/unlock",{passphrase:$("#lockPass").value});
+      const r=await post("/api/v12/security/unlock",{passphrase:$("#lockPass").value});
       div.remove();toast("已解鎖");guard(loadStatus());
+      await maybePromptVaultAutoUnlock(r.autoUnlock);
     }catch(e){$("#lockErr").textContent=e.message}
   };
   $("#lockPass").focus();

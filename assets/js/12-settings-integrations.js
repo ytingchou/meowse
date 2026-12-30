@@ -313,142 +313,317 @@ async function setPermissions(body,seq){
     await put("/api/config",{localApproval:e.target.checked});
     toast(e.target.checked?"本地核准已開啟（重開對話生效）":"本地核准已關閉，本地操作直接執行")};
 }
-function netHtml(net,conns,ruleLabel,examples,firstPeer,peerName){
+/* v0.24.12 連線 UX 重做：自動偵測位址（http 同一個 port）、一鍵邀請、
+   白話診斷、常駐狀態、自動處理等級、雙助理自主協作、Azure PR 委派 */
+const NET_RULES={
+  ask:{label:"每次都問我（預設）",
+    desc:"會自動做：收到訊息進專屬對話＋收件匣通知。不會自動做：送出、分享、回覆、建立待辦——每件都先跳確認卡給你。"},
+  coordination:{label:"協調類自動回覆、分享先問",
+    desc:"會自動做：協調/提問/待辦自動回覆、待辦自動建立追蹤、收到 PR review 請求自動開始 review。不會自動做：分享包、請求類、approve——先問你。"},
+  auto:{label:"規則內全自動",
+    desc:"會自動做：已授權主題與分享種類內自動回覆/放行、雙助理自主協作談完並執行。不會自動做：敏感事項（密碼/財務/個資/承諾/刪除）、超出授權範圍、approve——一律先問你。"},
+};
+function netRuleOf(c){return c.rule==="work"?"auto":(NET_RULES[c.rule]?c.rule:"ask")}
+function netPresencePill(c){
+  if(c.blocked)return '<span class="pill bad">已封鎖</span>';
+  const p=c.presence||{};
+  if(p.state==="online")return '<span class="pill ok">已連線</span>';
+  if(p.state==="offline")return '<span class="pill bad">對方離線（自動重試中）</span>';
+  return '<span class="pill">連線中…</span>';
+}
+function netDiagHtml(d){
+  if(!d)return "";
+  return `<div class="card" style="border-color:var(--danger)">
+    <strong>${esc(d.title||"連不上")}</strong>
+    <p class="muted small" style="margin:4px 0 0">下一步：${esc(d.nextStep||"")}</p></div>`;
+}
+function netHtml(net,conns,examples,firstPeer,peerName,azure){
+  const mine=net.myAddress||{};
+  const sum=net.summary||{};
   return `
     <h3>助理連線</h3>
     <p class="muted">${esc(net.note||"")}</p>
+    <div class="card" id="netMyCard">
+      <div class="row"><strong class="grow">我的位址（給對方連我用的）</strong>
+      <span class="pill ${sum.online?"ok":""}">${esc(sum.label||"尚未連線")}</span></div>
+      ${mine.recommended?`<p style="margin:6px 0"><code style="font-size:15px">${esc(mine.recommended)}</code>
+        <button class="btn" data-netcopy="${esc(mine.recommended)}">複製位址</button></p>
+        <p class="muted small" style="margin:0">自動偵測的區網 IP＋主 port ${mine.port}，http 同一個 port：不用 https、不用另外開 port、不用開區網裝置存取。${(mine.candidates||[]).length>1?"其他候選："+mine.candidates.slice(1).map(esc).join("、")+"（對方連不到推薦位址時換一個試）":""}</p>`
+      :`<p class="small" style="color:var(--danger)">${esc(mine.warning||"偵測不到區網位址")}</p>`}
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="netSelftest">一鍵自我檢測</button>
+        <span class="muted small">檢查綁定、位址偵測與本機健康，結果可複製給對方對照</span></div>
+      <div id="netSelftestOut" style="margin-top:8px"></div>
+      <div class="field" style="margin-top:8px"><label>測對方位址通不通（貼對方給的位址）</label>
+        <div class="row"><input class="grow" id="netDiagInput" placeholder="192.168.1.10 或 http://192.168.1.10:7788">
+        <button class="btn" id="netDiagBtn">診斷</button></div></div>
+      <div id="netDiag"></div>
+    </div>
     <div class="card net-guide" id="netGuide">
-      <h4>連線是什麼？</h4>
-      <p style="margin:0">把你的助理和同事的助理連起來，之後協調事情不用你自己傳話：在對話裡交代一句，你的助理就會去問對方的助理。分享任何東西出去之前，預設會先跳確認卡問你，你按了才會送。</p>
+      <h4>連上同事的助理，只要兩步</h4>
       <div class="net-steps">
         <div class="net-step"><span class="n">1</span><div class="grow">
-          <strong>先確認兩台電腦連得到彼此</strong>
-          <p class="muted small">同一個公司區網或 VPN 就可以，不用經過雲端。兩邊的 Meowse 都要開著。</p></div></div>
+          <strong>一方按「一鍵產生邀請」</strong>
+          <p class="muted small">位址自動偵測好，不用自己填 IP。複製整段邀請文字，用你平常聯絡的方式傳給對方（24 小時內有效、只能用一次）。</p>
+          <div class="row" style="margin-top:6px"><button class="btn" data-netgoto="netInviteCard">去產生邀請</button></div></div></div>
         <div class="net-step"><span class="n">2</span><div class="grow">
-          <strong>一方產生邀請碼</strong>
-          <p class="muted small">在下面填好你的名字和這台電腦的區網位址，按「建立邀請碼」，把邀請碼用你平常聯絡的方式傳給對方（24 小時內有效，只能用一次）。</p>
-          <div class="row" style="margin-top:6px"><button class="btn" data-netgoto="netInviteCard">去產生邀請碼</button></div></div></div>
-        <div class="net-step"><span class="n">3</span><div class="grow">
-          <strong>對方貼上邀請碼接受</strong>
-          <p class="muted small">對方在自己的「設定＞連線」貼上邀請碼、按「接受並連線」，兩邊就連好了。收到對方給的邀請碼時，你也是貼在下面接受。</p>
-          <div class="row" style="margin-top:6px"><button class="btn" data-netgoto="netAcceptCard">去貼上邀請碼</button></div></div></div>
+          <strong>對方整段貼上、按「接受並連線」</strong>
+          <p class="muted small">不用摘邀請碼、不用填自己位址。兩台要在同一個區網或 VPN，Meowse 都開著。</p>
+          <div class="row" style="margin-top:6px"><button class="btn" data-netgoto="netAcceptCard">去貼上邀請</button></div></div></div>
       </div>
+      <p class="muted small" style="margin:0">連上後不是什麼都要你確認：每條連線可設定自動處理等級（協調類自動回覆、規則內全自動），只有敏感事項與重要決策才跳選項給你。雙助理還能自主協作（協調行程、互查進度、請同事 review PR），談完回報結果。</p>
     </div>
     <div class="card" id="netInviteCard">
       <div class="row">${avatarHtml("sm","idle")}<span class="grow"><strong data-identity-name>${esc(net.assistantName||"喵斯")}</strong>
       <span class="muted small">你的助理</span></span></div>
       <div class="field"><label>你的名字（對方看到的）</label>
         <input id="netOwner" value="${esc(net.ownerName||"")}" placeholder="例如：Yuting"></div>
-      <div class="field"><label>這台電腦的區網位址（對方連你用的）</label>
-        <input id="netEndpoint" value="${esc(net.endpoint||"")}" placeholder="http://192.168.1.10:7789">
-        <span class="muted small">填這台電腦在區網的位址和埠，不要填 127.0.0.1（那只有你自己連得到）。Meowse 預設已開放區網連入；若你曾在「設定＞一般」改成只限本機，要改回區網可達並重新啟動。</span></div>
-      <div class="row"><button class="btn" id="netSaveId">儲存身分</button>
-      <button class="btn primary" id="netInvite">建立邀請碼</button></div>
+      <details><summary class="muted small">進階：手動指定我的位址（通常不用）</summary>
+        <div class="field"><input id="netEndpoint" value="" placeholder="留空自動偵測；或填 192.168.1.10">
+        <span class="muted small">填錯舊的區網裝置 port 或 https 會自動修正回主 port http 並告知。</span></div></details>
+      <div class="row"><button class="btn primary" id="netInvite">一鍵產生邀請</button></div>
       <div id="netInviteOut" style="margin-top:8px"></div>
     </div>
     <div class="card" id="netAcceptCard">
       <strong>接受邀請</strong>
-      <p class="muted small" style="margin:4px 0 0">對方給你邀請碼時貼在這裡；接受前先確認上面你的名字和區網位址填對了，對方之後就是用那個位址找你。</p>
-      <div class="field"><label>貼上對方給的邀請碼</label>
-        <textarea id="netAcceptText" rows="3" placeholder="meowse-invite:…"></textarea></div>
+      <p class="muted small" style="margin:4px 0 0">把對方給的整段邀請文字貼上就好，你的位址會自動偵測。</p>
+      <div class="field"><label>貼上邀請文字</label>
+        <textarea id="netAcceptText" rows="3" placeholder="把整段邀請文字貼在這裡"></textarea></div>
       <button class="btn primary" id="netAccept">接受並連線</button>
+      <div id="netAcceptOut" style="margin-top:8px"></div>
     </div>
-    ${netConnsHtml(net,conns,ruleLabel,examples,firstPeer,peerName)}`;
+    ${netConnsHtml(net,conns,examples,firstPeer,peerName)}
+    ${netAzureHtml(conns,azure)}`;
 }
-/*P5*/
-function netConnsHtml(net,conns,ruleLabel,examples,firstPeer,peerName){
+function netCollabHtml(c){
+  const sessions=(c.collabSessions||[]).slice().reverse();
+  return `<details style="margin-top:8px"><summary><strong>雙助理自主協作</strong>
+    <span class="muted small">授權範圍內自己談完並執行，重要決策才跳選項給你</span></summary>
+    <div class="field"><label>主題</label><input data-collab-topic="${esc(c.id)}" placeholder="例如：週報會議時間"></div>
+    <div class="field"><label>目標</label><input data-collab-goal="${esc(c.id)}" placeholder="例如：約一個雙方都可以的時間"></div>
+    <div class="field"><label>選項（逗號分隔，可留空做進度同步）</label>
+      <input data-collab-options="${esc(c.id)}" placeholder="週五 15:00, 週五 16:00"></div>
+    <button class="btn" data-collab-start="${esc(c.id)}">交給助理自己談</button>
+    ${sessions.map(s=>`<div class="card" style="margin-top:8px">
+      <div class="row"><strong class="grow">${esc(s.topic||"")}</strong>
+      <span class="pill ${s.state==="done"?"ok":s.state==="waiting-owner"?"bad":""}">${esc({running:"協作中","waiting-owner":"等你決策","waiting-peer-owner":"等對方主人決策",done:"已完成",stopped:"已停止"}[s.state]||s.state||"")}</span></div>
+      <div class="muted small">第 ${s.round||0}/${s.maxRounds||6} 輪 · 成本 ${s.costUsed||0}/${s.costLimit||50} 單位</div>
+      ${s.decision?`<p style="margin:4px 0">${esc(s.decision)}</p>`:""}
+      ${s.pendingChoice?`<p style="margin:4px 0"><strong>${esc(s.pendingChoice.question||"")}</strong><br>
+        <span class="muted small">${esc(s.pendingChoice.recommendation||"")}</span></p>
+        <div class="row">${(s.pendingChoice.options||[]).map(o=>
+          `<button class="btn primary" data-collab-choose="${esc(c.id)}|${esc(s.id)}|${esc(o)}">${esc(o)}</button>`).join("")}</div>`:""}
+      ${["running","waiting-owner","waiting-peer-owner"].includes(s.state)?
+        `<button class="btn danger" data-collab-stop="${esc(c.id)}|${esc(s.id)}">喊停 / 我接手</button>`:""}
+      <details><summary class="muted small">協作紀錄（談了什麼、為什麼）</summary>
+        ${(s.log||[]).map(l=>`<div class="muted small">${fmtTime(l.ts)} ${esc(l.from)}：${esc(l.text)}</div>`).join("")}
+      </details></div>`).join("")}
+  </details>`;
+}
+function netConnsHtml(net,conns,examples,firstPeer,peerName){
   return `    <h4>已連線（${conns.length}）</h4>
-    ${conns.length?conns.map(c=>`
+    ${conns.length?conns.map(c=>{
+      const rule=netRuleOf(c);const scope=c.autoScope||{};
+      const shareKinds=scope.shareKinds||["space","bot-template","schedule-template"];
+      return `
     <div class="card" data-conn="${esc(c.id)}">
-      <div class="row"><strong class="grow">${esc(c.assistantName||"助理")}（${esc(c.ownerName||"對方")} 的助理）</strong>
-      ${c.blocked?'<span class="pill bad">已封鎖</span>':'<span class="pill ok">已連線</span>'}</div>
-      <div class="muted small">${esc(c.endpoint||"")}${c.lastSeenAt?" · 最後往來 "+fmtTime(c.lastSeenAt):""}</div>
-      <div class="set-row"><span class="grow"><label>分享規則</label></span>
-        <select data-netrule="${esc(c.id)}">${Object.entries(ruleLabel).map(([v,l])=>
-          `<option value="${v}" ${c.rule===v?"selected":""}>${l}</option>`).join("")}</select></div>
+      <div class="row"><strong class="grow">${esc(c.alias||c.assistantName||"助理")}（${esc(c.ownerName||"對方")} 的助理）</strong>
+      ${netPresencePill(c)}</div>
+      <div class="muted small">${esc(c.endpoint||"")}${c.peerVersion?" · 對方版本 "+esc(c.peerVersion):""}${c.lastSeenAt?" · 最後往來 "+fmtTime(c.lastSeenAt):""}</div>
+      ${c.outboxCount?`<div class="muted small">📥 ${c.outboxCount} 則訊息排隊補送中（對方上線自動送達，依序不遺失）</div>`:""}
+      ${c.presence&&c.presence.detail?`<div class="muted small">${esc(c.presence.detail)}${c.presence.state==="offline"&&c.presence.nextRetryAt?"（下次自動重試 "+fmtTime(c.presence.nextRetryAt)+"）":""}</div>`:""}
+      <div class="set-row"><span class="grow"><label>自動處理等級</label><br>
+        <span class="muted small">${esc(NET_RULES[rule].desc)}</span></span>
+        <select data-netrule="${esc(c.id)}">${Object.entries(NET_RULES).map(([v,r])=>
+          `<option value="${v}" ${rule===v?"selected":""}>${esc(r.label)}</option>`).join("")}</select></div>
+      <details><summary class="muted small">授權範圍（規則內全自動時適用）</summary>
+        <div class="field"><label>授權主題（逗號分隔，留空=協調類都可）</label>
+          <input data-netscope-topics="${esc(c.id)}" value="${esc(scope.topics||"")}" placeholder="週報, 會議, 進度"></div>
+        <div class="field"><label>可自動分享的種類</label>
+          ${[["space","Space"],["bot-template","Bot 範本"],["schedule-template","排程範本"],["connector","Connector（含認證引用，慎選）"]].map(([v,l])=>
+            `<label style="margin-right:10px"><input type="checkbox" data-netscope-share="${esc(c.id)}" value="${v}" ${shareKinds.includes(v)?"checked":""}> ${l}</label>`).join("")}</div>
+        <div class="field"><label>每日協作成本上限（單位）</label>
+          <input type="number" data-netscope-daily="${esc(c.id)}" value="${scope.dailyCollabLimit||200}"></div>
+        <button class="btn" data-netscope-save="${esc(c.id)}">儲存授權範圍</button>
+        <p class="muted small">敏感事項（密碼/財務/個資/對外承諾/刪除）與 approve 不論等級一律先問你。</p>
+      </details>
       <div class="row" style="margin-top:6px">
         <input class="grow" data-netmsg="${esc(c.id)}" placeholder="直接傳訊息給對方助理…">
         <button class="btn" data-netsendbtn="${esc(c.id)}">傳送</button></div>
       <div class="row" style="margin-top:8px">
+        <button class="btn" data-netprobe="${esc(c.id)}">重新檢測</button>
+        <button class="btn" data-netrename="${esc(c.id)}">改名</button>
         <button class="btn" data-netblock="${esc(c.id)}">${c.blocked?"解除封鎖":"封鎖"}</button>
         <button class="btn danger" data-netdisconnect="${esc(c.id)}">解除連線</button></div>
-    </div>`).join(""):emptyState("還沒有連線","照上面三步驟：產生邀請碼給對方，或貼上對方給的邀請碼。連上後這裡會出現對方助理。")}
+      ${netCollabHtml(c)}
+      <details style="margin-top:8px"><summary class="muted small">自動處理紀錄（可查、可撤銷待辦）</summary>
+        ${(c.autoLog||[]).slice().reverse().map(l=>`<div class="muted small">${fmtTime(l.ts)} ${esc(l.detail||l.action||"")}
+          ${l.trackingId&&!l.undone?`<button class="btn" data-netundo="${esc(c.id)}|${esc(l.id)}">撤銷</button>`:""}${l.undone?"（已撤銷）":""}</div>`).join("")||'<div class="muted small">還沒有自動處理紀錄</div>'}
+      </details>
+    </div>`}).join(""):emptyState("還沒有連線","按上面兩步：一鍵產生邀請給對方，或貼上對方給的邀請文字。連上後這裡會出現對方助理與連線狀態。")}
     <div class="card net-guide" id="netHowTo">
       <h4>連上之後，怎麼互動？</h4>
-      <p style="margin:0 0 6px"><strong>方法一：在對話裡交代（最常用）</strong><br>
-      <span class="muted small">直接跟你的助理說要問什麼。送出前會先跳確認卡，給你看要分享的內容，你按「確認傳送」才會送；按取消就不送。</span></p>
+      <p style="margin:0 0 6px"><strong>在對話裡交代（最常用）</strong><br>
+      <span class="muted small">直接跟你的助理說要問什麼、協調什麼，或「請${esc(peerName)}的助理 review 這個 PR」。授權範圍內助理自己談完回報結果；重要決策才跳選項給你。</span></p>
       ${examples.map((ex,i)=>`<button class="chip net-ex" data-netexample="${i}">「${esc(ex)}」</button>`).join("")}
-      <p class="muted small" style="margin:2px 0 10px">點一句會帶到對話輸入框，不會自動送出，你改好再按送出。${firstPeer?"":"（還沒連線時先用「某某」示意，連上後會換成對方的名字。）"}</p>
-      <p style="margin:0 0 6px"><strong>方法二：在這裡直接傳訊</strong><br>
-      <span class="muted small">上面每位已連線助理都有輸入框，寫好按「傳送」。分享規則是「先問我」時，會再跳一次確認。</span></p>
-      <p style="margin:0"><strong>分享檔案與範本</strong><br>
-      <span class="muted small">Space、連接器等分享包在「設定＞分享與範本」傳給對方助理；對方不會直接安裝，會先預覽、確認後才匯入。</span></p>
-      <div class="row" style="margin-top:8px"><button class="btn" onclick="openSettings('share')">去分享與範本</button></div>
-    </div>
-    <div class="card net-guide" id="netIncoming">
-      <h4>對方傳來時，會長什麼樣？</h4>
-      <p class="muted small" style="margin:0">訊息會進到一個專屬對話（標題像「喵斯（${esc(peerName)} 的助理）」），收件匣也會有一則通知，不會混進你平常的對話。示意：</p>
-      <div class="net-mock" aria-label="對方訊息示意">
-        <div class="muted small" style="margin-bottom:6px">收件匣通知：${esc(peerName)} 的助理傳來提問</div>
-        <div class="bubble">【${esc(peerName)} 的助理・提問】明天下午三點開會可以嗎？我們這邊可以配合。</div>
-      </div>
-      <p class="muted small" style="margin:0">要回覆就在對話裡交代你的助理，或在上面直接傳訊給對方助理。對方傳來的待辦在「先問我」規則下不會自動建立，要你決定；分享包也只會進待匯入區等你預覽。</p>
+      <p class="muted small" style="margin:2px 0 0">點一句會帶到對話輸入框，不會自動送出，你改好再按送出。</p>
     </div>
     <div class="card net-guide" id="netTrouble">
-      <h4>連不上？照這張清單檢查</h4>
+      <h4>連不上？先看診斷，再照清單檢查</h4>
       <ul class="net-check">
-        <li><strong>同一個網路嗎？</strong>兩台電腦要在同一個區網或 VPN；在家連公司電腦要先連 VPN。</li>
-        <li><strong>對方開機中嗎？</strong>對方電腦要開著、Meowse 要執行中；對方關機或休眠時訊息送不到，也不會排隊補送，開機後再傳一次就好。</li>
-        <li><strong>區網連入開著嗎？</strong>「設定＞一般」的綁定位址要是 0.0.0.0（區網可達，預設值）；若改過，改回後要重新啟動 Meowse。</li>
-        <li><strong>防火牆有擋嗎？</strong>Windows 第一次啟動若跳防火牆詢問，要允許 Meowse 在私人/公司網路通訊；被擋的話到防火牆設定把 Meowse 放行。</li>
-        <li><strong>位址填對嗎？</strong>邀請碼裡的位址要是對方連得到的區網位址（例如 http://192.168.1.10:7789），不能是 127.0.0.1。電腦換了網路、位址變了，重新產生邀請碼再連一次最穩。</li>
-        <li><strong>邀請碼還有效嗎？</strong>邀請碼 24 小時內有效、只能用一次；過期或用過就重新產生一組。</li>
-        <li><strong>重新連線卡住？</strong>同一位對方重新互加前，先在這裡「解除連線」刪掉舊的，雙方都刪乾淨再重新邀請。</li>
+        <li><strong>同一個網路嗎？</strong>兩台要在同一個區網或 VPN；在家連公司電腦先連 VPN。</li>
+        <li><strong>對方開機中嗎？</strong>對方 Meowse 要執行中；離線時狀態會顯示「對方離線」並自動退避重試，訊息不假裝送達。</li>
+        <li><strong>位址對嗎？</strong>用自動偵測的位址（http＋主 port，預設 7788）；不要填舊的區網裝置 port，也不用 https。</li>
+        <li><strong>防火牆有擋嗎？</strong>Windows 第一次啟動若跳防火牆詢問，允許 Meowse 在私人/公司網路通訊。</li>
+        <li><strong>綁定位址？</strong>「設定＞一般」要是 0.0.0.0（區網可達，預設）；改過要重新啟動。</li>
+        <li><strong>邀請還有效嗎？</strong>24 小時內、只能用一次；過期就重新產生。</li>
       </ul>
       <div class="row"><button class="btn" onclick="openSettings('general')">去檢查區網設定</button></div>
     </div>`;
 }
+function netAzureHtml(conns,azure){
+  const s=(azure&&azure.settings)||{};
+  const reviews=((azure&&azure.reviews)||[]).slice().reverse();
+  const requests=((azure&&azure.requests)||[]).slice().reverse();
+  const stateLabel={sent:"請求已送出",received:"已收到","waiting-start":"等你按開始 review",
+    reviewing:"對方 review 中","waiting-decision":"等同事決策",approved:"已核准",
+    "changes-requested":"已退回待修改",cancelled:"已取消",failed:"失敗"};
+  return `<div class="card" id="netAzureCard">
+    <h4>Azure PR：請同事助理 review</h4>
+    <p class="muted small">你是 PR 發起者時：選同事連線＋填 PR 編號，你的助理會請同事的助理自動 review（用同事自己的 Azure 權限），證據卡給同事本人一鍵決策 approve 或加 feedback，結果回傳給你。approve 永遠同事本人確認，助理不自行 approve；你不持有同事憑證。</p>
+    <details><summary class="muted small">我的 Azure 設定（review 別人的 PR 時用；PAT 只存引用）</summary>
+      <div class="field"><label>基底位址</label><input id="azBase" value="${esc(s.baseUrl||"")}" placeholder="https://dev.azure.com/組織 或公司內網 collection 位址"></div>
+      <div class="field"><label>專案 / Repo</label><div class="row">
+        <input class="grow" id="azProject" value="${esc(s.project||"")}" placeholder="專案">
+        <input class="grow" id="azRepo" value="${esc(s.repo||"")}" placeholder="repo"></div></div>
+      <div class="field"><label>PAT 引用（環境變數名稱或憑證庫條目名稱，不要填值）</label><div class="row">
+        <select id="azAuthKind"><option value="env" ${s.authKind!=="vault"?"selected":""}>環境變數</option>
+        <option value="vault" ${s.authKind==="vault"?"selected":""}>憑證庫條目</option>
+        <option value="none" ${s.authKind==="none"?"selected":""}>不用認證</option></select>
+        <input class="grow" id="azAuthRef" value="${esc(s.authRef||"")}" placeholder="例如 AZURE_PAT（名稱）"></div></div>
+      <div class="field"><label>reviewerId（可留空自動查登入身分）</label>
+        <input id="azReviewer" value="${esc(s.reviewerId||"")}"></div>
+      <button class="btn" id="azSaveSettings">儲存 Azure 設定</button>
+    </details>
+    <div class="field" style="margin-top:8px"><label>請同事 review 我的 PR</label>
+      <div class="row"><select id="azConn">${conns.map(c=>
+        `<option value="${esc(c.id)}">${esc(c.alias||c.ownerName||"同事")}的助理</option>`).join("")}</select>
+      <input id="azPrId" type="number" placeholder="PR 編號" style="width:110px">
+      <input class="grow" id="azContext" placeholder="脈絡（改了什麼、想請他看哪裡）">
+      <button class="btn primary" id="azRequest">請同事 review</button></div></div>
+    ${requests.map(r=>`<div class="row" style="margin-top:6px">
+      <span class="grow">PR #${r.prId}（${r.role==="requester"?"我請 "+esc(r.peerOwner||"同事"):"同事請我"}）
+      <span class="pill ${r.state==="approved"?"ok":r.state==="changes-requested"?"bad":""}">${esc(stateLabel[r.state]||r.state)}</span>
+      ${r.feedback?`<span class="muted small">${esc(r.feedback)}</span>`:""}</span>
+      ${r.role==="reviewer"&&r.state==="waiting-start"?`<button class="btn primary" data-azstart="${esc(r.id)}">開始 review</button>`:""}
+      ${r.role==="requester"&&["sent","reviewing","waiting-decision"].includes(r.state)?
+        `<button class="btn" data-azremind="${esc(r.id)}">禮貌提醒</button>`:""}
+      ${!["approved","changes-requested","cancelled"].includes(r.state)?
+        `<button class="btn" data-azcancel="${esc(r.id)}">取消</button>`:""}
+    </div>`).join("")}
+    ${reviews.map(r=>`<div class="card" style="margin-top:8px">
+      <div class="row"><strong class="grow">PR #${r.prId} ${esc(r.title||"")}</strong>
+      <span class="pill ${r.recommendation==="approve"?"ok":r.recommendation==="request-changes"?"bad":""}">建議：${esc({approve:"核准","request-changes":"要求修改",look:"我自己看"}[r.recommendation]||r.recommendation)}</span></div>
+      <div class="muted small">${esc(r.author||"")} · ${esc(r.sourceBranch||"")} → ${esc(r.targetBranch||"")} · ${r.filesChanged} 個檔案 · 未解決討論 ${r.unresolvedThreads}</div>
+      <div class="muted small">CI：${(r.ci||[]).map(x=>esc(x.name||"")+":"+(x.state==="succeeded"?"通過":x.state==="failed"?"失敗":esc(x.state||""))).join("、")||"查不到"}</div>
+      ${(r.risks||[]).map(x=>`<div class="small">⚠️ ${esc(x)}</div>`).join("")}
+      ${(r.unverified||[]).map(x=>`<div class="muted small">未驗證：${esc(x)}</div>`).join("")}
+      ${r.peerOpinion?`<div class="small">${esc(r.peerOpinion)}</div>`:""}
+      <p style="margin:4px 0">${esc(r.recommendationReason||"")}</p>
+      ${r.decision?`<div class="muted small">已決定：${esc(r.decision)}（${esc(r.decisionResult||"")}）</div>`
+      :`<div class="row">
+        <button class="btn primary" data-azdecide="${esc(r.id)}|approve">核准 approve</button>
+        <button class="btn" data-azdecide="${esc(r.id)}|request-changes">要求修改（加 feedback）</button>
+        <button class="btn" data-azdecide="${esc(r.id)}|look">我自己看</button></div>`}
+    </div>`).join("")}
+  </div>`;
+}
 async function setNetwork(body,seq){
-  const net=await get("/api/network");
+  const [net,azure]=await Promise.all([get("/api/network"),
+    get("/api/azure-pr").catch(()=>null)]);
   if(seq!==undefined&&seq!==state.setSeq)return;
-  const ruleLabel={ask:"先問我（預設）",coordination:"只協調事項可直接傳",work:"工作進度可分享"};
   const conns=net.connections||[];
   const firstPeer=conns.find(c=>!c.blocked)||conns[0];
   const peerName=firstPeer?(firstPeer.ownerName||"對方"):"某某";
   const examples=[
-    `問一下${peerName}的助理：明天下午三點開會可以嗎？`,
-    `請${peerName}的助理確認上次會議的結論，整理給我`,
-    `跟${peerName}的助理協調：週報改到週五交，可以嗎？`];
-  setHtml(body,netHtml(net,conns,ruleLabel,examples,firstPeer,peerName));
+    `請${peerName}的助理協調週報會議時間，談好告訴我結果`,
+    `請${peerName}的助理 review 我的 PR，證據給他本人決策`,
+    `請${peerName}的助理看規格文件給意見`,
+    `問${peerName}的助理：週報目前進度如何`,
+    `交接給${peerName}的助理：整理會議記錄，期限週五下班前`,
+    `請${peerName}的助理提醒他下午三點交報告`];
+  setHtml(body,netHtml(net,conns,examples,firstPeer,peerName,azure));
+  bindNetCards(net,conns,examples);
+  bindNetAzure(conns);
+}
+function bindNetCards(net,conns,examples){
+  const rerender=()=>guard(renderSetPane());
   $$("#setBody [data-netgoto]").forEach(b=>b.onclick=()=>{
     const el=byId(b.dataset.netgoto);
     if(el){el.scrollIntoView({behavior:"smooth",block:"start"});
       const f=el.querySelector("input,textarea");if(f)later(()=>f.focus(),350)}});
+  $$("#setBody [data-netcopy]").forEach(b=>b.onclick=()=>guard((async()=>{
+    await writeClipboard(b.dataset.netcopy);toast("已複製")})()));
   $$("#setBody [data-netexample]").forEach(b=>b.onclick=()=>guard((async()=>{
     const text=examples[+b.dataset.netexample];if(!text)return;
     closeSettings();switchView("chat");await ensureChat();
     input.value=input.value.trim()?input.value.replace(/\s+$/,"")+"\n"+text:text;
     autoGrow();scheduleDraftSave();renderChipBar();input.focus();
     toast("已帶入對話輸入框，檢查後再按送出（不會自動送）")})()));
-  $("#netSaveId").onclick=()=>guard((async()=>{
-    await post("/api/network/identity",{ownerName:$("#netOwner").value,endpoint:$("#netEndpoint").value});
-    toast("已儲存")})());
+  $("#netSelftest").onclick=()=>guard((async()=>{
+    const r=await post("/api/network/selftest",{});
+    setHtml($("#netSelftestOut"),(r.checks||[]).map(c=>
+      `<div class="small">${c.ok?"✅":"⚠️"} <strong>${esc(c.label)}</strong>：${esc(c.detail)}</div>`).join("")
+      +`<button class="btn" id="netSelftestCopy">複製檢測結果給對方</button>`);
+    $("#netSelftestCopy").onclick=()=>guard((async()=>{
+      await writeClipboard(r.copyText||"");toast("已複製")})());
+  })());
+  $("#netDiagBtn").onclick=()=>guard((async()=>{
+    const ep=$("#netDiagInput").value.trim();
+    if(!ep)return toast("先貼對方位址","error");
+    const r=await post("/api/network/diagnose",{endpoint:ep});
+    setHtml($("#netDiag"),r.ok
+      ?`<div class="card"><strong>✅ 連得到</strong><span class="muted small"> ${esc(r.endpoint)}（對方版本 ${esc(r.version||"?")}）</span></div>`
+      :netDiagHtml(r.diagnosis)+(r.copyText?`<button class="btn" id="netDiagCopy">複製診斷給對方</button>`:""));
+    const cp=$("#netDiagCopy");
+    if(cp)cp.onclick=()=>guard((async()=>{await writeClipboard(r.copyText);toast("已複製")})());
+  })());
   $("#netInvite").onclick=()=>guard((async()=>{
-    await post("/api/network/identity",{ownerName:$("#netOwner").value,endpoint:$("#netEndpoint").value});
+    await post("/api/network/identity",{ownerName:$("#netOwner").value});
     const r=await post("/api/network/invite",{endpoint:$("#netEndpoint").value});
-    setHtml($("#netInviteOut"),`<div class="field"><label>邀請碼（24 小時內有效，只能用一次；傳給對方貼上接受）</label>
-      <textarea rows="3" readonly onclick="this.select()">${esc(r.invite)}</textarea></div>`)})());
+    setHtml($("#netInviteOut"),`
+      ${r.note?`<p class="small">${esc(r.note)}</p>`:""}
+      <div class="field"><label>邀請文字（24 小時內有效、只能用一次；整段傳給對方貼上）</label>
+      <textarea rows="4" readonly onclick="this.select()">${esc(r.shareText)}</textarea></div>
+      <button class="btn primary" id="netInviteCopy">複製邀請文字</button>`);
+    $("#netInviteCopy").onclick=()=>guard((async()=>{
+      await writeClipboard(r.shareText);toast("已複製，傳給對方貼上即可")})());
+  })());
   $("#netAccept").onclick=()=>guard((async()=>{
-    await post("/api/network/identity",{ownerName:$("#netOwner").value,endpoint:$("#netEndpoint").value});
-    const r=await post("/api/network/accept",{invite:$("#netAcceptText").value,endpoint:$("#netEndpoint").value});
-    toast("已連線");guard(renderSetPane())})());
+    await post("/api/network/identity",{ownerName:$("#netOwner").value});
+    try{
+      const r=await post("/api/network/accept",{invite:$("#netAcceptText").value,endpoint:""});
+      toast("已連線"+(r.note?"（"+r.note+"）":""));rerender();
+    }catch(e){
+      setHtml($("#netAcceptOut"),netDiagHtml({title:String(e.message||e),
+        nextStep:"照上面診斷處理後再試；邀請碼沒有被消耗（連不上時不會失效）"}));
+    }
+  })());
   $$("#setBody [data-netrule]").forEach(sel=>sel.onchange=()=>guard((async()=>{
     await post("/api/network/rule",{connectionId:sel.dataset.netrule,rule:sel.value});
-    toast("分享規則已更新")})()));
+    toast("自動處理等級已更新");rerender()})()));
+  $$("#setBody [data-netscope-save]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const id=b.dataset.netscopeSave;
+    const shareKinds=$$("#setBody [data-netscope-share]").filter(x=>x.dataset.netscopeShare===id&&x.checked).map(x=>x.value);
+    const c=conns.find(x=>x.id===id);
+    await post("/api/network/rule",{connectionId:id,rule:netRuleOf(c),autoScope:{
+      topics:$(`[data-netscope-topics="${id}"]`).value,
+      shareKinds,
+      dailyCollabLimit:+$(`[data-netscope-daily="${id}"]`).value||200}});
+    toast("授權範圍已儲存")})()));
   $$("#setBody [data-netsendbtn]").forEach(b=>b.onclick=()=>guard((async()=>{
     const input=$(`[data-netmsg="${b.dataset.netsendbtn}"]`);
     const text=input.value.trim();if(!text)return toast("先輸入訊息","error");
-    /* v0.22.4 冪等鍵：同一則重按/重試沿用同一個 id，對方不會收到兩次 */
     if(input.dataset.pendingText!==text||!input.dataset.pendingId){
       input.dataset.pendingText=text;
       input.dataset.pendingId="netmsg-"+Date.now().toString(36)+Math.random().toString(36).slice(2,10)}
@@ -457,17 +632,91 @@ async function setNetwork(body,seq){
       toast("已送到對方助理")};
     try{await post("/api/network/send",{connectionId:b.dataset.netsendbtn,kind:"message",text,clientMsgId});done()}
     catch(e){
-      if(String(e.message).includes("先問我")){
-        if(await confirmDialog("確認分享？","分享規則為先問我。確認把這段文字傳給對方助理？\n\n"+text,"確認傳送")){
+      if(/先問|確認|授權|敏感/.test(String(e.message))){
+        if(await confirmDialog("需要你確認",String(e.message)+"\n\n"+text,"確認傳送")){
           await post("/api/network/send",{connectionId:b.dataset.netsendbtn,kind:"message",text,clientMsgId,approved:true});
           done()}
       }else throw e}})()));
+  $$("#setBody [data-netprobe]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const r=await post("/api/network/probe",{connectionId:b.dataset.netprobe});
+    toast(r.presence.state==="online"?"已連線":(r.presence.detail||"對方離線"));
+    rerender()})()));
+  $$("#setBody [data-netrename]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const c=conns.find(x=>x.id===b.dataset.netrename);
+    const alias=await promptDialog("改名","這條連線的顯示名稱（留空還原）",c.alias||"");
+    if(alias===null)return;
+    await post("/api/network/rename",{connectionId:b.dataset.netrename,alias});
+    rerender()})()));
   $$("#setBody [data-netblock]").forEach(b=>b.onclick=()=>guard((async()=>{
-    const c=net.connections.find(x=>x.id===b.dataset.netblock);
+    const c=conns.find(x=>x.id===b.dataset.netblock);
     await post("/api/network/block",{connectionId:b.dataset.netblock,blocked:!c.blocked});
-    guard(renderSetPane())})()));
+    rerender()})()));
   $$("#setBody [data-netdisconnect]").forEach(b=>b.onclick=()=>guard((async()=>{
     if(await confirmDialog("解除連線？","之後雙方助理不能再互傳訊息，需重新邀請。","解除")){
       await post("/api/network/disconnect",{connectionId:b.dataset.netdisconnect});
-      guard(renderSetPane())}})()));
+      rerender()}})()));
+  $$("#setBody [data-netundo]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const [connId,logId]=b.dataset.netundo.split("|");
+    const r=await post("/api/network/auto-undo",{connectionId:connId,logId});
+    toast(r.message||"已撤銷");rerender()})()));
+  $$("#setBody [data-collab-start]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const id=b.dataset.collabStart;
+    const options=$(`[data-collab-options="${id}"]`).value.split(/[,，]/).map(s=>s.trim()).filter(Boolean);
+    await post("/api/network/collab/start",{connectionId:id,
+      topic:$(`[data-collab-topic="${id}"]`).value,
+      goal:$(`[data-collab-goal="${id}"]`).value,options});
+    toast("已交給助理自己談，結果會回報");rerender()})()));
+  $$("#setBody [data-collab-choose]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const [connId,sessionId,choice]=b.dataset.collabChoose.split("|");
+    await post("/api/network/collab/choose",{connectionId:connId,sessionId,choice});
+    rerender()})()));
+  $$("#setBody [data-collab-stop]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const [connId,sessionId]=b.dataset.collabStop.split("|");
+    await post("/api/network/collab/stop",{connectionId:connId,sessionId});
+    toast("已喊停");rerender()})()));
+}
+function bindNetAzure(conns){
+  const rerender=()=>guard(renderSetPane());
+  const azSave=$("#azSaveSettings");
+  if(azSave)azSave.onclick=()=>guard((async()=>{
+    await post("/api/azure-pr/settings",{baseUrl:$("#azBase").value,
+      project:$("#azProject").value,repo:$("#azRepo").value,
+      authKind:$("#azAuthKind").value,authRef:$("#azAuthRef").value,
+      reviewerId:$("#azReviewer").value});
+    toast("Azure 設定已儲存（PAT 只存引用）")})());
+  const azReq=$("#azRequest");
+  if(azReq)azReq.onclick=()=>guard((async()=>{
+    if(!$("#azConn").value)return toast("先跟同事助理連線","error");
+    try{
+      const r=await post("/api/azure-pr/request",{connectionId:$("#azConn").value,
+        prId:+$("#azPrId").value,context:$("#azContext").value});
+      toast(r.message);rerender();
+    }catch(e){
+      if(/先問|確認|授權|敏感/.test(String(e.message))
+        &&await confirmDialog("需要你確認",String(e.message),"確認送出")){
+        const r=await post("/api/azure-pr/request",{connectionId:$("#azConn").value,
+          prId:+$("#azPrId").value,context:$("#azContext").value,approved:true});
+        toast(r.message);rerender();
+      }else throw e;
+    }})());
+  $$("#setBody [data-azstart]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const r=await post("/api/azure-pr/request/start",{requestId:b.dataset.azstart});
+    toast(r.message||"已開始 review");rerender()})()));
+  $$("#setBody [data-azremind]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const r=await post("/api/azure-pr/request/remind",{requestId:b.dataset.azremind});
+    toast(r.message);rerender()})()));
+  $$("#setBody [data-azcancel]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const r=await post("/api/azure-pr/request/cancel",{requestId:b.dataset.azcancel});
+    toast(r.message);rerender()})()));
+  $$("#setBody [data-azdecide]").forEach(b=>b.onclick=()=>guard((async()=>{
+    const [reviewId,decision]=b.dataset.azdecide.split("|");
+    let comment="";
+    if(decision==="request-changes"){
+      comment=await promptDialog("要求修改","給 PR 發起者的 feedback（確認後送出）","");
+      if(comment===null)return;
+    }
+    if(decision==="approve"&&!await confirmDialog("確認 approve？",
+      "這是重要決策：確認證據後，助理才會送出 approve。","確認 approve"))return;
+    const r=await post("/api/azure-pr/decide",{reviewId,decision,comment});
+    toast(r.message);rerender()})()));
 }

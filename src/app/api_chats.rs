@@ -718,6 +718,7 @@ impl App {
     pub(super) fn api_network(self: &Arc<Self>, ctx: &ApiCtx) -> Option<Response> {
         if let Some(r) = self.api_network_a(ctx) { return Some(r); }
         if let Some(r) = self.api_network_b(ctx) { return Some(r); }
+        if let Some(r) = self.api_network_ext(ctx) { return Some(r); }
         None
     }
 
@@ -727,7 +728,10 @@ impl App {
         let err = api_err;
         let ok = api_ok;
         match (ctx.req.method.as_str(), ctx.seg) {
-            ("GET", ["api", "network"]) => Some(ok(self.network_public())),
+            ("GET", ["api", "network"]) => Some({
+                self.ensure_presence_loop();
+                ok(self.network_public())
+            }),
             ("POST", ["api", "network", "invite"]) => Some({
                 match self.network_create_invite(body["endpoint"].as_str().unwrap_or("")) {
                     Ok(v) => ok(v), Err(e) => err(&e),
@@ -741,14 +745,21 @@ impl App {
             }),
             ("POST", ["api", "network", "send"]) => Some({
                 let conn_id = body["connectionId"].as_str().unwrap_or("");
-                // 分享規則攔截：ask 時需主人明確核准（approved=true 由 UI 卡片送出）
-                let rule = {
+                // v0.24.12 自動處理閘門：等級+授權範圍+敏感攔截；
+                // approved=true（UI 確認卡）才放行需先問者。
+                let conn = {
                     let store = self.store.lock_recover();
-                    store.db.connections.iter().find(|c| c["id"].as_str() == Some(conn_id))
-                        .map(|c| c["rule"].as_str().unwrap_or("ask").to_string())
+                    store.db.connections.iter().find(|c| c["id"].as_str() == Some(conn_id)).cloned()
                 };
-                if rule.as_deref() == Some("ask") && body["approved"].as_bool() != Some(true) {
-                    err("分享規則為先問我：請主人確認要分享的內容後再送出")
+                let gate = match &conn {
+                    Some(c) => crate::app::network::auto::send_gate(c,
+                        body["kind"].as_str().unwrap_or("message"),
+                        body["text"].as_str().unwrap_or(""),
+                        body["approved"].as_bool() == Some(true)),
+                    None => Err("找不到連線".into()),
+                };
+                if let Err(e) = gate {
+                    err(&e)
                 } else {
                     match self.network_send(conn_id, body["kind"].as_str().unwrap_or("message"),
                                             body["text"].as_str().unwrap_or(""),
@@ -760,12 +771,15 @@ impl App {
             ("POST", ["api", "network", "rule"]) => Some({
                 let conn_id = body["connectionId"].as_str().unwrap_or("");
                 let rule = body["rule"].as_str().unwrap_or("ask");
-                if !["ask", "coordination", "work"].contains(&rule) {
-                    err("rule 只能是 ask / coordination / work")
+                if !["ask", "coordination", "auto", "work"].contains(&rule) {
+                    err("自動處理等級只能是 ask（每次都問我）/ coordination（協調類自動、分享先問）/ auto（規則內全自動）")
                 } else {
                     let mut store = self.store.lock_recover();
                     if let Some(c) = store.db.connections.iter_mut().find(|c| c["id"].as_str() == Some(conn_id)) {
                         c["rule"] = json!(rule);
+                        if body["autoScope"].is_object() {
+                            c["autoScope"] = body["autoScope"].clone();
+                        }
                         store.save();
                         ok(json!({"ok": true, "rule": rule}))
                     } else { err("找不到連線") }
@@ -807,6 +821,37 @@ impl App {
                         "message": if vault_removed { "連線已刪除，憑證庫密鑰條目已清除" }
                             else { "連線已刪除；憑證庫未解鎖，密鑰條目尚未清除，解鎖後請在憑證庫手動刪除 network- 開頭條目" }}))
                 } else { err("找不到連線") }
+            }),
+            ("POST", ["api", "network", "probe"]) => Some({
+                self.ensure_presence_loop();
+                match self.network_probe_conn(body["connectionId"].as_str().unwrap_or("")) {
+                    Ok(p) => ok(json!({"ok": true, "presence": p,
+                        "summary": self.network_summary()})),
+                    Err(e) => err(&e),
+                }
+            }),
+            ("POST", ["api", "network", "diagnose"]) => Some(
+                ok(self.network_diagnose(body["endpoint"].as_str().unwrap_or("")))),
+            ("POST", ["api", "network", "selftest"]) => Some(
+                ok(self.network_selftest())),
+            ("POST", ["api", "network", "rename"]) => Some({
+                let conn_id = body["connectionId"].as_str().unwrap_or("");
+                let alias: String = body["alias"].as_str().unwrap_or("")
+                    .trim().chars().take(40).collect();
+                let mut store = self.store.lock_recover();
+                if let Some(c) = store.db.connections.iter_mut()
+                    .find(|c| c["id"].as_str() == Some(conn_id)) {
+                    c["alias"] = json!(alias);
+                    store.save();
+                    ok(json!({"ok": true, "alias": alias}))
+                } else { err("找不到連線") }
+            }),
+            ("POST", ["api", "network", "auto-undo"]) => Some({
+                match self.network_auto_undo(
+                    body["connectionId"].as_str().unwrap_or(""),
+                    body["logId"].as_str().unwrap_or("")) {
+                    Ok(v) => ok(v), Err(e) => err(&e),
+                }
             }),
             ("POST", ["api", "network", "identity"]) => Some({
                 let mut store = self.store.lock_recover();

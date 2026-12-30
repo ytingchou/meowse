@@ -268,7 +268,7 @@ function genLanHtml(cfg,v11s,lan,voice){
         </select></div>
       <p class="small" style="color:var(--danger)">${esc(lan.warning||"")}</p>
       <div class="set-row"><span class="grow"><label>開啟區網存取（獨立 TLS listener）</label><br>
-        <span class="muted small">與上方主 server 綁定分開，預設關。開啟後另開 :${lan.port||7789}，手機同網路可用裝置 token 以 HTTPS 連入（加密＋可撤銷 token）</span></span>
+        <span class="muted small">手機區網存取（選用，與助理連線無關）：助理連線走主 port http，不用開這個、不用另外開 port。開啟後另開裝置 port，手機同網路可用裝置 token 以 HTTPS 連入（加密＋可撤銷 token）</span></span>
         <label class="switch"><input type="checkbox" id="lanEnabled" ${lan.enabled?"checked":""}><i></i></label></div>
       <div class="field"><label>區網埠</label><input id="lanPort" type="number" value="${lan.port||7789}"></div>
       <div class="set-row"><span class="grow"><label>HTTPS（自簽憑證）</label><br>

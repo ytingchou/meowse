@@ -492,6 +492,8 @@ pub(super) fn serve(home: std::path::PathBuf, token: String, force_demo: bool, a
         let _ = g.update_port(port);
     }
     app.set_api_base(format!("http://127.0.0.1:{}", port));
+    app.set_serve_addr(&bind_addr, port);
+    app.ensure_presence_loop();
     let _ = meowse::v12::write_instance_lock(&home, port);
     let url = format!("http://127.0.0.1:{}/?token={}", port, token);
     effects::out!("🐱 Meowse v{} 啟動", VERSION);

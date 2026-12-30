@@ -100,7 +100,7 @@ impl App {
             "meowse_network_list" => tool_result({
                 let net = self.network_public();
                 Ok(json!({"ok": true, "connections": net["connections"],
-                    "message": "已連線的助理如上（rule=ask 表示分享前先問主人）"}))
+                    "message": "已連線的助理如上（rule: ask=每次都問我、coordination=協調類自動分享先問、auto=規則內全自動；敏感事項一律先問）"}))
             }),
             _ => Ok(None),
         }
@@ -120,17 +120,19 @@ impl App {
                 let exported = self.space_package_export(path,
                     args["includeRecords"].as_bool().unwrap_or(false))?;
                 let package = exported["package"].clone();
-                let (rule, owner) = {
+                let (conn, owner) = {
                     let store = self.store.lock_recover();
                     let c = store.db.connections.iter()
                         .find(|c| c["id"].as_str() == Some(conn_id))
                         .ok_or("找不到連線（先 meowse_network_list 查）")?;
-                    (c["rule"].as_str().unwrap_or("ask").to_string(),
-                     c["ownerName"].as_str().unwrap_or("對方").to_string())
+                    (c.clone(), c["ownerName"].as_str().unwrap_or("對方").to_string())
                 };
                 let label = format!("Space「{}」分享包",
                     package["name"].as_str().unwrap_or(path));
-                if rule == "ask" {
+                let pkg_text = json!({"kind": "meowse-share", "label": label,
+                    "package": package}).to_string();
+                if crate::app::network::auto::send_gate(&conn,
+                    "share-package", &pkg_text, false).is_err() {
                     let text = json!({"kind": "meowse-share", "label": label,
                         "package": package}).to_string();
                     let mut store = self.store.lock_recover();
@@ -145,7 +147,7 @@ impl App {
                         self.broadcast(&chat_id, json!({"type":"reload","chatId":chat_id}));
                     }
                     Ok(json!({"ok": true, "pendingApproval": true,
-                        "message": "分享規則為先問我：確認卡已顯示，等主人按「確認傳送」；不要假裝已送出"}))
+                        "message": "這件需要主人確認（自動處理等級/授權範圍/敏感事項）：確認卡已顯示，等主人按「確認傳送」；不要假裝已送出"}))
                 } else {
                     self.share_package_network(conn_id, &package, &label, "")
                 }
@@ -166,14 +168,13 @@ impl App {
                 if conn_id.is_empty() || text.is_empty() {
                     return Err("meowse_network_send 需要 connectionId 與 text（先 meowse_network_list 查）".into());
                 }
-                let (rule, owner) = {
+                let (conn, owner) = {
                     let store = self.store.lock_recover();
                     let c = store.db.connections.iter().find(|c| c["id"].as_str() == Some(conn_id.as_str()))
                         .ok_or("找不到連線（先 meowse_network_list 查）")?;
-                    (c["rule"].as_str().unwrap_or("ask").to_string(),
-                     c["ownerName"].as_str().unwrap_or("對方").to_string())
+                    (c.clone(), c["ownerName"].as_str().unwrap_or("對方").to_string())
                 };
-                if rule == "ask" {
+                if crate::app::network::auto::send_gate(&conn, &kind, &text, false).is_err() {
                     let mut store = self.store.lock_recover();
                     push_card(&mut store, &chat_id, "分享給對方助理前先確認",
                         json!({"type": "networkSend", "connectionId": conn_id, "kind": kind,
@@ -185,7 +186,7 @@ impl App {
                         self.broadcast(&chat_id, json!({"type":"reload","chatId":chat_id}));
                     }
                     Ok(json!({"ok": true, "pendingApproval": true,
-                        "message": "分享規則為先問我：確認卡已顯示，等主人按「確認傳送」；不要假裝已送出"}))
+                        "message": "這件需要主人確認（自動處理等級/授權範圍/敏感事項）：確認卡已顯示，等主人按「確認傳送」；不要假裝已送出"}))
                 } else {
                     self.network_send(&conn_id, &kind, &text, "")
                 }

@@ -638,9 +638,11 @@ function renderStatusLine(){
   const el=$("#statusLine");if(!el)return;
   if(!h){$("#statusLineText").textContent="閒置";el.className="";return}
   /* v0.21 白話對映：後端 headline 術語在前端轉白話（誠實標示不變） */
+  const net=svc.network;
   $("#statusLineText").textContent=(h.label||"閒置")
     .replace("示範模式（非真 Pi）","示範模式（未接 AI 引擎）")
-    .replace("示範模式","示範模式");
+    .replace("示範模式","示範模式")
+    +(net&&net.total?` · 連線 ${net.online}/${net.total}${net.offline?"（"+net.offline+" 離線）":""}`:"");
   el.className=h.level||"";
   el.title=h.detail||"";
   state.statusTab=h.tab||"activity";

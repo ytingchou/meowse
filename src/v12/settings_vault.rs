@@ -99,7 +99,8 @@ pub(crate) fn save_v12_settings(home: &Path, s: &V12Settings) -> Result<(), Stri
 // 本地替代 Secure Vault：主密碼加密庫（XChaCha20-Poly1305 +
 // PBKDF2-HMAC-SHA256 600k，與備份加密同引擎）。明文只存在記憶體；
 // 落盤永遠是密文封裝。選配 OS keychain 自動解鎖（Linux secret-tool /
-// Windows DPAPI），預設關。條目權限 ask=每次使用跳核准卡、allow=直接用。
+// Windows DPAPI）：預設關、首次解鎖後 UI 主動詢問、同意一次後
+// 更新/重開免重輸。條目權限 ask=每次使用跳核准卡、allow=直接用。
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -280,10 +281,23 @@ pub fn expand_vault_refs(s: &str, vault: Option<&VaultData>) -> Result<(String, 
 }
 
 
-// ---- OS keychain 自動解鎖（選配）----
+// ---- OS keychain 自動解鎖（選配，需使用者同意一次）----
 // Linux: secret-tool（libsecret，GNOME Keyring/KWallet secret service）
 // Windows: DPAPI（ProtectedData，CurrentUser）經 PowerShell stdin 傳遞，
 // 密文存 vault-key.dpapi。兩者都只存「主密碼」，不存條目本身。
+// 條目名稱/檔名跨版本固定（不含版本號、不含 home 路徑），更新重開
+// 讀的是同一條目；同意/停用/上次結果存 vault-autounlock.json
+// （不含主密碼），讓失敗原因能顯示給使用者，不再安靜吞掉。
+// 解鎖狀態本身只存記憶體：未啟用自動解鎖時，每次重開都要重輸
+// 主密碼是預期行為，UI 必須在首次解鎖後主動詢問是否啟用。
+
+/// Windows DPAPI 密文檔名（跨版本固定，勿改名，改名=舊條目失效）
+pub const VAULT_DPAPI_FILE: &str = "vault-key.dpapi";
+/// 自動解鎖狀態檔名（同意/停用/上次結果；不含主密碼）
+pub const VAULT_AUTOUNLOCK_STATE_FILE: &str = "vault-autounlock.json";
+/// Linux secret-tool 條目屬性（跨版本固定，勿改，改=舊條目失效）
+pub const KEYCHAIN_ATTR_APPLICATION: &str = "meowse";
+pub const KEYCHAIN_ATTR_KIND: &str = "vault-passphrase";
 
 pub(crate) fn keychain_backend() -> &'static str {
     #[cfg(target_os = "linux")]
@@ -323,46 +337,66 @@ pub(super) fn which(cmd: &str) -> Option<PathBuf> {
 
 
 #[cfg(target_os = "linux")]
-pub(crate) fn keychain_store_passphrase(_home: &Path, passphrase: &str) -> Result<String, String> {
-    let bin = which("secret-tool").ok_or("找不到 secret-tool（libsecret），無法用 OS keychain")?;
+pub(crate) fn keychain_store_passphrase(home: &Path, passphrase: &str) -> Result<String, String> {
+    let bin = which("secret-tool").ok_or_else(keychain_unavailable_reason_text)?;
     let mut child = effects::spawn_child(util::command_no_window(bin)
-        .args(["store", "--label=Meowse Vault", "application", "meowse", "kind", "vault-passphrase"])
+        .args(["store", "--label=Meowse Vault", "application", KEYCHAIN_ATTR_APPLICATION, "kind", KEYCHAIN_ATTR_KIND])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped()))
         .map_err(|e| e.to_string())?;
     child.stdin.take().unwrap().write_all(passphrase.as_bytes()).map_err(|e| e.to_string())?;
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok("主密碼已存入 OS keychain（libsecret），下次啟動自動解鎖".into())
-    } else {
-        Err(format!("secret-tool 失敗：{}", String::from_utf8_lossy(&out.stderr).trim()))
+    if !out.status.success() {
+        return Err(format!(
+            "存入 OS keychain 失敗（secret-tool：{}）。下一步：確認桌面鑰匙圈（GNOME Keyring/KWallet）已解鎖後再按一次啟用；或維持每次手動輸入主密碼。",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    // 寫入後讀回驗證：避免「顯示已啟用、下次重開才發現讀不到」
+    match keychain_load_passphrase_result(home) {
+        Ok(Some(back)) if back == passphrase => {
+            Ok("主密碼已存入 OS keychain（libsecret），下次啟動自動解鎖".into())
+        }
+        _ => Err("主密碼已寫入 OS keychain 但讀回驗證失敗，自動解鎖未啟用。下一步：確認鑰匙圈已解鎖後再試，或維持每次手動輸入主密碼。".into()),
     }
 }
 
+/// 讀保存的主密碼：Ok(None)=沒有條目（未啟用/已被清除）；
+/// Err=後端出錯（找不到工具、鑰匙圈鎖定、DPAPI 解密失敗等），
+/// 兩者必須分開，UI 才能白話說明，不能都當成「沒啟用」安靜跳過。
 #[cfg(target_os = "linux")]
-pub(crate) fn keychain_load_passphrase(_home: &Path) -> Option<String> {
-    let bin = which("secret-tool")?;
+pub(crate) fn keychain_load_passphrase_result(_home: &Path) -> Result<Option<String>, String> {
+    let bin = which("secret-tool").ok_or_else(keychain_unavailable_reason_text)?;
     let out = effects::command_output(util::command_no_window(bin)
-        .args(["lookup", "application", "meowse", "kind", "vault-passphrase"]))
-        .ok()?;
+        .args(["lookup", "application", KEYCHAIN_ATTR_APPLICATION, "kind", KEYCHAIN_ATTR_KIND]))
+        .map_err(|e| format!("執行 secret-tool 失敗：{}", e))?;
     if !out.status.success() {
-        return None;
+        // secret-tool 查無條目時 exit 非 0 且通常無 stderr；
+        // 有 stderr 多半是 secret service 不可用/鑰匙圈鎖定。
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if stderr.is_empty() {
+            return Ok(None);
+        }
+        return Err(format!(
+            "讀取 OS keychain 失敗（secret-tool：{}）。下一步：先解鎖桌面鑰匙圈（GNOME Keyring/KWallet）再重開 Meowse，或手動輸入主密碼解鎖後重新啟用自動解鎖。",
+            stderr
+        ));
     }
     let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if s.is_empty() { None } else { Some(s) }
+    if s.is_empty() { Ok(None) } else { Ok(Some(s)) }
 }
 
 #[cfg(target_os = "linux")]
 pub(crate) fn keychain_clear_passphrase(_home: &Path) -> Result<String, String> {
-    let bin = which("secret-tool").ok_or("找不到 secret-tool")?;
+    let bin = which("secret-tool").ok_or_else(keychain_unavailable_reason_text)?;
     let out = effects::command_output(util::command_no_window(bin)
-        .args(["clear", "application", "meowse", "kind", "vault-passphrase"]))
+        .args(["clear", "application", KEYCHAIN_ATTR_APPLICATION, "kind", KEYCHAIN_ATTR_KIND]))
         .map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok("已清除 OS keychain 中的主密碼".into())
     } else {
-        Err("secret-tool clear 失敗".into())
+        Err("清除 OS keychain 條目失敗（secret-tool clear）。下一步：解鎖桌面鑰匙圈後再按一次停用。".into())
     }
 }
 
@@ -407,37 +441,314 @@ fn run_powershell_stdin(script: &str, input: &str) -> Result<String, String> {
 
 #[cfg(windows)]
 pub(crate) fn keychain_store_passphrase(home: &Path, passphrase: &str) -> Result<String, String> {
-    let enc = run_powershell_stdin(&dpapi_script(true), passphrase)?;
-    effects::write_bytes(home.join("vault-key.dpapi"), enc.trim()).map_err(|e| e.to_string())?;
-    Ok("主密碼已用 Windows DPAPI 加密保存，下次啟動自動解鎖".into())
+    let enc = run_powershell_stdin(&dpapi_script(true), passphrase).map_err(|e| format!(
+        "用 Windows DPAPI 加密主密碼失敗（{}）。下一步：確認是以平常的 Windows 使用者帳號登入後再按一次啟用；或維持每次手動輸入主密碼。", e))?;
+    effects::write_bytes(home.join(VAULT_DPAPI_FILE), enc.trim()).map_err(|e| e.to_string())?;
+    // 寫入後讀回驗證：避免「顯示已啟用、下次重開才發現讀不到」
+    match keychain_load_passphrase_result(home) {
+        Ok(Some(back)) if back == passphrase => {
+            Ok("主密碼已用 Windows DPAPI 加密保存（綁目前 Windows 使用者），下次啟動自動解鎖".into())
+        }
+        _ => Err("主密碼已用 DPAPI 保存但讀回驗證失敗，自動解鎖未啟用。下一步：確認以平常的 Windows 使用者帳號登入後再試，或維持每次手動輸入主密碼。".into()),
+    }
 }
 
 #[cfg(windows)]
-pub(crate) fn keychain_load_passphrase(home: &Path) -> Option<String> {
-    let enc = effects::read_string(home.join("vault-key.dpapi")).ok()?;
-    let s = run_powershell_stdin(&dpapi_script(false), enc.trim()).ok()?;
-    if s.is_empty() { None } else { Some(s) }
+pub(crate) fn keychain_load_passphrase_result(home: &Path) -> Result<Option<String>, String> {
+    let path = home.join(VAULT_DPAPI_FILE);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let enc = effects::read_string(&path)
+        .map_err(|e| format!("讀取 DPAPI 保存檔失敗：{}", e))?;
+    let s = run_powershell_stdin(&dpapi_script(false), enc.trim()).map_err(|_| {
+        "Windows DPAPI 解密保存的主密碼失敗（常見原因：換了 Windows 使用者帳號或電腦、保存檔損壞）。下一步：手動輸入主密碼解鎖後，在設定＞資料按「重新啟用自動解鎖」修復。".to_string()
+    })?;
+    if s.is_empty() { Ok(None) } else { Ok(Some(s)) }
 }
 
 #[cfg(windows)]
 pub(crate) fn keychain_clear_passphrase(home: &Path) -> Result<String, String> {
-    let _ = effects::delete_file(home.join("vault-key.dpapi"));
+    let _ = effects::delete_file(home.join(VAULT_DPAPI_FILE));
     Ok("已清除 DPAPI 保存的主密碼".into())
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub(crate) fn keychain_store_passphrase(_home: &Path, _passphrase: &str) -> Result<String, String> {
-    Err("此平台無 OS keychain 整合，請每次手動解鎖".into())
+    Err(keychain_unavailable_reason_text())
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-pub(crate) fn keychain_load_passphrase(_home: &Path) -> Option<String> {
-    None
+pub(crate) fn keychain_load_passphrase_result(_home: &Path) -> Result<Option<String>, String> {
+    Err(keychain_unavailable_reason_text())
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub(crate) fn keychain_clear_passphrase(_home: &Path) -> Result<String, String> {
-    Err("此平台無 OS keychain 整合".into())
+    Err(keychain_unavailable_reason_text())
+}
+
+/// keychain 後端是否可用（啟用前先講清楚，不等使用者按了才默默失敗）
+pub fn keychain_available() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        which("secret-tool").is_some()
+    }
+    #[cfg(windows)]
+    {
+        true
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        false
+    }
+}
+
+/// 不可用時的白話原因＋下一步（可用時 None）
+pub fn keychain_unavailable_reason() -> Option<String> {
+    if keychain_available() {
+        None
+    } else {
+        Some(keychain_unavailable_reason_text())
+    }
+}
+
+fn keychain_unavailable_reason_text() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        "這台電腦找不到 secret-tool（libsecret），無法用 OS keychain 自動解鎖。下一步：安裝 libsecret-tools 並確認桌面鑰匙圈（GNOME Keyring/KWallet）可用，或維持每次重開手動輸入主密碼。".into()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        "此平台沒有 OS keychain 整合，無法自動解鎖。下一步：維持每次重開手動輸入主密碼（解鎖狀態只存記憶體，這是刻意的安全設計）。".into()
+    }
+}
+
+/// 已保存條目是否存在（不讀內容）：Windows 看 DPAPI 檔；
+/// Linux 不 lookup 就不知道（lookup 可能跳鑰匙圈解鎖框）回 None。
+fn keychain_entry_present(home: &Path) -> Option<bool> {
+    #[cfg(windows)]
+    {
+        Some(home.join(VAULT_DPAPI_FILE).is_file())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = home;
+        None
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = home;
+        Some(false)
+    }
+}
+
+
+// ---- 自動解鎖同意狀態與啟動嘗試 ----
+// 狀態檔只記「使用者同意/拒絕/上次結果」，永不含主密碼。
+// 沒有狀態檔但已有保存條目（舊版啟用、Windows DPAPI 檔還在）
+// 視為已啟用：更新升級不該讓已啟用的人被重新詢問或失效。
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VaultAutoUnlockState {
+    pub enabled: bool,
+    /// 使用者選過「先不要/停用」：不再主動詢問（設定頁仍可啟用）
+    pub declined: bool,
+    /// unlocked | no-entry | stale-entry | backend-error | ""
+    pub last_outcome: String,
+    pub last_reason: String,
+    pub updated_at: i64,
+}
+
+fn auto_unlock_state_path(home: &Path) -> PathBuf {
+    home.join(VAULT_AUTOUNLOCK_STATE_FILE)
+}
+
+pub fn load_auto_unlock_state(home: &Path) -> VaultAutoUnlockState {
+    let path = auto_unlock_state_path(home);
+    if !path.is_file() {
+        // 舊版相容：無狀態檔但保存條目還在 = 舊版已啟用
+        let mut s = VaultAutoUnlockState::default();
+        if keychain_entry_present(home) == Some(true) {
+            s.enabled = true;
+        }
+        return s;
+    }
+    util::load_json_sidecar_or_default(&path)
+}
+
+fn save_auto_unlock_state(home: &Path, state: &VaultAutoUnlockState) {
+    let mut s = state.clone();
+    s.updated_at = util::now_ms();
+    if let Ok(text) = serde_json::to_string_pretty(&s) {
+        let _ = util::atomic_write(&auto_unlock_state_path(home), text.as_bytes());
+    }
+}
+
+fn record_auto_unlock_outcome(home: &Path, outcome: &str, reason: &str) {
+    let mut s = load_auto_unlock_state(home);
+    s.last_outcome = outcome.to_string();
+    s.last_reason = reason.to_string();
+    save_auto_unlock_state(home, &s);
+}
+
+/// UI 狀態：設定頁顯示與「解鎖後要不要主動詢問」都看這份。
+/// shouldPrompt 只在已解鎖（手上有主密碼可保存）、後端可用、
+/// 未啟用且未拒絕過時成立；needsRepair 是已啟用但上次失敗。
+pub fn auto_unlock_status_json(home: &Path, unlocked: bool) -> Value {
+    let s = load_auto_unlock_state(home);
+    let available = keychain_available();
+    let failed = matches!(s.last_outcome.as_str(), "no-entry" | "stale-entry" | "backend-error");
+    json!({
+        "enabled": s.enabled,
+        "declined": s.declined,
+        "backend": keychain_backend(),
+        "available": available,
+        "unavailableReason": keychain_unavailable_reason(),
+        "lastOutcome": s.last_outcome,
+        "lastReason": s.last_reason,
+        "shouldPrompt": vault_exists(home) && unlocked && available && !s.enabled && !s.declined,
+        "needsRepair": s.enabled && failed,
+    })
+}
+
+/// 啟用自動解鎖（store 可注入供測試；正式走 OS keychain/DPAPI）。
+/// store 失敗就不標 enabled，錯誤白話回傳，不默默假裝成功。
+pub fn auto_unlock_enable_with<F>(home: &Path, passphrase: &str, store: F) -> Result<String, String>
+where
+    F: FnOnce(&Path, &str) -> Result<String, String>,
+{
+    let msg = store(home, passphrase)?;
+    let mut s = load_auto_unlock_state(home);
+    s.enabled = true;
+    s.declined = false;
+    s.last_outcome = String::new();
+    s.last_reason = String::new();
+    save_auto_unlock_state(home, &s);
+    Ok(msg)
+}
+
+pub fn auto_unlock_enable(home: &Path, passphrase: &str) -> Result<String, String> {
+    auto_unlock_enable_with(home, passphrase, keychain_store_passphrase)
+}
+
+/// 停用：清保存條目＋記 declined（之後不再主動詢問，設定頁可再啟用）。
+/// vault 是否解鎖不影響停用。
+pub fn auto_unlock_disable_with<F>(home: &Path, clear: F) -> Result<String, String>
+where
+    F: FnOnce(&Path) -> Result<String, String>,
+{
+    let msg = clear(home)?;
+    let mut s = load_auto_unlock_state(home);
+    s.enabled = false;
+    s.declined = true;
+    s.last_outcome = String::new();
+    s.last_reason = String::new();
+    save_auto_unlock_state(home, &s);
+    Ok(msg)
+}
+
+pub fn auto_unlock_disable(home: &Path) -> Result<String, String> {
+    auto_unlock_disable_with(home, keychain_clear_passphrase)
+}
+
+/// 使用者在詢問對話框選「先不要」：只記 declined，不動保存條目。
+/// 已啟用但上次失敗時選先不要 = 不再主動問修復（設定頁仍可修）。
+pub fn auto_unlock_decline(home: &Path) {
+    let mut s = load_auto_unlock_state(home);
+    s.declined = true;
+    save_auto_unlock_state(home, &s);
+}
+
+/// 改主密碼後刷新保存條目（舊版沒做：keychain 留舊密碼，
+/// 下次重開自動解鎖安靜失敗）。未啟用回 None；刷新失敗記原因。
+pub fn auto_unlock_refresh_with<F>(home: &Path, new_passphrase: &str, store: F) -> Option<Result<String, String>>
+where
+    F: FnOnce(&Path, &str) -> Result<String, String>,
+{
+    if !load_auto_unlock_state(home).enabled {
+        return None;
+    }
+    Some(match store(home, new_passphrase) {
+        Ok(msg) => {
+            record_auto_unlock_outcome(home, "", "");
+            Ok(msg)
+        }
+        Err(e) => {
+            record_auto_unlock_outcome(home, "backend-error", &e);
+            Err(e)
+        }
+    })
+}
+
+pub fn auto_unlock_refresh(home: &Path, new_passphrase: &str) -> Option<Result<String, String>> {
+    auto_unlock_refresh_with(home, new_passphrase, keychain_store_passphrase)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AutoUnlockOutcome {
+    /// unlocked | not-enabled | no-vault | no-entry | stale-entry | backend-error
+    pub code: String,
+    /// 白話原因＋下一步（成功/未啟用時為空）；永不含主密碼
+    pub reason: String,
+}
+
+/// 啟動時嘗試自動解鎖（load 可注入供測試模擬重開/條目失效）。
+/// 未啟用時連 load 都不呼叫（Linux 不跳鑰匙圈框、Windows 不跑
+/// PowerShell）；失敗把原因寫進狀態檔，設定頁/解鎖畫面看得到。
+pub fn try_auto_unlock_with<F>(home: &Path, load: F) -> (AutoUnlockOutcome, Option<(String, VaultData)>)
+where
+    F: FnOnce(&Path) -> Result<Option<String>, String>,
+{
+    let outcome = |code: &str, reason: String| AutoUnlockOutcome { code: code.to_string(), reason };
+    if !vault_exists(home) {
+        return (outcome("no-vault", String::new()), None);
+    }
+    let state = load_auto_unlock_state(home);
+    // 舊版相容：完全沒有狀態檔時（升級前就啟用、Linux 無法不讀
+    // 條目就知道）照舊版行為探測一次；有條目就補記 enabled，
+    // 沒條目就是從未啟用，等手動解鎖後 UI 詢問。有狀態檔且
+    // 未啟用（拒絕/停用過）則連 load 都不呼叫。
+    let legacy_probe = !state.enabled && !auto_unlock_state_path(home).is_file();
+    if !state.enabled && !legacy_probe {
+        return (outcome("not-enabled", String::new()), None);
+    }
+    match load(home) {
+        Err(e) => {
+            record_auto_unlock_outcome(home, "backend-error", &e);
+            (outcome("backend-error", e), None)
+        }
+        Ok(None) if legacy_probe => (outcome("not-enabled", String::new()), None),
+        Ok(None) => {
+            let reason = "自動解鎖已啟用，但找不到保存的主密碼（可能被清除、換了電腦或 OS 帳號）。下一步：手動輸入主密碼解鎖後，在設定＞資料按「重新啟用自動解鎖」。".to_string();
+            record_auto_unlock_outcome(home, "no-entry", &reason);
+            (outcome("no-entry", reason), None)
+        }
+        Ok(Some(pass)) => {
+            if legacy_probe {
+                // 舊版已啟用：補記同意狀態，之後走正常路徑
+                let mut s = load_auto_unlock_state(home);
+                s.enabled = true;
+                save_auto_unlock_state(home, &s);
+            }
+            match vault_unlock(home, &pass) {
+                Ok(data) => {
+                    record_auto_unlock_outcome(home, "unlocked", "");
+                    (outcome("unlocked", String::new()), Some((pass, data)))
+                }
+                Err(_) => {
+                    let reason = "保存的主密碼已失效（常見原因：改過主密碼、還原了舊備份）。下一步：手動輸入目前主密碼解鎖後，在設定＞資料按「重新啟用自動解鎖」修復。".to_string();
+                    record_auto_unlock_outcome(home, "stale-entry", &reason);
+                    (outcome("stale-entry", reason), None)
+                }
+            }
+        }
+    }
+}
+
+pub fn try_auto_unlock(home: &Path) -> (AutoUnlockOutcome, Option<(String, VaultData)>) {
+    try_auto_unlock_with(home, keychain_load_passphrase_result)
 }
 
 

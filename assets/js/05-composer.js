@@ -305,6 +305,9 @@ function handleEvent(d){
     case "help-resolved":state.helps.delete(d.helpId);
       $$(`[data-help="${d.helpId}"]`).forEach(el=>el.remove());
       guard(refreshBadges());break;
+    case "network":guard(refreshBadges());
+      if(state.setPane==="network")guard(renderSetPane());
+      break;
     case "status":if(d.service){state.status=state.status||{};state.status.service=d.service;
       state.status.pendingApprovals=d.service.pendingApprovals;
       state.status.unreadInbox=d.service.unreadInbox;renderStatusLine();renderNav()}break;

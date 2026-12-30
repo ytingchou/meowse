@@ -129,6 +129,8 @@ fn idle_lock_gate(&self, req: &Request) -> Option<Response> {
             let supervisor = crate::v14::load_supervisor_state(&self.home);
             return Response::json(200, &json!({
                 "ok": true,
+                "app": "meowse",
+                "networkProtocol": 2,
                 "version": VERSION,
                 "startedAt": self.started_at,
                 "uptimeMs": (util::now_ms() - self.started_at).max(0),

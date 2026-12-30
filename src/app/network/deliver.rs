@@ -11,51 +11,198 @@ impl App {
         mac.iter().map(|b| format!("{:02x}", b)).collect()
     }
 
-    /// v0.22.4：client_msg_id 為冪等鍵（重送同一則不重複進對方對話）；
-    /// payload 附目前名字與可達位址，讓對方改名/換位址後自動跟上
-    /// （位址更新在接收端以來源 IP 驗證，見 network_message）。
+    /// v0.24.12 確實送達：ack（對方回 ok）才算送達；傳輸失敗進離線
+    /// 佇列（outbox，上限 100 則/連線、24 小時過期誠實回報），背景
+    /// 退避＋抖動重送同一冪等鍵（對方去重），FIFO 保證順序。
+    /// 對方明確拒絕（封鎖/簽章/邀請失效）不排隊，直接白話報錯。
     pub(crate) fn network_send(&self, conn_id: &str, kind: &str, text: &str,
                     client_msg_id: &str) -> Result<Value, String> {
+        let msg_id = if client_msg_id.trim().is_empty() {
+            util::new_id("netmsg")
+        } else {
+            client_msg_id.trim().chars().take(80).collect::<String>()
+        };
+        // 佇列非空時新訊息排後面，保證順序（不插隊）
+        let queued_ahead = {
+            let store = self.store.lock_recover();
+            store.db.connections.iter()
+                .find(|c| c["id"].as_str() == Some(conn_id))
+                .map(|c| c["outbox"].as_array().map(|a| a.len()).unwrap_or(0))
+                .unwrap_or(0)
+        };
+        if queued_ahead == 0 {
+            match self.network_attempt(conn_id, kind, text, &msg_id) {
+                Ok(v) => return Ok(v),
+                Err((queueable, msg)) if !queueable => return Err(msg),
+                Err((_, msg)) => {
+                    let pos = self.outbox_enqueue(conn_id, kind, text, &msg_id)?;
+                    return Ok(json!({"ok": true, "queued": true, "position": pos,
+                        "message": format!("對方目前連不到，訊息已排隊（第 {} 則），對方上線自動補送，不會遺失。原因：{}",
+                            pos, msg)}));
+                }
+            }
+        }
+        let pos = self.outbox_enqueue(conn_id, kind, text, &msg_id)?;
+        Ok(json!({"ok": true, "queued": true, "position": pos,
+            "message": format!("前面還有訊息在排隊補送，這則排第 {} 則，依序送達", pos)}))
+    }
+
+    fn outbox_enqueue(&self, conn_id: &str, kind: &str, text: &str,
+                      msg_id: &str) -> Result<usize, String> {
+        let mut store = self.store.lock_recover();
+        let conn = store.db.connections.iter_mut()
+            .find(|c| c["id"].as_str() == Some(conn_id))
+            .ok_or("找不到連線")?;
+        let mut outbox = conn["outbox"].as_array().cloned().unwrap_or_default();
+        if outbox.iter().any(|e| e["msgId"].as_str() == Some(msg_id)) {
+            return Ok(outbox.len());
+        }
+        if outbox.len() >= 100 {
+            return Err("離線佇列已滿（100 則）：對方太久沒上線，請先確認對方狀態再傳".into());
+        }
+        let now = util::now_ms();
+        outbox.push(json!({"msgId": msg_id, "kind": kind, "text": text,
+            "ts": now, "attempts": 0, "nextRetryAt": now + 5_000,
+            "expiresAt": now + 24 * 3_600_000}));
+        let pos = outbox.len();
+        conn["outbox"] = json!(outbox);
+        store.save();
+        Ok(pos)
+    }
+
+    /// 背景補送佇列（presence 迴圈呼叫）：FIFO 逐則 ack 後才移除；
+    /// 失敗退避＋抖動；過期移除並收件匣誠實回報。
+    pub(crate) fn network_flush_outbox(&self, conn_id: &str) {
+        self.network_flush_outbox_inner(conn_id, false)
+    }
+
+    fn network_flush_outbox_inner(&self, conn_id: &str, force: bool) {
+        loop {
+            let head = {
+                let store = self.store.lock_recover();
+                store.db.connections.iter()
+                    .find(|c| c["id"].as_str() == Some(conn_id))
+                    .and_then(|c| c["outbox"].as_array()
+                        .and_then(|a| a.first()).cloned())
+            };
+            let Some(entry) = head else { return };
+            let now = util::now_ms();
+            if entry["expiresAt"].as_i64().unwrap_or(0) < now {
+                self.outbox_drop_head(conn_id, true);
+                continue;
+            }
+            if !force && entry["nextRetryAt"].as_i64().unwrap_or(0) > now { return; }
+            let msg_id = entry["msgId"].as_str().unwrap_or("").to_string();
+            match self.network_attempt(conn_id,
+                    entry["kind"].as_str().unwrap_or("message"),
+                    entry["text"].as_str().unwrap_or(""), &msg_id) {
+                Ok(_) => self.outbox_drop_head(conn_id, false),
+                Err((false, _)) => self.outbox_drop_head(conn_id, true),
+                Err((true, _)) => {
+                    let attempts = entry["attempts"].as_u64().unwrap_or(0) as u32 + 1;
+                    let backoff = super::presence::network_backoff_ms(attempts);
+                    let jitter = (crate::v09::sha256_hex(
+                        format!("{}{}", msg_id, attempts).as_bytes())
+                        .bytes().take(2).fold(0i64, |a, b| a * 256 + b as i64))
+                        % (backoff / 4 + 1);
+                    let mut store = self.store.lock_recover();
+                    if let Some(c) = store.db.connections.iter_mut()
+                        .find(|c| c["id"].as_str() == Some(conn_id)) {
+                        if let Some(first) = c["outbox"].as_array_mut()
+                            .and_then(|a| a.first_mut()) {
+                            first["attempts"] = json!(attempts);
+                            first["nextRetryAt"] = json!(now + backoff + jitter);
+                        }
+                    }
+                    store.save();
+                    return;
+                }
+            }
+        }
+    }
+
+    fn outbox_drop_head(&self, conn_id: &str, expired_or_rejected: bool) {
+        let mut store = self.store.lock_recover();
+        let mut dropped: Option<Value> = None;
+        if let Some(c) = store.db.connections.iter_mut()
+            .find(|c| c["id"].as_str() == Some(conn_id)) {
+            if let Some(a) = c["outbox"].as_array_mut() {
+                if !a.is_empty() { dropped = Some(a.remove(0)); }
+            }
+        }
+        if expired_or_rejected {
+            if let Some(e) = dropped {
+                store.db.inbox.push(crate::store::InboxItem {
+                    id: util::new_id("inbox"),
+                    title: "排隊訊息未送達".into(),
+                    body: format!("一則排隊訊息（{}）因過期或被對方拒絕已移除，未送達：{}",
+                        e["kind"].as_str().unwrap_or("message"),
+                        e["text"].as_str().unwrap_or("").chars().take(80).collect::<String>()),
+                    source: "network".into(), read: false, ts: util::now_ms(),
+                });
+            }
+        }
+        store.save();
+    }
+
+    /// 單次送出嘗試：Ok=對方 ack；Err((可排隊, 白話訊息))。
+    fn network_attempt(&self, conn_id: &str, kind: &str, text: &str,
+                       msg_id: &str) -> Result<Value, (bool, String)> {
         let conn = {
             let store = self.store.lock_recover();
             store.db.connections.iter().find(|c| c["id"].as_str() == Some(conn_id)).cloned()
-                .ok_or("找不到連線")?
+                .ok_or((false, "找不到連線".to_string()))?
         };
-        if conn["blocked"].as_bool() == Some(true) { return Err("此連線已封鎖".into()); }
+        if conn["blocked"].as_bool() == Some(true) {
+            return Err((false, "此連線已封鎖".into()));
+        }
         let (peer_id, owner, assistant) = self.network_identity();
         let my_endpoint = {
             let store = self.store.lock_recover();
             store.db.config.network_endpoint.clone()
         };
         let ts = util::now_ms();
-        let nonce = crate::v11::random_hex(8)?;
-        let signing_value = self.network_secret_for(&conn)?;
+        let nonce = crate::v11::random_hex(8).map_err(|e| (false, e))?;
+        let signing_value = self.network_secret_for(&conn)
+            .map_err(|e| (false, e))?;
         let sig = Self::network_sign(&signing_value, &peer_id, kind, ts, &nonce, text);
-        let msg_id = if client_msg_id.trim().is_empty() {
-            util::new_id("netmsg")
-        } else {
-            client_msg_id.trim().chars().take(80).collect()
-        };
         let payload = json!({"fromPeerId": peer_id, "kind": kind, "text": text,
                              "ts": ts, "nonce": nonce, "sig": sig, "msgId": msg_id,
                              "ownerName": owner, "assistantName": assistant,
                              "endpoint": my_endpoint});
         let endpoint = conn["endpoint"].as_str().unwrap_or("").trim_end_matches('/');
+        // 逾時 10 秒（舊 30 秒）：內網往返應在毫秒級，久等只拖慢重試
         let (status, _h, body) = crate::v12::http_request_raw("POST",
             &format!("{}/api/network/message", endpoint),
             &[("Content-Type".into(), "application/json".into())],
-            payload.to_string().as_bytes(), 30)
-            .map_err(|e| format!("送不到對方助理：{}（對方可能離線或位址不可達）", e))?;
+            payload.to_string().as_bytes(), 10)
+            .map_err(|e| {
+                let d = super::presence::classify_transport_error(endpoint, &e);
+                (true, format!("{}。下一步：{}",
+                    d["title"].as_str().unwrap_or(""),
+                    d["nextStep"].as_str().unwrap_or("")))
+            })?;
         let resp: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
         if status != 200 || resp["ok"].as_bool() != Some(true) {
-            return Err(resp["error"].as_str().unwrap_or("對方拒絕訊息").to_string());
+            let d = super::presence::classify_peer_error(status,
+                resp["error"].as_str().unwrap_or("對方拒絕訊息"));
+            return Err((false, format!("{}。下一步：{}",
+                d["title"].as_str().unwrap_or(""),
+                d["nextStep"].as_str().unwrap_or(""))));
         }
-        let mut store = self.store.lock_recover();
-        if let Some(c) = store.db.connections.iter_mut().find(|c| c["id"].as_str() == Some(conn_id)) {
-            c["lastSeenAt"] = json!(ts);
+        // lastSeenAt 節流落盤（60 秒內不重複寫，降大量訊息的 IO）
+        {
+            let mut store = self.store.lock_recover();
+            if let Some(c) = store.db.connections.iter_mut()
+                .find(|c| c["id"].as_str() == Some(conn_id)) {
+                if ts - c["lastSeenAt"].as_i64().unwrap_or(0) > 60_000 {
+                    c["lastSeenAt"] = json!(ts);
+                    store.save();
+                }
+            }
         }
-        store.save();
-        Ok(json!({"ok": true, "duplicate": resp["duplicate"].as_bool().unwrap_or(false),
+        Ok(json!({"ok": true, "queued": false,
+                  "duplicate": resp["duplicate"].as_bool().unwrap_or(false),
                   "message": if resp["duplicate"].as_bool() == Some(true) {
                       "對方已收到過這則（重送去重，未重複顯示）"
                   } else { "已送到對方助理" }}))
@@ -76,8 +223,15 @@ impl App {
             Ok(n) => n,
             Err(resp) => return resp,
         };
-        let (chat_id, note) = self.network_deliver(&mut store, &conn, from, kind, text, now);
+        let (chat_id, mut note) = self.network_deliver(&mut store, &conn, from, kind, text, now);
         drop(store);
+        // v0.24.12 自動處理等級：協調類自動回覆、敏感攔截、紀錄可查
+        let auto_note = self.network_auto_handle(&conn, kind, text);
+        if !auto_note.is_empty() { note = auto_note; }
+        // 對方主動傳訊=已回來（可能換了位址）：立即補送排隊訊息
+        if let Some(cid) = conn["id"].as_str() {
+            self.network_flush_outbox_inner(cid, true);
+        }
         self.broadcast("*", json!({"type": "inbox"}));
         self.broadcast(&chat_id, json!({"type": "reload", "chatId": chat_id}));
         Response::json(200, &json!({"ok": true, "note": note}))
@@ -266,16 +420,30 @@ fn network_share_display(&self, kind: &str, text: &str, owner: &str, now: i64) -
 }
 
 /// Phase5：階段抽出（本體逐字搬移，行為不變）
-fn network_deliver_finish(&self, store: &mut Store, kind: &str, rule: &str, text: &str, owner: &str, label: &str, display_text: &str, chat_id: String, now: i64) -> (String, String) {
+fn network_deliver_finish(&self, store: &mut Store, kind: &str, rule: &str, text: &str, owner: &str, label: &str, display_text: &str, chat_id: String, now: i64, from: &str) -> (String, String) {
         // 待辦互通基礎：規則允許協調時直接建追蹤；ask 時只進收件匣等主人決定
         let mut note = String::new();
         if kind == "todo" {
-            if rule == "coordination" || rule == "work" {
+            if super::auto::auto_level(rule) != "ask"
+                && super::auto::sensitive_category(text).is_none() {
+                let tracking_id = util::new_id("track");
                 store.db.tracking.push(crate::store::Tracking {
-                    id: util::new_id("track"), title: text.chars().take(80).collect(),
+                    id: tracking_id.clone(), title: text.chars().take(80).collect(),
                     detail: format!("來自 {} 的助理", owner), status: "active".into(),
                     created_at: now, ..Default::default()
                 });
+                // 自動處理紀錄（含 trackingId，供事後撤銷）
+                if let Some(c) = store.db.connections.iter_mut()
+                    .find(|c| c["peerId"].as_str() == Some(from)) {
+                    let mut log = c["autoLog"].as_array().cloned().unwrap_or_default();
+                    log.push(json!({"id": util::new_id("autolog"), "ts": now,
+                        "direction": "in", "kind": "todo",
+                        "action": "auto-created-tracking", "trackingId": tracking_id,
+                        "detail": format!("已自動建立追蹤事項：「{}」",
+                            text.chars().take(60).collect::<String>())}));
+                    if log.len() > 100 { log.drain(..log.len() - 100); }
+                    c["autoLog"] = json!(log);
+                }
                 note = "已建立追蹤事項".into();
             } else {
                 note = "分享規則為先問我：未自動建立待辦，請主人決定".into();
@@ -332,7 +500,8 @@ fn network_deliver_finish(&self, store: &mut Store, kind: &str, rule: &str, text
         };
         let label = match kind {
             "question" => "提問", "relay" => "傳話", "coordination" => "協調",
-            "todo" => "待辦", "request" => "請求", "share-package" => "分享包", _ => "訊息",
+            "todo" => "待辦", "request" => "請求", "share-package" => "分享包",
+            "auto-reply" => "自動回覆", _ => "訊息",
         };
         // v0.20 分享包：不自動安裝，存待匯入區等主人預覽確認
         let display_text = self.network_share_display(kind, text, &owner, now);
@@ -344,7 +513,7 @@ fn network_deliver_finish(&self, store: &mut Store, kind: &str, rule: &str, text
             });
             chat.updated_at = now;
         }
-        self.network_deliver_finish(store, kind, &rule, text, &owner, label, &display_text, chat_id, now)
+        self.network_deliver_finish(store, kind, &rule, text, &owner, label, &display_text, chat_id, now, from)
     }
 
 

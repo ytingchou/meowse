@@ -255,10 +255,11 @@ fn offline_endpoint_change_and_resend_dedupe() {
     assert_eq!(s, 200, "{}", r);
     let a_conn = a.conn_id();
     let b_conn = b.conn_id();
-    // A 送不到：明確報錯、不假裝成功
+    // v0.24.12：A 送不到進離線佇列（誠實標示排隊，不假裝送達）
     let (s, r) = a.send(&a_conn, "message", "你在嗎？", true);
-    assert_eq!(s, 400, "對方離線必須報錯: {}", r);
-    assert!(r["error"].as_str().unwrap_or("").contains("送不到"), "{}", r);
+    assert_eq!(s, 200, "{}", r);
+    assert_eq!(r["queued"].as_bool(), Some(true), "{}", r);
+    assert!(r["message"].as_str().unwrap_or("").contains("排隊"), "{}", r);
     // B 回來了：更新自己的位址後主動傳訊，A 端連線位址自動跟上
     b.set_identity("小華");
     let (s, r) = b.send(&b_conn, "message", "我回來了", true);
@@ -283,7 +284,7 @@ fn offline_endpoint_change_and_resend_dedupe() {
     assert_eq!(count, 1, "重送不可在對方對話重複出現");
     let inbox_count = b.inbox_titles().iter()
         .filter(|t| t.contains("傳來訊息")).count();
-    assert_eq!(inbox_count, 2, "收件匣也不可因重送多一則（歡迎回來＋本則）");
+    assert_eq!(inbox_count, 3, "收件匣不可因重送多一則（排隊補送的你在嗎＋歡迎回來＋本則）");
 }
 
 #[test]

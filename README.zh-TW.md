@@ -1,4 +1,4 @@
-# Meowse（喵斯）v0.24.11
+# Meowse（喵斯）v0.24.13
 
 > 本檔是詳細文件（逐版紀錄／功能對照／架構）。GitHub 首頁與快速上手見 [README.md](README.md)，使用者版更新重點見 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -15,12 +15,27 @@ Meowse 是 Rust + [Pi Coding Agent](https://pi.docs-zh.com/en/docs/latest/rpc) �
 
 ## 同事試用包
 
-- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.11（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
+- [docs/pilot-quickstart.zh-TW.md](docs/pilot-quickstart.zh-TW.md) — 一頁安裝說明 v0.24.13（取得、第一次啟動、連線互加、資料自動 migration、卡點排解）
 - [docs/pilot-tasks.zh-TW.md](docs/pilot-tasks.zh-TW.md) — 15 分鐘任務卡（含催進度與連線互加）
 - [docs/pilot-feedback.zh-TW.md](docs/pilot-feedback.zh-TW.md) — 試用回饋表（含 A/B 對照量測）
 - [docs/pilot-host-guide.zh-TW.md](docs/pilot-host-guide.zh-TW.md) — 主持人手冊（發放前檢查、招募、兩週 A/B 陪跑、彙整）
 
 > 與 Muse 的體驗對齊程度、差異與誠實取捨，見 [docs/ui-parity.zh-TW.md](docs/ui-parity.zh-TW.md) 與 [docs/parity.zh-TW.md](docs/parity.zh-TW.md)。公司內 MCP 設定與權限模型見 [docs/mcp.zh-TW.md](docs/mcp.zh-TW.md)；本機瀏覽器自動化見 [docs/browser.zh-TW.md](docs/browser.zh-TW.md)；分享與範本見 [docs/sharing-templates.zh-TW.md](docs/sharing-templates.zh-TW.md)。
+
+## v0.24.13 vault 自動解鎖詢問修復（合併 v0.24.12 Network 強化）
+
+- **合併版**：包含下方 v0.24.12 全部 Network 連線強化與 vault 修復，升級只需裝這一版。
+- **vault 自動解鎖**：根因是自動解鎖預設關、首次解鎖後從不詢問、設定頁看不到狀態。現在首次建立/解鎖成功後主動詢問「記住這台裝置」，同意後由 Windows DPAPI（綁目前使用者）或 Linux OS keychain 保管、更新重開免重輸主密碼；選取消不再主動問。新增 `vault-autounlock.json` 狀態檔（不含主密碼）；設定＞資料顯示狀態（已啟用/未啟用/上次失敗原因/後端不可用原因與下一步）與啟用/停用鈕；改主密碼同步刷新保存條目；啟動失敗白話原因不再安靜吞掉。詳見 docs/vault-autounlock.zh-TW.md。
+- 檢查：`tests/vault_autounlock.rs`（7 測）與 `tests/v2412_network.rs` 均納入 fast 閘門。升級注意：重跑 `meowse install-extension` 並重開 Pi session（extension 版本同步為 0.24.13）。Windows DPAPI／Linux keychain 真機待驗。
+
+## v0.24.12 Network 連線強化＋自動處理＋自主協作＋Azure PR 委派
+
+- **根因與修法**：hello/message 本來就走主 server port，但引導範例誤寫區網裝置 TLS port 7789（預設關、自簽）、位址全手填無檢查。改為內網 http 同一個 port、自動偵測區網 IP＋實際主 port、誤填 7789/https 自動修正告知；一鍵邀請整段文字貼上即配對（舊邀請 7789 自動試主 port）；配對前健康檢查不消耗邀請碼；失敗白話診斷分類（dns/refused/timeout/unreachable/tls/邀請失效/封鎖/簽章/版本）＋自我檢測與可複製資訊。
+- **presence**：背景探測（線上 60 秒複查、離線退避 15 秒→300 秒上限）、備援位址自動切換、狀態 SSE 推送與狀態列常駐；離線送訊誠實失敗。備援位址過濾（http＋私有 IP＋同 port）防自動探測被導向第三方。
+- **自動處理等級**：ask/coordination/auto（舊 work 視同 auto）＋ autoScope（主題、分享種類、每日協作上限）；敏感分類閘門在 UI/agent/分享三路徑一致；自動回覆只用授權本機資料、auto-reply kind 防迴圈、每小時上限、autoLog 紀錄與待辦撤銷。
+- **自主協作**：collab-turn 結構化提案協定，輪次/成本/每日上限、重複 hash 截斷、逾時掃描、喊停、重要決策 pendingChoice 選項卡；決策引擎為規則＋本機資料（非自由 LLM 對話，誠實標示）。
+- **Azure PR 委派**：跨助理請求→對方自動 review（自己的 PAT 引用）→證據卡→主人 decide 才 vote/comment→狀態回傳；提醒頻率上限、任一方取消。Azure REST 沿用 api-version=7.1 與 Basic :PAT 慣例，真公司環境待驗。
+- 檢查：`tests/v2412_network.rs`（9 組雙實例＋假 Azure）納入 fast 閘門；場景文件 docs/cross-assistant-scenarios.zh-TW.md。升級注意：重跑 install-extension 並重開 Pi session（extension 版本同步為 0.24.12）。
 
 ## v0.24.11 主對話選單簡化＋送出未確認卡修復＋Space sandbox 儲存降級（合併版）
 

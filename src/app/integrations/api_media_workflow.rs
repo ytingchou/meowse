@@ -93,6 +93,7 @@ impl App {
                         *self.last_activity_at.lock_recover() = util::now_ms();
                         let migration = self.migrate_network_secrets();
                         ok(json!({"ok": true, "networkSecretMigration": migration,
+                            "autoUnlock": crate::v12::auto_unlock_status_json(&self.home, true),
                             "message": "已解鎖"}))
                     }
                     Err(e) => err(&e),
@@ -155,6 +156,7 @@ impl App {
                         *self.vault.lock_recover() = Some((pass.to_string(), data));
                         let migration = self.migrate_network_secrets();
                         ok(json!({"ok": true, "networkSecretMigration": migration,
+                            "autoUnlock": crate::v12::auto_unlock_status_json(&self.home, true),
                             "message": "憑證庫已建立並解鎖。主密碼遺失無法還原，請妥善保管。"}))
                     }
                     Err(e) => err(&e),
@@ -168,6 +170,7 @@ impl App {
                         *self.idle_locked.lock_recover() = false;
                         let migration = self.migrate_network_secrets();
                         ok(json!({"ok": true, "networkSecretMigration": migration,
+                            "autoUnlock": crate::v12::auto_unlock_status_json(&self.home, true),
                             "message": "憑證庫已解鎖"}))
                     }
                     Err(e) => err(&e),
@@ -218,19 +221,28 @@ impl App {
         let ok = api_ok;
         match (ctx.req.method.as_str(), ctx.seg) {
             ("POST", ["api", "v12", "vault", "keychain"]) => Some({
-                let enable = body["enable"].as_bool().unwrap_or(false);
-                if enable {
+                // enable=true 啟用（需已解鎖）；enable=false 停用（不需解鎖）；
+                // decline=true 只記「先不要」，之後不再主動詢問
+                let unlocked = self.vault.lock_recover().is_some();
+                if body["decline"].as_bool().unwrap_or(false) {
+                    crate::v12::auto_unlock_decline(&self.home);
+                    ok(json!({"ok": true, "message": "好，之後不再主動詢問；想啟用時到設定＞資料按「記住這台裝置自動解鎖」即可",
+                        "autoUnlock": crate::v12::auto_unlock_status_json(&self.home, unlocked)}))
+                } else if body["enable"].as_bool().unwrap_or(false) {
                     let pass = self.vault.lock_recover().as_ref().map(|(p, _)| p.clone());
                     match pass {
-                        Some(pass) => match crate::v12::keychain_store_passphrase(&self.home, &pass) {
-                            Ok(msg) => ok(json!({"ok": true, "message": msg})),
+                        Some(pass) => match crate::v12::auto_unlock_enable(&self.home, &pass) {
+                            Ok(msg) => ok(json!({"ok": true, "message": msg,
+                                "autoUnlock": crate::v12::auto_unlock_status_json(&self.home, true)})),
                             Err(e) => err(&e),
                         },
-                        None => err("先解鎖憑證庫再啟用 OS keychain 自動解鎖"),
+                        None => err("先輸入主密碼解鎖憑證庫，才能啟用自動解鎖（要保存的就是這組主密碼）"),
                     }
                 } else {
-                    match crate::v12::keychain_clear_passphrase(&self.home) {
-                        Ok(msg) => ok(json!({"ok": true, "message": msg})),
+                    match crate::v12::auto_unlock_disable(&self.home) {
+                        Ok(msg) => ok(json!({"ok": true,
+                            "message": format!("{}。之後每次重開 Meowse 都要手動輸入主密碼；想恢復自動解鎖隨時可在這裡再啟用。", msg),
+                            "autoUnlock": crate::v12::auto_unlock_status_json(&self.home, unlocked)})),
                         Err(e) => err(&e),
                     }
                 }
@@ -248,7 +260,16 @@ impl App {
                 match crate::v12::vault_save(&self.home, new_pass, &data_clone) {
                     Ok(()) => {
                         *pass = new_pass.to_string();
-                        ok(json!({"ok": true, "message": "主密碼已變更（OS keychain 若有舊密碼請重新啟用）"}))
+                        drop(vault);
+                        // 已啟用自動解鎖就同步刷新保存條目，
+                        // 不留舊密碼害下次重開自動解鎖失效
+                        let message = match crate::v12::auto_unlock_refresh(&self.home, new_pass) {
+                            Some(Ok(_)) => "主密碼已變更，自動解鎖保存的密碼也已同步更新，下次重開照樣免輸入".to_string(),
+                            Some(Err(e)) => format!("主密碼已變更，但自動解鎖保存更新失敗：{}（下次重開請手動輸入新主密碼，再按重新啟用修復）", e),
+                            None => "主密碼已變更".to_string(),
+                        };
+                        ok(json!({"ok": true, "message": message,
+                            "autoUnlock": crate::v12::auto_unlock_status_json(&self.home, true)}))
                     }
                     Err(e) => err(&e),
                 }
@@ -486,6 +507,7 @@ impl App {
             "unlocked": vault.is_some(),
             "entries": vault.as_ref().map(|(_, d)| d.masked_list()).unwrap_or_default(),
             "keychainBackend": crate::v12::keychain_backend(),
+            "autoUnlock": crate::v12::auto_unlock_status_json(&self.home, vault.is_some()),
             "note": "條目值永不回傳明文；引用方式 vault:名稱（MCP env/header、Telegram、ntfy、媒體生成）",
         })
     }

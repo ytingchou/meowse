@@ -288,6 +288,7 @@ fn degraded_reasons(&self, pending_plain: usize) -> Vec<String> {
                 .filter(|(_, _, _, a)| a.load(std::sync::atomic::Ordering::SeqCst)).count(),
             "streamBuffers": self.streams.lock_recover().len(),
             "saveError": save_error.clone().unwrap_or_default(),
+            "network": self.network_summary(),
             "degraded": degraded,
             "headline": match &save_error {
                 // v0.15 寫入失敗是最高優先警示（磁碟滿等），不假裝正常

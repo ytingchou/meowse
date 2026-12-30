@@ -414,21 +414,38 @@ pub(crate) fn cert_info_json(info: &CertInfo) -> Value {
 }
 
 
-/// 本機區網 IPv4 位址（UDP connect 探測，不送資料；失敗回空）
+/// 本機區網 IPv4 位址（UDP connect 探測，不送資料；失敗回空）。
+/// v0.24.12：多個探測目標涵蓋不同網段/VPN 出口，排除 loopback 與
+/// link-local（169.254，對方連不到），依「最像公司/家用區網」排序：
+/// 192.168 > 10 > 172.16-31 > 100.64/10（Tailscale 等 VPN）> 其他。
 pub fn lan_ipv4_addresses() -> Vec<String> {
-    let mut out = Vec::new();
-    if let Ok(sock) = effects::udp_bind("0.0.0.0:0") {
-        // 連到區網常見閘道位址只為讓 OS 選出出口介面，不實際送出封包
-        if sock.connect("192.168.1.1:80").is_ok() {
-            if let Ok(addr) = sock.local_addr() {
-                let ip = addr.ip().to_string();
-                if !ip.starts_with("127.") {
-                    out.push(ip);
+    let mut out: Vec<std::net::Ipv4Addr> = Vec::new();
+    for probe in ["192.168.1.1:80", "10.0.0.1:80", "172.16.0.1:80",
+                  "100.64.0.1:80", "8.8.8.8:80"] {
+        if let Ok(sock) = effects::udp_bind("0.0.0.0:0") {
+            // connect 只讓 OS 選出出口介面，不實際送出封包
+            if effects::udp_connect(&sock, probe).is_ok() {
+                if let Ok(addr) = sock.local_addr() {
+                    if let std::net::IpAddr::V4(ip) = addr.ip() {
+                        if !ip.is_loopback() && !ip.is_link_local()
+                            && !ip.is_unspecified() && !out.contains(&ip) {
+                            out.push(ip);
+                        }
+                    }
                 }
             }
         }
     }
-    out
+    let rank = |ip: &std::net::Ipv4Addr| -> u8 {
+        let o = ip.octets();
+        if o[0] == 192 && o[1] == 168 { 0 }
+        else if o[0] == 10 { 1 }
+        else if o[0] == 172 && (16..32).contains(&o[1]) { 2 }
+        else if o[0] == 100 && (64..128).contains(&o[1]) { 3 }
+        else if ip.is_private() { 4 } else { 5 }
+    };
+    out.sort_by_key(rank);
+    out.iter().map(|ip| ip.to_string()).collect()
 }
 
 

@@ -47,6 +47,7 @@ ALLOWED_EDGES = {
     "app/agent_tools": _APP_EDGES | {"app"},
     "app/api": _APP_EDGES | {"app"},
     "app/api_chats": _APP_EDGES | {"app"},  # Phase2 handle_api 領域拆分
+    "app/api_network_ext": _APP_EDGES | {"app"},  # v0.24.12 協作/Azure PR 路由
     "app/api_plan": _APP_EDGES | {"app"},  # Phase2 handle_api 領域拆分
     "app/api_plan/schedules": _APP_EDGES | {"app"},  # Phase5 子模組
     "app/api_plan/feed_ideas": _APP_EDGES | {"app"},  # Phase5 子模組
@@ -65,6 +66,10 @@ ALLOWED_EDGES = {
     "app/network/secrets": _APP_EDGES | {"app"},  # Phase5 子模組
     "app/network/invite": _APP_EDGES | {"app"},  # Phase5 子模組
     "app/network/deliver": _APP_EDGES | {"app"},  # Phase5 子模組
+    "app/network/presence": _APP_EDGES | {"app"},  # v0.24.12 連線狀態/診斷
+    "app/network/auto": _APP_EDGES | {"app"},  # v0.24.12 自動處理等級
+    "app/network/collab": _APP_EDGES | {"app"},  # v0.24.12 雙助理自主協作
+    "app/network/pr_review": _APP_EDGES | {"app"},  # v0.24.12 Azure PR review
     "app/schedule": _APP_EDGES | {"app"},
     "app/settings": _APP_EDGES | {"app"},
     "app/space": _APP_EDGES | {"app"},

@@ -422,13 +422,20 @@ fn settings_import_basic(cfg: &mut Config, secs: &Value, sections: Option<&[Stri
                 // v0.22.4：分享包也受「先問我」規則管（先前此路由繞過，
                 // 只靠 UI 確認框）；UI 確認後帶 approved=true。
                 let conn_id = body["connectionId"].as_str().unwrap_or("");
-                let rule = {
+                let conn = {
                     let store = self.store.lock_recover();
-                    store.db.connections.iter().find(|c| c["id"].as_str() == Some(conn_id))
-                        .map(|c| c["rule"].as_str().unwrap_or("ask").to_string())
+                    store.db.connections.iter().find(|c| c["id"].as_str() == Some(conn_id)).cloned()
                 };
-                if rule.as_deref() == Some("ask") && body["approved"].as_bool() != Some(true) {
-                    err("分享規則為先問我：請主人確認要分享的內容後再送出")
+                let pkg_text = json!({"kind": "meowse-share",
+                    "package": body["package"]}).to_string();
+                let gate = match &conn {
+                    Some(c) => crate::app::network::auto::send_gate(c,
+                        "share-package", &pkg_text,
+                        body["approved"].as_bool() == Some(true)),
+                    None => Err("找不到連線".into()),
+                };
+                if let Err(e) = gate {
+                    err(&e)
                 } else {
                     wrap(self.share_package_network(conn_id, &body["package"],
                         body["label"].as_str().unwrap_or("分享包"),
